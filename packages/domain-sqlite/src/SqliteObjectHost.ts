@@ -40,7 +40,11 @@ import { Headers, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { Socket } from "effect/socket";
 import type { SqlClient } from "effect/sql";
 
-import { makeObjectStorage } from "./SqliteObjectStorage.ts";
+import {
+  InAlarmPass,
+  makeCallbackStorage,
+  makeObjectStorage,
+} from "./SqliteObjectStorage.ts";
 import type { Alarms } from "./SqliteObjectStorage.ts";
 
 type Frame = string | Socket.CloseEvent;
@@ -166,13 +170,14 @@ export const makeObjectHost = Effect.fnUntraced(function* (
   sql: SqlClient.SqlClient,
   alarms: Alarms
 ) {
+  yield* alarms.rebuild;
   const hostScope = yield* Effect.scope;
   const instancesScope = yield* Scope.fork(hostScope);
   const claim = {};
   const classes = new Map<string, ObjectImpl>();
   const namespaces = new WeakMap<Namespace, string>();
   const instances = new Map<string, Deferred.Deferred<Instance>>();
-  const firing = new Map<string, { readonly due: number; rearmed: boolean }>();
+  const firing = new Set<string>();
   const wake = yield* Queue.sliding<true>(1);
   const ready = yield* Latch.make(false);
   const fires = yield* FiberSet.make();
@@ -192,18 +197,8 @@ export const makeObjectHost = Effect.fnUntraced(function* (
     FiberSet.run(extended, isolated(effect));
 
   const alarmOf = (id: string) => ({
-    set: (at: number) =>
-      Effect.gen(function* () {
-        yield* alarms.set(id, at);
-        const current = firing.get(id);
-        if (current !== undefined) {
-          current.rearmed = true;
-        }
-        yield* nudge;
-      }),
-    get: Effect.suspend(() =>
-      firing.get(id)?.rearmed === false ? Effect.succeed(null) : alarms.get(id)
-    ),
+    set: (at: number) => Effect.andThen(alarms.set(id, at), nudge),
+    get: Effect.suspend(() => alarms.get(id, firing.has(id))),
   });
 
   const assemble = Effect.fnUntraced(function* (
@@ -212,7 +207,8 @@ export const makeObjectHost = Effect.fnUntraced(function* (
     scope: Scope.Scope
   ) {
     const storage = makeObjectStorage(sql, id);
-    const callbacks = storageCallbacks(storage, alarmOf(id));
+    const callbackStorage = makeCallbackStorage(sql, storage, id);
+    const callbacks = storageCallbacks(callbackStorage.storage, alarmOf(id));
     const semaphore = yield* Semaphore.make(1);
     const state: ObjectStateShape = {
       storage,
@@ -233,13 +229,17 @@ export const makeObjectHost = Effect.fnUntraced(function* (
     const context = Context.make(ObjectState, state).pipe(
       Context.add(RuntimeContext, runtime),
       Context.add(Scope.Scope, scope),
+      Context.add(InAlarmPass, false),
       Context.merge(services)
     );
     const record = yield* Effect.provideContext(impl, context);
     return {
       record,
       context,
-      fire: Effect.provideContext(callbacks.fire, context),
+      fire: Effect.provideContext(
+        callbackStorage.alarmPass(callbacks.fire),
+        context
+      ),
     };
   });
 
@@ -333,7 +333,7 @@ export const makeObjectHost = Effect.fnUntraced(function* (
     return namespace;
   };
 
-  const fireObject = (id: string, due: number) =>
+  const fireObject = (id: string) =>
     Effect.gen(function* () {
       const parsed = parseObjectName(id);
       if (parsed === undefined) {
@@ -352,11 +352,7 @@ export const makeObjectHost = Effect.fnUntraced(function* (
           yield* alarmOf(id).set(now + RETRY_FAILED_ALARM_MILLIS);
         })
       ),
-      Effect.andThen(
-        Effect.suspend(() =>
-          firing.get(id)?.rearmed === true ? Effect.void : alarms.clear(id, due)
-        )
-      ),
+      Effect.andThen(alarms.finishFiring(id)),
       Effect.ensuring(
         Effect.andThen(
           Effect.sync(() => firing.delete(id)),
@@ -369,8 +365,9 @@ export const makeObjectHost = Effect.fnUntraced(function* (
     const now = yield* Clock.currentTimeMillis;
     const rows = yield* alarms.soonest([...classes.keys()], [...firing.keys()]);
     for (const row of rows.filter((alarm) => alarm.due <= now && !closing)) {
-      firing.set(row.object, { due: row.due, rearmed: false });
-      yield* FiberSet.run(fires, fireObject(row.object, row.due));
+      yield* alarms.startFiring(row.object);
+      firing.add(row.object);
+      yield* FiberSet.run(fires, fireObject(row.object));
     }
     const next = rows.find((alarm) => alarm.due > now)?.due;
     const wait =

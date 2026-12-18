@@ -7,21 +7,26 @@ import path from "node:path";
 import process from "node:process";
 
 import * as Domain from "@alchemy.run/domain";
+import { className } from "@alchemy.run/domain/DurableObjects";
 import type { HostedModel, Subscription } from "@alchemy.run/domain/Platform";
 import { NodeHttpServer, NodeSocket } from "@effect/platform-node";
 import { SqliteClient } from "@effect/sql-sqlite-node";
 import { assert, describe, it } from "@effect/vitest";
 import { Callbacks } from "alchemy/Callback";
-import { callOnce, ObjectState } from "alchemy/Workers/ObjectHost";
+import { RuntimeContext } from "alchemy/RuntimeContext";
+import { callOnce, ObjectState, objectName } from "alchemy/Workers/ObjectHost";
 import type { Namespace, ObjectImpl } from "alchemy/Workers/ObjectHost";
 import {
   Cause,
   Clock,
+  Deferred,
   Effect,
   Exit,
   Fiber,
+  Latch,
   Layer,
   Option,
+  Predicate,
   Queue,
   Schema,
   Scope,
@@ -29,12 +34,16 @@ import {
 } from "effect";
 import { FetchHttpClient, HttpClient, HttpServer } from "effect/http";
 import { Reactivity } from "effect/reactivity";
+import { Statement } from "effect/sql";
 import { Activity, DurableClock, DurableDeferred } from "effect/workflow";
 
 import * as DomainSqlite from "../src/DomainSqlite.ts";
 import { makeObjectHost } from "../src/SqliteObjectHost.ts";
 import {
+  countUndrainedObjects,
+  InAlarmPass,
   makeAlarms,
+  makeCallbackStorage,
   makeObjectStorage,
   migrate,
   prefixUpperBound,
@@ -305,6 +314,65 @@ class Ledger extends Domain.Model("Bank", {
 
 const BankHandlers = Layer.mergeAll(WelcomeOfferLive, PayoutLive);
 
+class OpenAudit extends Domain.Policy("OpenAudit", {
+  from: Account,
+  on: [MoneyDeposited],
+}) {}
+
+const OpenAuditLive = OpenAudit.toLayer(
+  Effect.gen(function* () {
+    const accounts = yield* Account;
+    return Effect.fn(function* ({ source }) {
+      yield* accounts
+        .send(
+          new OpenAccount({
+            accountId: `audit-${source.id}`,
+            owner: source.id,
+          }),
+          { commandId: `audit:${source.id}` }
+        )
+        .pipe(Effect.ignore);
+    });
+  })
+);
+
+class Teller extends Domain.Model("Teller", {
+  aggregates: [Account],
+  views: [AccountSummary],
+  policies: [OpenAudit],
+}) {}
+
+const DOMAIN_OUTBOX_DRAIN_JOB = "cb:domain%3Aoutbox:drain";
+
+const holdDomainOutboxDrainRemoval = (accountId: string) =>
+  Effect.gen(function* () {
+    const reached = yield* Latch.make(false);
+    const resume = yield* Latch.make(false);
+    let held = false;
+    const transformer: Statement.Transformer = (statement) => {
+      if (held) {
+        return Effect.succeed(statement);
+      }
+      const [text, params] = statement.compile();
+      const removesDrain =
+        text.trimStart().startsWith("DELETE") &&
+        params.includes(DOMAIN_OUTBOX_DRAIN_JOB) &&
+        params.some(
+          (param) =>
+            Predicate.isString(param) && param.endsWith(`/${accountId}`)
+        );
+      if (!removesDrain) {
+        return Effect.succeed(statement);
+      }
+      held = true;
+      return reached.open.pipe(
+        Effect.andThen(resume.await),
+        Effect.as(statement)
+      );
+    };
+    return { reached, resume, transformer };
+  });
+
 const tempPaths = Effect.acquireRelease(
   Effect.sync(() => mkdtempSync(path.join(tmpdir(), "domain-sqlite-"))),
   (directory) =>
@@ -486,6 +554,290 @@ const nester = (namespace: () => Namespace | undefined): ObjectImpl =>
     };
   });
 
+const RELAY_JOB = "drain";
+const REFUSED = "refused";
+const HOUR = 3_600_000;
+
+const relayJobKey = (id: string) => `cb:relay:${id}`;
+const RELAY_JOB_KEY = relayJobKey(RELAY_JOB);
+
+type StatementMatch = (text: string, params: ReadonlyArray<unknown>) => boolean;
+
+const startsWith = (text: string, verb: string) =>
+  text.trimStart().toUpperCase().startsWith(verb);
+
+const removesRelayJob: StatementMatch = (text, params) =>
+  startsWith(text, "DELETE") &&
+  text.includes("alchemy_domain_objects") &&
+  params.includes(RELAY_JOB_KEY);
+
+const writesRelayJob: StatementMatch = (text, params) =>
+  (startsWith(text, "INSERT") || startsWith(text, "UPDATE")) &&
+  text.includes("alchemy_domain_objects") &&
+  params.includes(RELAY_JOB_KEY);
+
+const readsJob =
+  (key: string): StatementMatch =>
+  (text, params) =>
+    startsWith(text, "SELECT") &&
+    text.includes("alchemy_domain_objects") &&
+    params.includes(key);
+
+const listsJobs: StatementMatch = (text, params) =>
+  startsWith(text, "SELECT") &&
+  text.includes("alchemy_domain_objects") &&
+  params.includes("cb:");
+
+interface PassPause {
+  readonly reached: Latch.Latch;
+  readonly resume: Latch.Latch;
+}
+
+const pausePass = <Name extends string>(
+  matches: Readonly<Record<Name, StatementMatch>>
+) =>
+  Effect.gen(function* () {
+    const pending = new Map<
+      string,
+      { readonly match: StatementMatch; readonly pause: PassPause }
+    >();
+    for (const [name, match] of Object.entries<StatementMatch>(matches)) {
+      pending.set(name, {
+        match,
+        pause: {
+          reached: yield* Latch.make(false),
+          resume: yield* Latch.make(false),
+        },
+      });
+    }
+    const pauses = new Map(
+      [...pending].map(([name, { pause }]) => [name, pause] as const)
+    );
+    let pass: Fiber.Fiber<unknown, unknown> | undefined;
+    let crashed = false;
+    const handlerReturned = Effect.withFiber((fiber) =>
+      Effect.sync(() => {
+        pass ??= fiber;
+      })
+    );
+    const transformer: Statement.Transformer = (statement, _sql, fiber) => {
+      if (crashed) {
+        return Effect.never;
+      }
+      if (fiber !== pass) {
+        return Effect.succeed(statement);
+      }
+      const [text, params] = statement.compile();
+      for (const [name, { match, pause }] of pending) {
+        if (match(text, params)) {
+          pending.delete(name);
+          return pause.reached.open.pipe(
+            Effect.andThen(pause.resume.await),
+            Effect.as(statement)
+          );
+        }
+      }
+      return Effect.succeed(statement);
+    };
+    const at = (name: Name) => {
+      const pause = pauses.get(name);
+      return pause === undefined
+        ? Effect.die(new Error(`no pause named ${name}`))
+        : Effect.as(pause.reached.await, pause);
+    };
+    const crash = Effect.suspend(() => {
+      crashed = true;
+      return pass === undefined ? Effect.void : Fiber.interrupt(pass);
+    });
+    return { at, crash, handlerReturned, transformer };
+  });
+
+const relay = (
+  delivered: Queue.Queue<string>,
+  handlerReturned: Effect.Effect<void>
+): ObjectImpl =>
+  Effect.gen(function* () {
+    const state = yield* ObjectState;
+    const { storage } = state;
+    const callbacks = yield* Callbacks;
+    const relayed = yield* callbacks.make("relay", (payload: string) =>
+      Effect.gen(function* () {
+        for (const [key, row] of yield* storage.list<string>({
+          prefix: "row:",
+        })) {
+          yield* Queue.offer(delivered, row);
+          yield* storage.delete(key);
+        }
+        if (payload !== RELAY_JOB) {
+          yield* Queue.offer(delivered, payload);
+        }
+      }).pipe(
+        Effect.andThen(
+          payload === REFUSED
+            ? Effect.die(new Error("the relay refuses this payload"))
+            : Effect.void
+        ),
+        Effect.ensuring(handlerReturned)
+      )
+    );
+    const sweeper = yield* callbacks.make("sweep", (id: string) =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.Scope;
+        const runtime = yield* RuntimeContext;
+        yield* Scope.addFinalizer(
+          scope,
+          relayed
+            .cancel(id)
+            .pipe(
+              Effect.provideService(RuntimeContext, runtime),
+              Effect.orDie,
+              Effect.andThen(Queue.offer(delivered, `swept ${id}`))
+            )
+        );
+      })
+    );
+    return {
+      stage: (row: string) =>
+        state
+          .exclusive(
+            storage.transaction(
+              Effect.gen(function* () {
+                yield* storage.put(`row:${row}`, row);
+                yield* relayed.schedule(RELAY_JOB, {
+                  after: 0,
+                  payload: RELAY_JOB,
+                });
+              })
+            )
+          )
+          .pipe(Effect.orDie),
+      schedule: (id: string, payload: string, at: number) =>
+        state
+          .exclusive(relayed.schedule(id, { at, payload }))
+          .pipe(Effect.orDie),
+      recur: (payload: string) =>
+        state
+          .exclusive(
+            relayed.schedule(RELAY_JOB, { cron: "* * * * * *", payload })
+          )
+          .pipe(Effect.orDie),
+      soon: (id: string, payload: string) =>
+        state
+          .exclusive(relayed.schedule(id, { after: 0, payload }))
+          .pipe(Effect.orDie),
+      cancel: (id: string) =>
+        state.exclusive(relayed.cancel(id)).pipe(Effect.orDie),
+      sweep: (id: string, at: number) =>
+        state
+          .exclusive(sweeper.schedule(id, { at, payload: id }))
+          .pipe(Effect.orDie),
+      status: (id: string) => relayed.getStatus(id).pipe(Effect.orDie),
+      pending: () => relayed.getStatus(RELAY_JOB).pipe(Effect.orDie),
+    };
+  });
+
+const RELAY_KEY = "r-1";
+const relayObject = objectName(
+  className(probeModel.modelName, "Relay"),
+  RELAY_KEY
+);
+
+const relayHost = <Name extends string = never>(
+  matches: Readonly<Record<Name, StatementMatch>>,
+  watch: (alarms: Alarms) => Alarms = (alarms) => alarms
+) => Effect.flatMap(memorySql, (sql) => relayHostOn(sql, matches, watch));
+
+const relayHostOn = <Name extends string = never>(
+  sql: Parameters<typeof makeAlarms>[0],
+  matches: Readonly<Record<Name, StatementMatch>>,
+  watch: (alarms: Alarms) => Alarms = (alarms) => alarms
+) =>
+  Effect.gen(function* () {
+    const pauses = yield* pausePass(matches);
+    const delivered = yield* Queue.unbounded<string>();
+    const { host, started } = yield* makeObjectHost(
+      sql,
+      watch(makeAlarms(sql))
+    ).pipe(
+      Effect.provideService(Statement.CurrentTransformer, pauses.transformer)
+    );
+    const relays = yield* host.declare(
+      probeModel,
+      "Relay",
+      relay(delivered, pauses.handlerReturned)
+    );
+    const call = (method: string, ...args: ReadonlyArray<unknown>) =>
+      callObject(relays, RELAY_KEY, method, ...args);
+    return {
+      at: pauses.at,
+      crash: pauses.crash,
+      call,
+      delivered,
+      started,
+    };
+  });
+
+const fileSql = (filename: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqliteClient.make({ filename });
+    yield* migrate(sql);
+    return sql;
+  }).pipe(Effect.orDie);
+
+const outsidePass = <A>(effect: Effect.Effect<A>) =>
+  Effect.provideService(effect, InAlarmPass, false);
+
+const storeTokenlessJob = (
+  sql: Parameters<typeof makeAlarms>[0],
+  payload: string,
+  scheduledAt: number,
+  extra: Readonly<Record<string, unknown>> = {}
+) =>
+  makeObjectStorage(sql, relayObject).put(RELAY_JOB_KEY, {
+    scheduledAt,
+    due: scheduledAt,
+    payload,
+    attempts: 0,
+    ...extra,
+  });
+
+const relayAlarm = (sql: Parameters<typeof makeAlarms>[0]) =>
+  makeAlarms(sql).get(relayObject, false);
+
+const relayJobStored = (sql: Parameters<typeof makeAlarms>[0]) =>
+  Effect.map(
+    makeObjectStorage(sql, relayObject).get(RELAY_JOB_KEY),
+    (job) => job !== undefined
+  );
+
+const crashMidPass = (
+  filename: string,
+  match: StatementMatch,
+  whilePaused: (
+    sql: Parameters<typeof makeAlarms>[0],
+    call: (
+      method: string,
+      ...args: ReadonlyArray<unknown>
+    ) => Effect.Effect<unknown>
+  ) => Effect.Effect<void>
+) =>
+  Effect.gen(function* () {
+    const lifetime = yield* Scope.make();
+    const sql = yield* fileSql(filename).pipe(Scope.provide(lifetime));
+    const before = yield* relayHostOn(sql, { crash: match }).pipe(
+      Scope.provide(lifetime)
+    );
+    yield* before.started;
+    const now = yield* Clock.currentTimeMillis;
+    yield* before.call("schedule", RELAY_JOB, "boot", now);
+    assert.strictEqual(yield* Queue.take(before.delivered), "boot");
+    yield* before.at("crash");
+    yield* whilePaused(sql, before.call);
+    yield* before.crash;
+    yield* Scope.close(lifetime, Exit.void);
+    return now;
+  });
+
 describe("SQLite object host and storage", () => {
   it.live("lists a prefix as one key range", () =>
     Effect.gen(function* () {
@@ -531,6 +883,45 @@ describe("SQLite object host and storage", () => {
         "\u{10FFFF}x",
       ]);
     }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "counts objects holding staged domain outbox, inbox or projection rows with no drain job",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* memorySql;
+        const put = (object: string, entries: Record<string, unknown>) =>
+          makeObjectStorage(sql, object).put(entries);
+        yield* put("Probe/outbox-stranded", {
+          "outbox:000000000001": {},
+          "outbox:000000000002": {},
+        });
+        yield* put("Probe/outbox-draining", {
+          "outbox:000000000001": {},
+          "cb:domain%3Aoutbox:drain": { due: 1, token: "t" },
+        });
+        yield* put("Probe/inbox-stranded", { "inbox:000000000001": {} });
+        yield* put("Probe/inbox-draining-elsewhere", {
+          "inbox:000000000001": {},
+          "cb:domain%3Aoutbox:drain": { due: 1, token: "t" },
+        });
+        yield* put("Probe/projection-stranded", {
+          meta: { key: "k", accepted: 2, processed: 1 },
+        });
+        yield* put("Probe/projection-draining", {
+          meta: { key: "k", accepted: 2, processed: 1 },
+          "cb:domain%3Aprojection:drain": { due: 1, token: "t" },
+        });
+        yield* put("Probe/projection-caught-up", {
+          meta: { key: "k", accepted: 2, processed: 2 },
+        });
+        yield* put("Probe/aggregate", {
+          meta: { state: {}, version: 3 },
+          "outbox-seq": 4,
+          "outbox-progress": 5,
+        });
+        assert.strictEqual(yield* countUndrainedObjects(sql), 4);
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
   );
 
   it.live("puts more entries than one batch all or none", () =>
@@ -678,7 +1069,488 @@ describe("SQLite object host and storage", () => {
   );
 });
 
+describe("SQLite alarm pass", () => {
+  it.live(
+    "keeps a job scheduled between its pass reading it and removing it",
+    () =>
+      Effect.gen(function* () {
+        const relays = yield* relayHost({
+          removal: removesRelayJob,
+          listing: listsJobs,
+        });
+        yield* relays.started;
+        yield* relays.call("stage", "a");
+        assert.strictEqual(yield* Queue.take(relays.delivered), "a");
+        const removal = yield* relays.at("removal");
+        yield* relays.call("stage", "b");
+        const staged = yield* relays.call("pending");
+        assert.isDefined(staged);
+        yield* removal.resume.open;
+        const listing = yield* relays.at("listing");
+        assert.deepStrictEqual(yield* relays.call("pending"), staged);
+        yield* listing.resume.open;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "b");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "keeps a job scheduled while its failed run was being set to retry",
+    () =>
+      Effect.gen(function* () {
+        const relays = yield* relayHost({
+          retry: writesRelayJob,
+          listing: listsJobs,
+        });
+        yield* relays.started;
+        const now = yield* Clock.currentTimeMillis;
+        yield* relays.call("schedule", RELAY_JOB, REFUSED, now - 20);
+        assert.strictEqual(yield* Queue.take(relays.delivered), REFUSED);
+        const retry = yield* relays.at("retry");
+        yield* relays.call("schedule", RELAY_JOB, "b", now - 10);
+        yield* retry.resume.open;
+        const listing = yield* relays.at("listing");
+        assert.deepStrictEqual(yield* relays.call("pending"), {
+          scheduledAt: now - 10,
+          progress: undefined,
+        });
+        yield* listing.resume.open;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "b");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "keeps a job scheduled while its recurring run was moving to the next",
+    () =>
+      Effect.gen(function* () {
+        const relays = yield* relayHost({
+          recurrence: writesRelayJob,
+          listing: listsJobs,
+        });
+        yield* relays.started;
+        yield* relays.call("recur", "tick");
+        assert.strictEqual(yield* Queue.take(relays.delivered), "tick");
+        const recurrence = yield* relays.at("recurrence");
+        const now = yield* Clock.currentTimeMillis;
+        yield* relays.call("schedule", RELAY_JOB, "once", now);
+        yield* recurrence.resume.open;
+        const listing = yield* relays.at("listing");
+        assert.deepStrictEqual(yield* relays.call("pending"), {
+          scheduledAt: now,
+          progress: undefined,
+        });
+        yield* listing.resume.open;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "once");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "keeps the earlier alarm a job set while its pass was arming a later one",
+    () =>
+      Effect.gen(function* () {
+        const settled = yield* Deferred.make<number | null>();
+        let watching = false;
+        const relays = yield* relayHost(
+          {
+            arming: (text, params) =>
+              startsWith(text, "INSERT") &&
+              text.includes("alchemy_object_alarms") &&
+              params.includes(relayObject),
+          },
+          (alarms) => ({
+            ...alarms,
+            soonest: (classes, excluded) =>
+              Effect.gen(function* () {
+                if (watching && !excluded.includes(relayObject)) {
+                  watching = false;
+                  yield* Deferred.succeed(
+                    settled,
+                    yield* alarms.get(relayObject, false)
+                  );
+                }
+                return yield* alarms.soonest(classes, excluded);
+              }),
+          })
+        );
+        yield* relays.started;
+        const now = yield* Clock.currentTimeMillis;
+        yield* relays.call("schedule", "later", "later", now + HOUR);
+        yield* relays.call("stage", "a");
+        assert.strictEqual(yield* Queue.take(relays.delivered), "a");
+        const arming = yield* relays.at("arming");
+        yield* relays.call("stage", "b");
+        const staged = yield* relays.call("pending");
+        assert.isTrue(
+          Predicate.hasProperty(staged, "scheduledAt") &&
+            Predicate.isNumber(staged.scheduledAt)
+        );
+        watching = true;
+        yield* arming.resume.open;
+        const due = yield* Deferred.await(settled);
+        assert.isTrue(
+          due !== null &&
+            Predicate.hasProperty(staged, "scheduledAt") &&
+            Predicate.isNumber(staged.scheduledAt) &&
+            due <= staged.scheduledAt
+        );
+        assert.strictEqual(yield* Queue.take(relays.delivered), "b");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "keeps a job cancelled and scheduled again between its alarm pass reading it and removing it",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* memorySql;
+        const storage = makeObjectStorage(sql, relayObject);
+        const jobs = makeCallbackStorage(sql, storage, relayObject);
+        yield* storage.put(RELAY_JOB_KEY, { due: 1, token: "read" });
+        yield* jobs.alarmPass(
+          Effect.gen(function* () {
+            yield* jobs.storage.get(RELAY_JOB_KEY);
+            yield* outsidePass(jobs.storage.delete(RELAY_JOB_KEY));
+            yield* outsidePass(
+              jobs.storage.put(RELAY_JOB_KEY, { due: 2, token: "again" })
+            );
+            assert.isFalse(yield* jobs.storage.delete(RELAY_JOB_KEY));
+          })
+        );
+        assert.deepStrictEqual(yield* storage.get(RELAY_JOB_KEY), {
+          due: 2,
+          token: "again",
+        });
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "moves a job its alarm pass read to its next run even when the written job carries a new token",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* memorySql;
+        const storage = makeObjectStorage(sql, relayObject);
+        const jobs = makeCallbackStorage(sql, storage, relayObject);
+        yield* storage.put(RELAY_JOB_KEY, { due: 1, token: "read" });
+        yield* jobs.alarmPass(
+          Effect.gen(function* () {
+            yield* jobs.storage.get(RELAY_JOB_KEY);
+            yield* jobs.storage.put(RELAY_JOB_KEY, { due: 2, token: "minted" });
+          })
+        );
+        assert.deepStrictEqual(yield* storage.get(RELAY_JOB_KEY), {
+          due: 2,
+          token: "minted",
+        });
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "removes in an alarm pass no job read by an earlier pass or before the pass listed its jobs",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* memorySql;
+        const storage = makeObjectStorage(sql, relayObject);
+        const jobs = makeCallbackStorage(sql, storage, relayObject);
+        yield* storage.put(RELAY_JOB_KEY, { due: 1, token: "read" });
+        yield* jobs.alarmPass(jobs.storage.get(RELAY_JOB_KEY));
+        assert.isFalse(
+          yield* jobs.alarmPass(jobs.storage.delete(RELAY_JOB_KEY))
+        );
+        yield* jobs.alarmPass(
+          Effect.gen(function* () {
+            yield* jobs.storage.get(RELAY_JOB_KEY);
+            yield* jobs.storage.list({ prefix: "cb:" });
+            assert.isFalse(yield* jobs.storage.delete(RELAY_JOB_KEY));
+          })
+        );
+        assert.isTrue(
+          yield* jobs.alarmPass(
+            Effect.andThen(
+              jobs.storage.get(RELAY_JOB_KEY),
+              jobs.storage.delete(RELAY_JOB_KEY)
+            )
+          )
+        );
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "keeps a job cancelled and scheduled again while its pass was removing the run it read without a token",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* memorySql;
+        const now = yield* Clock.currentTimeMillis;
+        yield* storeTokenlessJob(sql, "tokenless", now - 20);
+        const relays = yield* relayHostOn(sql, {
+          removal: removesRelayJob,
+          listing: listsJobs,
+        });
+        yield* relays.started;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "tokenless");
+        const removal = yield* relays.at("removal");
+        yield* relays.call("cancel", RELAY_JOB);
+        yield* relays.call("schedule", RELAY_JOB, "again", now - 10);
+        yield* removal.resume.open;
+        const listing = yield* relays.at("listing");
+        assert.deepStrictEqual(yield* relays.call("pending"), {
+          scheduledAt: now - 10,
+          progress: undefined,
+        });
+        yield* listing.resume.open;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "again");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "keeps a job cancelled and scheduled again while its pass was setting the failed run it read without a token to retry",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* memorySql;
+        const now = yield* Clock.currentTimeMillis;
+        yield* storeTokenlessJob(sql, REFUSED, now - 20);
+        const relays = yield* relayHostOn(sql, {
+          retry: writesRelayJob,
+          listing: listsJobs,
+        });
+        yield* relays.started;
+        assert.strictEqual(yield* Queue.take(relays.delivered), REFUSED);
+        const retry = yield* relays.at("retry");
+        yield* relays.call("cancel", RELAY_JOB);
+        yield* relays.call("schedule", RELAY_JOB, "again", now - 10);
+        yield* retry.resume.open;
+        const listing = yield* relays.at("listing");
+        assert.deepStrictEqual(yield* relays.call("pending"), {
+          scheduledAt: now - 10,
+          progress: undefined,
+        });
+        yield* listing.resume.open;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "again");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "keeps a job cancelled and scheduled again while its pass was moving the recurring run it read without a token to the next",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* memorySql;
+        const now = yield* Clock.currentTimeMillis;
+        yield* storeTokenlessJob(sql, "tick", now - 20, {
+          recurrence: { cron: "* * * * * *" },
+        });
+        const relays = yield* relayHostOn(sql, {
+          recurrence: writesRelayJob,
+          listing: listsJobs,
+        });
+        yield* relays.started;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "tick");
+        const recurrence = yield* relays.at("recurrence");
+        yield* relays.call("cancel", RELAY_JOB);
+        yield* relays.call("schedule", RELAY_JOB, "once", now - 10);
+        yield* recurrence.resume.open;
+        const listing = yield* relays.at("listing");
+        assert.deepStrictEqual(yield* relays.call("pending"), {
+          scheduledAt: now - 10,
+          progress: undefined,
+        });
+        yield* listing.resume.open;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "once");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "removes each due job of a pass by its own read when one is scheduled again before the pass reads it",
+    () =>
+      Effect.gen(function* () {
+        const relays = yield* relayHost({
+          read: readsJob(relayJobKey("second")),
+          listing: listsJobs,
+        });
+        const now = yield* Clock.currentTimeMillis;
+        for (const id of ["first", "second", "third"]) {
+          yield* relays.call("schedule", id, id, now - 20);
+        }
+        yield* relays.started;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "first");
+        assert.strictEqual(yield* Queue.take(relays.delivered), "second");
+        const read = yield* relays.at("read");
+        yield* relays.call("schedule", "second", "second again", now - 10);
+        yield* read.resume.open;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "third");
+        const listing = yield* relays.at("listing");
+        assert.isUndefined(yield* relays.call("status", "first"));
+        assert.isUndefined(yield* relays.call("status", "third"));
+        assert.deepStrictEqual(yield* relays.call("status", "second"), {
+          scheduledAt: now - 10,
+          progress: undefined,
+        });
+        yield* listing.resume.open;
+        assert.strictEqual(yield* Queue.take(relays.delivered), "second again");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.effect(
+    "keeps an alarm due at time zero that a command set while its object's pass ran",
+    () =>
+      Effect.gen(function* () {
+        assert.strictEqual(yield* Clock.currentTimeMillis, 0);
+        const settled = yield* Deferred.make<number | null>();
+        const relays = yield* relayHost(
+          { removal: removesRelayJob },
+          (alarms) => ({
+            ...alarms,
+            finishFiring: (object) =>
+              Effect.gen(function* () {
+                yield* alarms.finishFiring(object);
+                yield* Deferred.succeed(
+                  settled,
+                  yield* alarms.get(object, false)
+                );
+              }),
+          })
+        );
+        yield* relays.started;
+        yield* relays.call("stage", "a");
+        assert.strictEqual(yield* Queue.take(relays.delivered), "a");
+        const removal = yield* relays.at("removal");
+        yield* relays.call("soon", "b", "b");
+        yield* removal.resume.open;
+        assert.strictEqual(yield* Deferred.await(settled), 0);
+        assert.strictEqual(yield* Queue.take(relays.delivered), "b");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "cancels a job from a finalizer a handler added to its own scope",
+    () =>
+      Effect.gen(function* () {
+        const relays = yield* relayHost({});
+        yield* relays.started;
+        const now = yield* Clock.currentTimeMillis;
+        yield* relays.call("schedule", "later", "later", now + HOUR);
+        yield* relays.call("sweep", "later", now);
+        assert.strictEqual(yield* Queue.take(relays.delivered), "swept later");
+        assert.isUndefined(yield* relays.call("status", "later"));
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live("retries a failed run that nothing scheduled again", () =>
+    Effect.gen(function* () {
+      const relays = yield* relayHost({});
+      yield* relays.started;
+      const now = yield* Clock.currentTimeMillis;
+      yield* relays.call("schedule", RELAY_JOB, REFUSED, now);
+      assert.strictEqual(yield* Queue.take(relays.delivered), REFUSED);
+      assert.strictEqual(yield* Queue.take(relays.delivered), REFUSED);
+      assert.deepStrictEqual(yield* relays.call("pending"), {
+        scheduledAt: now,
+        progress: undefined,
+      });
+    }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "fires at boot a job a crash cut off mid-pass even when a command first schedules a later one",
+    () =>
+      Effect.gen(function* () {
+        const { domainPath } = yield* tempPaths;
+        const now = yield* crashMidPass(
+          domainPath,
+          removesRelayJob,
+          () => Effect.void
+        );
+        const sql = yield* fileSql(domainPath);
+        assert.isTrue(yield* relayJobStored(sql));
+        const after = yield* relayHostOn(sql, {});
+        yield* after.call("schedule", "later", "later", now + HOUR);
+        const due = yield* relayAlarm(sql);
+        assert.isTrue(due !== null && due <= now);
+        yield* after.started;
+        assert.strictEqual(yield* Queue.take(after.delivered), "boot");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "fires at boot a job a crash cut off mid-pass after a command moved its alarm later",
+    () =>
+      Effect.gen(function* () {
+        const { domainPath } = yield* tempPaths;
+        const later = yield* Effect.map(
+          Clock.currentTimeMillis,
+          (now) => now + HOUR
+        );
+        const now = yield* crashMidPass(
+          domainPath,
+          removesRelayJob,
+          (sql, call) =>
+            Effect.gen(function* () {
+              yield* call("schedule", "later", "later", later);
+              assert.strictEqual(yield* relayAlarm(sql), later);
+            })
+        );
+        const sql = yield* fileSql(domainPath);
+        assert.isTrue(yield* relayJobStored(sql));
+        const after = yield* relayHostOn(sql, {});
+        const due = yield* relayAlarm(sql);
+        assert.isTrue(due !== null && due <= now);
+        yield* after.started;
+        assert.strictEqual(yield* Queue.take(after.delivered), "boot");
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+
+  it.live(
+    "leaves no alarm at boot for an object whose pass a crash cut off after its last job",
+    () =>
+      Effect.gen(function* () {
+        const { domainPath } = yield* tempPaths;
+        yield* crashMidPass(domainPath, listsJobs, () => Effect.void);
+        const sql = yield* fileSql(domainPath);
+        assert.isFalse(yield* relayJobStored(sql));
+        assert.isNotNull(yield* relayAlarm(sql));
+        yield* relayHostOn(sql, {});
+        assert.isNull(yield* relayAlarm(sql));
+      }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+});
+
 describe("SQLite domain host", () => {
+  it.live(
+    "delivers an event committed while its domain outbox drain was being removed to the view and the policy",
+    () =>
+      Effect.gen(function* () {
+        const options = yield* tempPaths;
+        const hold = yield* holdDomainOutboxDrainRemoval("race-1");
+        const teller = Teller.layer(OpenAuditLive).pipe(
+          Layer.provide(
+            DomainSqlite.layer(options).pipe(
+              Layer.provide(
+                Layer.succeed(Statement.CurrentTransformer, hold.transformer)
+              )
+            )
+          )
+        );
+        yield* Effect.gen(function* () {
+          const accounts = yield* Account;
+          const summaries = yield* AccountSummary;
+          yield* accounts.send(
+            new OpenAccount({ accountId: "race-1", owner: "rae" })
+          );
+          yield* hold.reached.await;
+          yield* accounts.send(
+            new DepositMoney({ accountId: "race-1", amount: 5 })
+          );
+          yield* hold.resume.open;
+          yield* summaries.waitFor(
+            Account.ref("race-1"),
+            { balance: { equals: 5 } },
+            { timeout: "10 seconds" }
+          );
+          yield* summaries.waitFor(
+            Account.ref("audit-race-1"),
+            { owner: { equals: "race-1" } },
+            { timeout: "10 seconds" }
+          );
+        }).pipe(Effect.provide(teller), Effect.scoped);
+      })
+  );
+
   it.live("refuses a second open of one domain until the first closes", () =>
     Effect.gen(function* () {
       const options = yield* tempPaths;

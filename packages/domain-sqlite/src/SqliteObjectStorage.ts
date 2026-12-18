@@ -1,7 +1,15 @@
 import { retentionWindows } from "@alchemy.run/domain/DurableObjects";
 import type { Retention } from "@alchemy.run/domain/DurableObjects";
 import type { ListOptions, ObjectStorage } from "alchemy/Workers/ObjectHost";
-import { Array as Arr, Clock, Effect } from "effect";
+import type { CallbackStorage } from "alchemy/Workers/StorageCallbacks";
+import {
+  Array as Arr,
+  Clock,
+  Context,
+  Effect,
+  Option,
+  Predicate,
+} from "effect";
 import { SqlError } from "effect/sql";
 import type { SqlClient, Statement } from "effect/sql";
 
@@ -12,6 +20,14 @@ const PUT_BATCH = 256;
 const SWEEP_BATCH = 1000;
 const ALARM_BATCH = 64;
 const LEASES = ["outbox-lease", "inbox-lease", "drain-lease", "bf:q-lease"];
+const FIRING = -1;
+const JOB_PREFIX = "cb:";
+const DRAINED_QUEUES = ["outbox", "inbox"];
+
+export const InAlarmPass = Context.Reference<boolean>(
+  "cairn/domain-sqlite/SqliteObjectStorage/InAlarmPass",
+  { defaultValue: () => false }
+);
 
 const encode = (value: unknown) => JSON.stringify(value) ?? "null";
 
@@ -165,20 +181,146 @@ export const makeObjectStorage = (sql: Sql, object: string): ObjectStorage => {
   return storage as ObjectStorage;
 };
 
+const tokenOf = (job: unknown) =>
+  Predicate.hasProperty(job, "token") && Predicate.isString(job.token)
+    ? Option.some(job.token)
+    : Option.none();
+
+interface PassRead {
+  readonly key: string;
+  readonly token: Option.Option<string>;
+}
+
+export const makeCallbackStorage = (
+  sql: Sql,
+  storage: ObjectStorage,
+  object: string
+) => {
+  let lastRead = Option.none<PassRead>();
+
+  const forget = () => {
+    lastRead = Option.none();
+  };
+
+  const takeRead = (key: string) => {
+    const read = Option.filter(lastRead, (entry) => entry.key === key);
+    forget();
+    return read;
+  };
+
+  const stillHolds = (token: Option.Option<string>) =>
+    Option.match(token, {
+      onNone: () => sql`json_extract(value, '$.token') IS NULL`,
+      onSome: (value) => sql`json_extract(value, '$.token') = ${value}`,
+    });
+
+  const putIfStill = Effect.fnUntraced(function* (
+    key: string,
+    job: unknown,
+    token: Option.Option<string>
+  ) {
+    const at = yield* Clock.currentTimeMillis;
+    yield* sql`UPDATE alchemy_domain_objects SET value = ${encode(job)}, at = ${at}
+      WHERE object = ${object} AND key = ${key} AND ${stillHolds(token)}`;
+  }, Effect.orDie);
+
+  const deleteIfStill = (key: string, token: Option.Option<string>) =>
+    sql<{ readonly key: string }>`DELETE FROM alchemy_domain_objects
+      WHERE object = ${object} AND key = ${key} AND ${stillHolds(token)}
+      RETURNING key`.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.orDie
+    );
+
+  const callbackStorage: CallbackStorage = {
+    get: <T>(key: string) =>
+      Effect.tap(storage.get<T>(key), (job) =>
+        Effect.gen(function* () {
+          if (yield* InAlarmPass) {
+            lastRead = Option.some({ key, token: tokenOf(job) });
+          }
+        })
+      ),
+    put: Effect.fnUntraced(function* (key: string, job: unknown) {
+      if (!(yield* InAlarmPass)) {
+        return yield* storage.put(key, job);
+      }
+      const token = Option.match(takeRead(key), {
+        onNone: () => tokenOf(job),
+        onSome: (read) => read.token,
+      });
+      return yield* putIfStill(key, job, token);
+    }),
+    delete: Effect.fnUntraced(function* (key: string) {
+      if (!(yield* InAlarmPass)) {
+        return yield* storage.delete(key);
+      }
+      const token = Option.flatMap(takeRead(key), (read) => read.token);
+      return yield* deleteIfStill(key, token);
+    }),
+    list: <T>(options: { readonly prefix: string }) =>
+      Effect.gen(function* () {
+        if (yield* InAlarmPass) {
+          forget();
+        }
+        return yield* storage.list<T>(options);
+      }),
+  };
+
+  return {
+    storage: callbackStorage,
+    alarmPass: <A, E, R>(pass: Effect.Effect<A, E, R>) =>
+      pass.pipe(
+        Effect.provideService(InAlarmPass, true),
+        Effect.ensuring(Effect.sync(forget))
+      ),
+  };
+};
+
+const drainJob = (queue: string) =>
+  `${JOB_PREFIX}${encodeURIComponent(`domain:${queue}`)}:drain`;
+
+export const countUndrainedObjects = (sql: Sql) => {
+  const undrained = (key: string) => sql`NOT EXISTS (
+    SELECT 1 FROM alchemy_domain_objects AS job
+    WHERE job.object = staged.object AND job.key = ${key}
+  )`;
+  const queues = DRAINED_QUEUES.map((queue) =>
+    sql.and([underPrefix(sql, `${queue}:`), undrained(drainJob(queue))])
+  );
+  const projection = sql.and([
+    sql`key = 'meta'`,
+    sql`json_extract(value, '$.key') IS NOT NULL`,
+    sql`json_extract(value, '$.processed') < json_extract(value, '$.accepted')`,
+    undrained(drainJob("projection")),
+  ]);
+  return sql<{
+    readonly objects: number;
+  }>`SELECT count(DISTINCT object) AS objects
+    FROM alchemy_domain_objects AS staged
+    WHERE ${sql.or([...queues, projection])}`.pipe(
+    Effect.map((rows) => rows[0]?.objects ?? 0),
+    Effect.orDie
+  );
+};
+
 export const makeAlarms = (sql: Sql) => {
   const besides = (excluded: ReadonlyArray<string>) =>
     excluded.length === 0 ? sql`` : sql`AND object NOT IN ${sql.in(excluded)}`;
   return {
     set: (object: string, due: number) =>
       sql`INSERT INTO alchemy_object_alarms (object, due) VALUES (${object}, ${due})
-        ON CONFLICT (object) DO UPDATE SET due = excluded.due`.pipe(
-        Effect.asVoid,
-        Effect.orDie
-      ),
-    get: (object: string) =>
+        ON CONFLICT (object) DO UPDATE SET due = CASE
+          WHEN alchemy_object_alarms.due = ${FIRING} THEN excluded.due
+          ELSE min(alchemy_object_alarms.due, excluded.due)
+        END`.pipe(Effect.asVoid, Effect.orDie),
+    get: (object: string, firing: boolean) =>
       sql<{ readonly due: number }>`SELECT due FROM alchemy_object_alarms
         WHERE object = ${object}`.pipe(
-        Effect.map((rows) => rows[0]?.due ?? null),
+        Effect.map((rows) => {
+          const due = rows[0]?.due;
+          return due === undefined || (firing && due === FIRING) ? null : due;
+        }),
         Effect.orDie
       ),
     soonest: (
@@ -194,11 +336,31 @@ export const makeAlarms = (sql: Sql) => {
             FROM alchemy_object_alarms
             WHERE ${sql.literal(classOfObject)} IN ${sql.in(classes)} ${besides(excluded)}
             ORDER BY due LIMIT ${ALARM_BATCH}`.pipe(Effect.orDie),
-    clear: (object: string, due: number) =>
-      sql`DELETE FROM alchemy_object_alarms WHERE object = ${object} AND due = ${due}`.pipe(
+    startFiring: (object: string) =>
+      sql`UPDATE alchemy_object_alarms SET due = ${FIRING} WHERE object = ${object}`.pipe(
         Effect.asVoid,
         Effect.orDie
       ),
+    finishFiring: (object: string) =>
+      sql`DELETE FROM alchemy_object_alarms WHERE object = ${object} AND due = ${FIRING}`.pipe(
+        Effect.asVoid,
+        Effect.orDie
+      ),
+    rebuild: sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql`DELETE FROM alchemy_object_alarms WHERE due = ${FIRING}`;
+          yield* sql`INSERT INTO alchemy_object_alarms (object, due)
+            SELECT object, min(json_extract(value, '$.due'))
+            FROM alchemy_domain_objects
+            WHERE ${underPrefix(sql, JOB_PREFIX)}
+              AND json_extract(value, '$.due') IS NOT NULL
+            GROUP BY object
+            ON CONFLICT (object) DO UPDATE
+              SET due = min(alchemy_object_alarms.due, excluded.due)`;
+        })
+      )
+      .pipe(Effect.orDie),
   };
 };
 

@@ -38,6 +38,12 @@ _Avoid_: workspace, repo (for the Cairn concept)
 
 **Domain store**: `domain.sqlite`: the domain's events, aggregates and views (`packages/domain-sqlite`, `DomainSqlite.ts`). Every row the web app reads comes from it.
 
+**Alarm pass**: One run of a domain object's due callback jobs when its alarm fires (`alarmPass` in `SqliteObjectStorage.ts`, inside `InAlarmPass`). The pass removes a job, or writes its retry or next run, only while the job still holds the token the pass read for it, or still holds none when the pass read none, so a command that cancels or schedules the job again during the pass keeps its change. Calls outside the pass, a job's own handler and the finalizers on its scope among them, read and write jobs directly.
+
+**Firing mark**: The due time of -1, which no schedule produces, that an object's alarm row holds while its alarm pass runs (`alchemy_object_alarms`). While the pass runs, reading the alarm finds none and setting it replaces the mark; at any other time a mark reads as due at once, so a job scheduled then leaves it in place. Setting an alarm that holds a real time keeps the earlier of the two. The row is deleted after the pass only if it still holds the mark. At boot, before any command runs, the domain store drops every mark and sets each object's alarm no later than its earliest due job, so a pass a crash cut off runs again at once.
+
+**Domain outbox**: The queue of events an aggregate or a view stages in the domain store, in the transaction that commits them, for its downstream views and policies, delivered by its drain job. _Avoid_: outbox alone, which is the browser's.
+
 **Workflow store**: `workflows.sqlite`: the state of the durable workflow engine that runs the domain's sagas and policies (`SqliteWorkflowEngine.ts`).
 
 **Brain store**: `brain.sqlite`: pi-durable's own storage of conversations, transcripts, tasks and documents (`packages/harness/src/pi/PiStorage.ts`).

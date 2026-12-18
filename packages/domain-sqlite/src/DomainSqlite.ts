@@ -20,6 +20,7 @@ import type { WorkflowEngine } from "effect/workflow";
 
 import { makeObjectHost } from "./SqliteObjectHost.ts";
 import {
+  countUndrainedObjects,
   makeAlarms,
   migrate,
   releaseLeases,
@@ -101,6 +102,12 @@ const layerPlatform = (options: DomainSqliteOptions) =>
       const sql = yield* openDomain(options.domainPath);
       yield* migrate(sql);
       yield* releaseLeases(sql);
+      const undrained = yield* countUndrainedObjects(sql);
+      if (undrained > 0) {
+        yield* Effect.logWarning(
+          `Domain SQLite boot found ${undrained} objects holding staged domain outbox, policy inbox or domain projection rows with no drain job to deliver them. Each object's rows move only when it next schedules a drain: an aggregate when its next command commits, a view, policy or domain projection when its next event is delivered. An object that receives no more events, such as a domain projection of an earlier generation, keeps its rows; find them by object in alchemy_domain_objects in domain.sqlite.`
+        );
+      }
       const { host, started } = yield* makeObjectHost(sql, makeAlarms(sql));
       yield* sweep(sql, options.retention ?? {}).pipe(
         Effect.catchCause((cause) =>

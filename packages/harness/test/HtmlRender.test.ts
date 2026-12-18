@@ -106,7 +106,7 @@ const withRender = <A, E>(
   });
 
 const prepared = (render: HtmlRender["Service"], html: string, cwd: string) =>
-  Effect.flip(render.prepare({ html, cwd }));
+  Effect.flip(render.prepare({ html, imageFolder: Option.some(cwd) }));
 
 describe("html page preparation", () => {
   it("finds viewport height units only in CSS", () => {
@@ -189,7 +189,7 @@ describe("html page preparation", () => {
 
         const html = yield* render.prepare({
           html: `<img src="${path.join(cwd, "shot.png")}"><i style="background:url(${path.join(attachments, "att-1.png")})"></i>`,
-          cwd,
+          imageFolder: Option.some(cwd),
         });
 
         assert.notInclude(html, path.join(cwd, "shot.png"));
@@ -200,6 +200,38 @@ describe("html page preparation", () => {
         assert.include(html, "url(data:image/png;base64,");
       })
     ).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "inlines only attached images for a page with no image folder",
+    () =>
+      withRender((render, { cwd, attachments }) =>
+        Effect.gen(function* () {
+          writeFileSync(path.join(cwd, "shot.png"), PNG);
+          writeFileSync(path.join(attachments, "att-2.png"), PNG);
+
+          const attached = yield* render.prepare({
+            html: `<img src="${path.join(attachments, "att-2.png")}">`,
+            imageFolder: Option.none(),
+          });
+          const refused = yield* Effect.flip(
+            render.prepare({
+              html: `<img src="${path.join(cwd, "shot.png")}">`,
+              imageFolder: Option.none(),
+            })
+          );
+
+          assert.deepStrictEqual(
+            {
+              attachedInlined: attached.includes("data:image/png;base64,"),
+              refused: refused.message.includes(
+                "is not one of the brain's attachments"
+              ),
+            },
+            { attachedInlined: true, refused: true }
+          );
+        })
+      ).pipe(Effect.scoped)
   );
 
   it.effect(
@@ -348,7 +380,7 @@ describe.runIf(hasChromium)("headless render", () => {
           const server = yield* loopbackServer;
           const capture = yield* render.preview({
             html: `<!doctype html><html><head></head><body><div style="height:300px;background:var(--chart-1)"></div><img src="http://127.0.0.1:${String(server.port)}/health.png" onerror="console.log('loopback blocked')" onload="console.log('loopback reached')"><script>console.warn('hello from the page'); window.addEventListener('load', () => { throw new Error('boom'); });</script></body></html>`,
-            cwd,
+            imageFolder: Option.some(cwd),
             width: Option.some(400),
             appearance: Option.some("light"),
           });
@@ -386,7 +418,7 @@ describe.runIf(hasChromium)("headless render", () => {
             html: `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:0">${'<div style="height:100px"></div>'.repeat(
               6
             )}</div>`,
-            cwd,
+            imageFolder: Option.some(cwd),
             title: "  Grid  ",
             height: 5000,
             threadId: ThreadId.make("thr_render"),

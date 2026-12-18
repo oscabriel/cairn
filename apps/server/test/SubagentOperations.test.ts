@@ -21,6 +21,7 @@ import {
   RequestLaunch,
   RequestStop,
   Thread,
+  UnarchiveThread,
 } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { asSystem } from "@cairn/domain/AsSystem";
@@ -47,6 +48,7 @@ import { durable } from "@cairn/harness/pi/Durable";
 import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
 import { PiHarness, ThreadNotOpen } from "@cairn/harness/pi/PiHarness";
 import { readThreadBinding, ThreadDoc } from "@cairn/harness/pi/ThreadDoc";
+import { PROJECT_WORK_TOOLS } from "@cairn/harness/tools/RoleGate";
 import { SubagentOperations } from "@cairn/harness/tools/SubagentTools";
 import type { SpawnSubagentRequest } from "@cairn/harness/tools/SubagentTools";
 import {
@@ -60,6 +62,7 @@ import type {
   FauxProviderHandle,
   FauxResponseStep,
 } from "@earendil-works/pi-ai";
+import { AgentDoc } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "@effect/vitest";
 import {
   Context,
@@ -1396,6 +1399,41 @@ const bindingOf = (world: World, threadId: ThreadId) =>
     return { role: binding.role, projectTitle: binding.projectTitle };
   });
 
+const forgetToolScope = (world: World, threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const conversationId = yield* world.pi.conversationOf(threadId);
+
+    yield* durable("forget-tool-scope", async (context) => {
+      await world.pi.harness.commit(async (tx) => {
+        const agent = await tx.doc(AgentDoc, conversationId);
+
+        delete agent.tools;
+        delete agent.modelTools;
+      }, context);
+    });
+  });
+
+const workTools = (names: ReadonlyArray<string>) =>
+  names.filter((name) => PROJECT_WORK_TOOLS.includes(name));
+
+const workToolsOf = (world: World, threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const conversationId = yield* world.pi.conversationOf(threadId);
+    const agent = yield* durable("read-agent", async (context) => {
+      const handle = await world.pi.harness.conversation(
+        conversationId,
+        context
+      );
+
+      return handle === undefined ? undefined : await handle.agent(context);
+    });
+
+    return {
+      callable: workTools((agent?.callable ?? []).map((tool) => tool.name)),
+      offered: workTools((agent?.tools ?? []).map((tool) => tool.name)),
+    };
+  });
+
 describe("the boot pass over thread roles", () => {
   it.live(
     "gives open threads their role once, skips archived ones, survives a failing thread and leaves a run alone",
@@ -1490,6 +1528,55 @@ describe("the boot pass over thread roles", () => {
           },
           failing: { changed: 1, unchanged: 1, skipped: 1, failed: 1 },
           otherAnswered: true,
+        });
+      }).pipe(Effect.scoped),
+    OPS_LIMIT
+  );
+
+  it.live(
+    "gives a thread its role and that role's tools when it is unarchived, also one with no role recorded",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* projectWorld();
+        const unarchived = ThreadId.make("t-ops-unarchived");
+        const send = (command: ArchiveThread | UnarchiveThread) =>
+          world.access.run(
+            Effect.gen(function* () {
+              const threads = yield* Thread;
+
+              yield* threads.send(command);
+            })
+          );
+
+        yield* launchTopLevel(world, unarchived);
+        yield* send(new ArchiveThread({ threadId: unarchived }));
+        yield* forgetRole(world, unarchived);
+        yield* forgetToolScope(world, unarchived);
+
+        const before = yield* workToolsOf(world, unarchived);
+        const roleBefore = (yield* bindingOf(world, unarchived)).role;
+
+        yield* send(new UnarchiveThread({ threadId: unarchived }));
+
+        const bound = yield* eventually(
+          "the unarchived thread to get its role",
+          bindingOf(world, unarchived),
+          (binding) => Option.isSome(binding.role)
+        );
+        const after = yield* workToolsOf(world, unarchived);
+
+        expect({
+          roleBefore,
+          before,
+          role: bound.role,
+          projectTitle: bound.projectTitle,
+          after,
+        }).toStrictEqual({
+          roleBefore: Option.none(),
+          before: { callable: PROJECT_WORK_TOOLS, offered: PROJECT_WORK_TOOLS },
+          role: Option.some("project"),
+          projectTitle: Option.some(`Project ${PROJECT}`),
+          after: { callable: [], offered: [] },
         });
       }).pipe(Effect.scoped),
     OPS_LIMIT

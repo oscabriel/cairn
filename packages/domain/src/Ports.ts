@@ -120,6 +120,7 @@ export const HarnessOperation = Schema.Literals([
   "interaction",
   "compact",
   "toolSwitches",
+  "role",
 ]);
 
 export class HarnessFailed extends Schema.TaggedError<HarnessFailed>()(
@@ -145,6 +146,11 @@ export const ConversationSpec = Schema.Struct({
 });
 
 export type ConversationSpec = typeof ConversationSpec.Type;
+
+export type RoleRebind = Pick<
+  ConversationSpec,
+  "threadId" | "role" | "origin" | "projectTitle"
+>;
 
 export const ModelChoice = Schema.Struct({
   threadId: ThreadId,
@@ -386,6 +392,7 @@ export class PiHarnessPort extends Context.Service<
     setToolSwitches(
       choice: ToolSwitchesChoice
     ): Effect.Effect<void, HarnessFailed>;
+    rebindRole(rebind: RoleRebind): Effect.Effect<void, HarnessFailed>;
     submitTurn(request: TurnRequest): Effect.Effect<void, HarnessFailed>;
     signalApproval(
       request: ApprovalSignalRequest

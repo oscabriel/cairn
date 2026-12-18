@@ -1,11 +1,10 @@
-import { mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { Thread } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
-import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { ThreadId } from "@cairn/domain/Ids";
 import { HarnessNote } from "@cairn/domain/Ports";
-import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
+import { NO_LIMIT_BUDGET } from "@cairn/domain/Types";
 import { BASH } from "@cairn/harness/tools/CodingTools";
 import { BackgroundCommandLine } from "@cairn/harness/transcript/TranscriptHub";
 import { NOTE_ENTRY_KIND } from "@cairn/harness/transcript/TranscriptProjection";
@@ -13,6 +12,7 @@ import type { FauxResponseStep, Message } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import { Duration, Effect, Option, Predicate, Queue, Schema } from "effect";
 
+import { SCRATCH_PROJECT_ID } from "../src/model/BootSeed.ts";
 import {
   bearer,
   bootBrain,
@@ -41,7 +41,6 @@ const COMMAND = "sleep 120; echo done";
 const NOTE_HEAD = "Cairn note: background command";
 
 const ids = {
-  projectId: ProjectId.make("p-background-stop"),
   threadId: ThreadId.make("t-background-stop"),
 };
 
@@ -228,10 +227,6 @@ describe("the background command stop route", () => {
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-background-stop-");
-        const root = path.join(dir, "project");
-
-        mkdirSync(root);
-
         const brain = yield* Effect.acquireRelease(
           bootBrain({ dataDir: path.join(dir, "brain") }),
           (booted) => booted.stop
@@ -240,33 +235,21 @@ describe("the background command stop route", () => {
         const requests: Array<ReadonlyArray<Message>> = [];
 
         yield* withApi(brain, device.token, (api) =>
-          Effect.gen(function* () {
-            yield* api.AddProject({
-              projectId: ids.projectId,
-              title: Title.make("Background stop"),
-              root,
-              isScratch: false,
-            });
-            yield* api.LaunchProjectThread(
-              {
-                threadId: ids.threadId,
-                projectId: ids.projectId,
-                launch: {
-                  title: Option.none(),
-                  model: Option.some(FAUX_MODEL),
-                  workspace: {
-                    _tag: "ProjectCheckout",
-                    branch: Option.none(),
-                    path: Option.none(),
-                  },
-                  modeCeiling: "full-access",
-                  permissions: { mode: "full-access", allow: [] },
-                  budget: NO_LIMIT_BUDGET,
-                },
+          api.LaunchScratchThread(
+            {
+              threadId: ids.threadId,
+              projectId: SCRATCH_PROJECT_ID,
+              launch: {
+                title: Option.none(),
+                model: Option.some(FAUX_MODEL),
+                workspace: { _tag: "ScratchDir", path: Option.none() },
+                modeCeiling: "full-access",
+                permissions: { mode: "full-access", allow: [] },
+                budget: NO_LIMIT_BUDGET,
               },
-              { consistency: "strong" }
-            );
-          })
+            },
+            { consistency: "strong" }
+          )
         );
         yield* idle(brain);
         yield* drive(brain, requests);

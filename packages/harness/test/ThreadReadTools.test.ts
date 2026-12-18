@@ -1,3 +1,6 @@
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { ModelSpec, Title } from "@cairn/domain/Types";
 import type { ThreadRole } from "@cairn/domain/Types";
@@ -17,14 +20,15 @@ import {
 } from "@earendil-works/pi-durable";
 import type {
   Conversation,
+  EntryRecord,
   Extension,
   JsonObject,
 } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { Context, DateTime, Effect, Layer, Option, Ref, Schema } from "effect";
 
-import { hiddenToolsOf } from "../src/pi/PiHarness.ts";
 import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
+import { hiddenToolsOf } from "../src/tools/RoleGate.ts";
 import {
   pageRequestOf,
   readingText,
@@ -50,6 +54,7 @@ import {
 } from "../src/transcript/ThreadPages.ts";
 import type { PageRequest, ThreadPage } from "../src/transcript/ThreadPages.ts";
 import {
+  permissionsOf,
   runTurn,
   specOf,
   startKit,
@@ -80,6 +85,7 @@ const earlierThread: ListedThread = {
 
 const request = (overrides: Partial<PageRequest> = {}): PageRequest => ({
   view: "messages",
+  toolResults: "whole",
   before: Option.none(),
   after: Option.none(),
   item: Option.none(),
@@ -103,63 +109,65 @@ interface Rig {
   readonly harness: Harness;
 }
 
-const rig = Effect.gen(function* () {
+const cannedReader = (calls: Ref.Ref<Calls>): ThreadReader["Service"] =>
+  ThreadReader.of({
+    list: (listRequest) =>
+      Effect.as(
+        Ref.update(calls, (all) => ({
+          ...all,
+          list: [...all.list, listRequest],
+        })),
+        {
+          projectId: PROJECT,
+          projectTitle: Option.some(Title.make("Reading")),
+          threads: [earlierThread],
+          cursor: listRequest.cursor,
+          total: 1,
+        }
+      ),
+    read: (readRequest) =>
+      Effect.as(
+        Ref.update(calls, (all) => ({
+          ...all,
+          read: [...all.read, readRequest],
+        })),
+        {
+          thread: earlierThread,
+          page: {
+            view: readRequest.page.view,
+            total: 3,
+            oneItem: false,
+            items: [
+              {
+                position: 7,
+                label: "assistant",
+                text: "x".repeat(500),
+                start: 0,
+                end: 500,
+                length: 1200,
+              },
+            ],
+            earlier: Option.some(7),
+            later: Option.none(),
+            missingItem: Option.none(),
+          },
+        }
+      ),
+    search: (searchRequest) =>
+      Effect.as(
+        Ref.update(calls, (all) => ({
+          ...all,
+          search: [...all.search, searchRequest],
+        })),
+        { hits: [], more: false, partial: false }
+      ),
+  });
+
+const rigWith = Effect.fnUntraced(function* (
+  readerOf: (calls: Ref.Ref<Calls>) => ThreadReader["Service"]
+) {
   const calls = yield* Ref.make<Calls>({ list: [], read: [], search: [] });
-  const reader = Layer.succeed(
-    ThreadReader,
-    ThreadReader.of({
-      list: (listRequest) =>
-        Effect.as(
-          Ref.update(calls, (all) => ({
-            ...all,
-            list: [...all.list, listRequest],
-          })),
-          {
-            projectId: PROJECT,
-            projectTitle: Option.some(Title.make("Reading")),
-            threads: [earlierThread],
-            cursor: listRequest.cursor,
-            total: 1,
-          }
-        ),
-      read: (readRequest) =>
-        Effect.as(
-          Ref.update(calls, (all) => ({
-            ...all,
-            read: [...all.read, readRequest],
-          })),
-          {
-            thread: earlierThread,
-            page: {
-              view: readRequest.page.view,
-              total: 3,
-              oneItem: false,
-              items: [
-                {
-                  position: 7,
-                  label: "assistant",
-                  text: "x".repeat(500),
-                  start: 0,
-                  end: 500,
-                  length: 1200,
-                },
-              ],
-              earlier: Option.some(7),
-              later: Option.none(),
-              missingItem: Option.none(),
-            },
-          }
-        ),
-      search: (searchRequest) =>
-        Effect.as(
-          Ref.update(calls, (all) => ({
-            ...all,
-            search: [...all.search, searchRequest],
-          })),
-          { hits: [], more: false, partial: false }
-        ),
-    })
-  );
+  const reader = Layer.succeed(ThreadReader, readerOf(calls));
   const services = yield* Layer.build(
     ThreadReadTools.layerNoDeps.pipe(Layer.provide(reader))
   );
@@ -191,6 +199,8 @@ const rig = Effect.gen(function* () {
 
   return { calls, extension, faux, harness } satisfies Rig;
 });
+
+const rig = rigWith(cannedReader);
 
 const openThread = (opened: Rig, role: ThreadRole | null) =>
   Effect.promise(async () => {
@@ -434,7 +444,7 @@ const followed = (hint: string) =>
         return [key, /^-?\d+$/u.test(value) ? Number(value) : value];
       })
     )
-  ).pipe(Effect.map(pageRequestOf));
+  ).pipe(Effect.map((args) => pageRequestOf(args, "subagent")));
 
 describe("paging a thread's transcript", () => {
   it.effect(
@@ -693,6 +703,146 @@ describe("paging a thread's transcript", () => {
         assert.isBelow(page.items.length, page.total);
         assert.deepStrictEqual(page.items.at(-1)?.text.slice(0, 1), "3");
         assert.isTrue(Option.isSome(page.earlier));
+      }).pipe(Effect.scoped)
+  );
+});
+
+const LEDGER_HEAD = "Seed ledger, kept in the shed.";
+
+const LEDGER_MIDDLE = "row 20: beans";
+
+const LEDGER_TAIL = "end of the ledger 5c1e";
+
+const LEDGER = [
+  LEDGER_HEAD,
+  ...Array.from(
+    { length: 400 },
+    (_, index) => `row ${String(index)}: beans and peas`
+  ),
+  LEDGER_TAIL,
+].join("\n");
+
+const READERS: ReadonlyArray<ThreadRole> = ["project", "subagent", "scratch"];
+
+const pagesOver =
+  (entries: ReadonlyArray<EntryRecord>) =>
+  (calls: Ref.Ref<Calls>): ThreadReader["Service"] =>
+    ThreadReader.of({
+      ...cannedReader(calls),
+      read: (readRequest) =>
+        Effect.succeed({
+          thread: earlierThread,
+          page: pageOf(entries, readRequest.page),
+        }),
+    });
+
+describe("another thread's tool results", () => {
+  it.effect(
+    "reach a project thread only as a one-line summary that no view or offset reads past, and a subagent or scratch thread whole",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const worker = thread("thr_ledger_worker");
+
+        yield* Effect.sync(() => {
+          writeFileSync(path.join(kit.dir, "ledger.md"), LEDGER);
+        });
+        yield* pi.createConversation(
+          specOf(worker, kit.dir, permissionsOf("full-access"), "subagent")
+        );
+        kit.faux.setResponses([
+          toolTurn([["read_file", { path: "ledger.md" }]]),
+          textTurn("Read the ledger."),
+        ]);
+
+        const entries = yield* runTurn(pi, worker, "req_ledger", "Read it.");
+        const position =
+          pageOf(entries, request({ view: "activity", limit: 100 })).items.find(
+            (item) => item.label.startsWith("tool result: read_file")
+          )?.position ?? -1;
+        const opened = yield* rigWith(pagesOver(entries));
+        const reads: ReadonlyArray<JsonObject> = [
+          { view: "activity", limit: 100, max_chars_per_item: 20_000 },
+          {
+            view: "activity",
+            after_position: -1,
+            limit: 100,
+            max_chars_per_item: 20_000,
+          },
+          { limit: 100, max_chars_per_item: 20_000 },
+          {
+            view: "activity",
+            item_position: position,
+            max_chars_per_item: 20_000,
+          },
+          {
+            view: "activity",
+            item_position: position,
+            text_offset: 150,
+            max_chars_per_item: 20_000,
+          },
+          {
+            view: "activity",
+            item_position: position,
+            text_offset: LEDGER.length - LEDGER_TAIL.length,
+            max_chars_per_item: 20_000,
+          },
+          {
+            view: "messages",
+            item_position: position,
+            text_offset: LEDGER.length - LEDGER_TAIL.length,
+          },
+        ];
+        const seen = [];
+
+        for (const reader of READERS) {
+          const texts = [];
+
+          for (const args of reads) {
+            const read = yield* callTool(opened, reader, THREAD_READ_TOOL, {
+              thread_id: EARLIER,
+              ...args,
+            });
+
+            texts.push(read.text);
+          }
+
+          seen.push({
+            reader,
+            head: texts.some((text) => text.includes(LEDGER_HEAD)),
+            middle: texts.some((text) => text.includes(LEDGER_MIDDLE)),
+            tail: texts.some((text) => text.includes(LEDGER_TAIL)),
+            summarized: texts.some((text) =>
+              text.includes("tool result: read_file (summary)")
+            ),
+          });
+        }
+
+        assert.isAtLeast(position, 0);
+        assert.deepStrictEqual(seen, [
+          {
+            reader: "project",
+            head: true,
+            middle: false,
+            tail: false,
+            summarized: true,
+          },
+          {
+            reader: "subagent",
+            head: true,
+            middle: true,
+            tail: true,
+            summarized: false,
+          },
+          {
+            reader: "scratch",
+            head: true,
+            middle: true,
+            tail: true,
+            summarized: false,
+          },
+        ]);
       }).pipe(Effect.scoped)
   );
 });

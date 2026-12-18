@@ -84,6 +84,7 @@ export interface ThreadBinding {
   readonly threadId: Option.Option<ThreadId>;
   readonly permissions: Permissions;
   readonly role: Option.Option<ThreadRole>;
+  readonly roleInvalid: boolean;
   readonly origin: Option.Option<BrainId>;
   readonly projectTitle: Option.Option<Title>;
   readonly interaction: InteractionMode;
@@ -159,6 +160,10 @@ export const bindingOf = (
   role: Option.flatMap(Option.fromUndefinedOr(state), (found) =>
     decodeRole(found.role)
   ),
+  roleInvalid:
+    state !== undefined &&
+    Predicate.isNotNullish(state.role) &&
+    Option.isNone(decodeRole(state.role)),
   origin: Option.flatMap(Option.fromUndefinedOr(state), (found) =>
     decodeOrigin(found.origin)
   ),

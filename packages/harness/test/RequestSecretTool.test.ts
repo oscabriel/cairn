@@ -7,13 +7,13 @@ import { ToolTask } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Queue, Ref, Schema } from "effect";
 
-import { hiddenToolsOf } from "../src/pi/PiHarness.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import {
   ApprovalRequester,
   ApprovalRequestFailed,
 } from "../src/tools/ApprovalGate.ts";
 import type { UserSecretRequest } from "../src/tools/ApprovalGate.ts";
+import { hiddenToolsOf } from "../src/tools/RoleGate.ts";
 import {
   SecretDeliveryFailed,
   SecretFilePath,

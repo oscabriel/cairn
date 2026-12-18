@@ -1,14 +1,15 @@
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
-import { ProjectId, ThreadId } from "@cairn/domain/Ids";
-import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
+import { ThreadId } from "@cairn/domain/Ids";
+import { NO_LIMIT_BUDGET } from "@cairn/domain/Types";
 import { durable } from "@cairn/harness/pi/Durable";
 import { readThreadBinding } from "@cairn/harness/pi/ThreadDoc";
 import { BASH } from "@cairn/harness/tools/CodingTools";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 
+import { SCRATCH_PROJECT_ID } from "../src/model/BootSeed.ts";
 import {
   bearer,
   bootBrain,
@@ -75,7 +76,6 @@ describe("plan mode end to end", () => {
         const dir = yield* tempDir("cairn-e2e-plan-");
         const root = path.join(dir, "project");
         const ran = path.join(root, "ran.txt");
-        const projectId = ProjectId.make("p-e2e-plan");
         const threadId = ThreadId.make("t-e2e-plan");
 
         mkdirSync(root);
@@ -97,33 +97,21 @@ describe("plan mode end to end", () => {
           );
 
         yield* withApi(brain, device.token, (api) =>
-          Effect.gen(function* () {
-            yield* api.AddProject({
-              projectId,
-              title: Title.make("Plan mode"),
-              root,
-              isScratch: false,
-            });
-            yield* api.LaunchProjectThread(
-              {
-                threadId,
-                projectId,
-                launch: {
-                  title: Option.none(),
-                  model: Option.some(FAUX_MODEL),
-                  workspace: {
-                    _tag: "ProjectCheckout",
-                    branch: Option.none(),
-                    path: Option.none(),
-                  },
-                  modeCeiling: "full-access",
-                  permissions: { mode: "full-access", allow: [] },
-                  budget: NO_LIMIT_BUDGET,
-                },
+          api.LaunchScratchThread(
+            {
+              threadId,
+              projectId: SCRATCH_PROJECT_ID,
+              launch: {
+                title: Option.none(),
+                model: Option.some(FAUX_MODEL),
+                workspace: { _tag: "ScratchDir", path: Option.none() },
+                modeCeiling: "full-access",
+                permissions: { mode: "full-access", allow: [] },
+                budget: NO_LIMIT_BUDGET,
               },
-              { consistency: "strong" }
-            );
-          })
+            },
+            { consistency: "strong" }
+          )
         );
         yield* harnessIdle(brain, threadId);
         yield* setInteraction("plan");
@@ -135,7 +123,7 @@ describe("plan mode end to end", () => {
         );
 
         yield* respond(brain, [
-          toolTurn([[BASH, { command: "touch ran.txt" }]]),
+          toolTurn([[BASH, { command: `touch ${JSON.stringify(ran)}` }]]),
           textTurn("Here is the plan."),
         ]);
 
@@ -162,7 +150,7 @@ describe("plan mode end to end", () => {
         );
 
         yield* respond(brain, [
-          toolTurn([[BASH, { command: "touch ran.txt" }]]),
+          toolTurn([[BASH, { command: `touch ${JSON.stringify(ran)}` }]]),
           textTurn("Touched the file."),
         ]);
 

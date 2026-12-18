@@ -100,7 +100,12 @@ describe("ApprovalGate", () => {
       const target = path.join(kit.dir, "once.txt");
 
       yield* pi.createConversation(
-        specOf(threadId, kit.dir, permissionsOf("approval-required"))
+        specOf(
+          threadId,
+          kit.dir,
+          permissionsOf("approval-required"),
+          "subagent"
+        )
       );
       kit.faux.setResponses([
         toolTurn([[WRITE_FILE, { path: "once.txt", content: "one" }]]),
@@ -152,7 +157,12 @@ describe("ApprovalGate", () => {
       const threadId = thread("thr_gate_thread");
 
       yield* pi.createConversation(
-        specOf(threadId, kit.dir, permissionsOf("approval-required"))
+        specOf(
+          threadId,
+          kit.dir,
+          permissionsOf("approval-required"),
+          "subagent"
+        )
       );
       kit.faux.setResponses([
         toolTurn([[WRITE_FILE, { path: "a.txt", content: "a" }]]),
@@ -193,7 +203,12 @@ describe("ApprovalGate", () => {
       const target = path.join(kit.dir, "reopened.txt");
 
       yield* first.pi.createConversation(
-        specOf(threadId, kit.dir, permissionsOf("approval-required"))
+        specOf(
+          threadId,
+          kit.dir,
+          permissionsOf("approval-required"),
+          "subagent"
+        )
       );
       kit.faux.setResponses([
         toolTurn([[WRITE_FILE, { path: "reopened.txt", content: "once" }]]),
@@ -236,7 +251,12 @@ describe("ApprovalGate", () => {
       const threadId = thread("thr_gate_closed");
 
       yield* pi.createConversation(
-        specOf(threadId, kit.dir, permissionsOf("approval-required"))
+        specOf(
+          threadId,
+          kit.dir,
+          permissionsOf("approval-required"),
+          "subagent"
+        )
       );
       kit.faux.setResponses([
         toolTurn([[WRITE_FILE, { path: "a.txt", content: "a" }]]),
@@ -277,7 +297,12 @@ describe("ApprovalGate", () => {
       const threadId = thread("thr_gate_decline");
 
       yield* pi.createConversation(
-        specOf(threadId, kit.dir, permissionsOf("approval-required"))
+        specOf(
+          threadId,
+          kit.dir,
+          permissionsOf("approval-required"),
+          "subagent"
+        )
       );
       kit.faux.setResponses([
         toolTurn([[WRITE_FILE, { path: "no.txt", content: "no" }]]),
@@ -335,7 +360,12 @@ describe("ApprovalGate", () => {
       const threadId = thread("thr_gate_question");
 
       yield* pi.createConversation(
-        specOf(threadId, kit.dir, permissionsOf("approval-required"))
+        specOf(
+          threadId,
+          kit.dir,
+          permissionsOf("approval-required"),
+          "subagent"
+        )
       );
       kit.faux.setResponses([
         toolTurn([[WRITE_FILE, { path: "asked.txt", content: "no" }]]),
@@ -379,10 +409,10 @@ describe("ApprovalGate", () => {
       const edits = thread("thr_gate_edits");
 
       yield* pi.createConversation(
-        specOf(full, kit.dir, permissionsOf("full-access"))
+        specOf(full, kit.dir, permissionsOf("full-access"), "subagent")
       );
       yield* pi.createConversation(
-        specOf(edits, kit.dir, permissionsOf("auto-accept-edits"))
+        specOf(edits, kit.dir, permissionsOf("auto-accept-edits"), "subagent")
       );
       kit.faux.setResponses([
         toolTurn([[BASH, { command: "echo full > full.txt" }]]),
@@ -412,7 +442,12 @@ describe("ApprovalGate", () => {
       const threadId = thread("thr_gate_exec");
 
       yield* pi.createConversation(
-        specOf(threadId, kit.dir, permissionsOf("auto-accept-edits"))
+        specOf(
+          threadId,
+          kit.dir,
+          permissionsOf("auto-accept-edits"),
+          "subagent"
+        )
       );
       kit.faux.setResponses([
         toolTurn([[BASH, { command: "echo hi" }]]),
@@ -441,7 +476,7 @@ describe("ApprovalGate", () => {
       const first = yield* kit.current;
       const threadId = thread("thr_gate_crash");
       const conversationId = yield* first.pi.createConversation(
-        specOf(threadId, kit.dir, permissionsOf("full-access"))
+        specOf(threadId, kit.dir, permissionsOf("full-access"), "subagent")
       );
       const output = yield* first.hub.subscribe(conversationId);
 
@@ -472,7 +507,12 @@ describe("ApprovalGate", () => {
       const threadId = thread("thr_gate_abort");
 
       yield* pi.createConversation(
-        specOf(threadId, kit.dir, permissionsOf("approval-required"))
+        specOf(
+          threadId,
+          kit.dir,
+          permissionsOf("approval-required"),
+          "subagent"
+        )
       );
       kit.faux.setResponses([
         toolTurn([[WRITE_FILE, { path: "never.txt", content: "x" }]]),

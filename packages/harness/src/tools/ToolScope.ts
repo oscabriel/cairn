@@ -16,6 +16,7 @@ export interface ToolCallScope {
   readonly cwd: string;
   readonly threadId: Option.Option<ThreadId>;
   readonly role: Option.Option<ThreadRole>;
+  readonly roleInvalid: boolean;
   readonly conversationId: ConversationId;
   readonly callId: string;
 }
@@ -77,6 +78,7 @@ export const toolScopeOf = async (
     cwd,
     threadId: binding.threadId,
     role: binding.role,
+    roleInvalid: binding.roleInvalid,
     conversationId: api.conversationId,
     callId: api.callId,
   }));

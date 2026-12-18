@@ -35,6 +35,7 @@ import {
 } from "@cairn/domain/SubagentTools";
 import {
   AttachmentRef,
+  DEFAULT_PERMISSIONS,
   ModelSpec,
   NOTHING_PREPARED,
   SETTLEMENT_INLINE_LIMIT,
@@ -105,6 +106,7 @@ import {
   ProviderRegistry,
 } from "../src/providers/ProviderRegistry.ts";
 import { BASH, WRITE_FILE } from "../src/tools/CodingTools.ts";
+import { PROJECT_WORK_TOOLS } from "../src/tools/RoleGate.ts";
 import { toJsonValue, toolParameters } from "../src/tools/SchemaParams.ts";
 import { projectEntry } from "../src/transcript/TranscriptProjection.ts";
 import { CredentialVault } from "../src/vault/CredentialVault.ts";
@@ -747,6 +749,12 @@ describe(PiHarness, () => {
       const agentDir = mkdtempSync(path.join(tmpdir(), "cairn-agent-dir-"));
       const sent: Array<string> = [];
       const threadId = thread("thr_context");
+      const projectThread = thread("thr_context_project");
+      const record = (context: AiContext) => {
+        sent.push(JSON.stringify(context.messages));
+
+        return textTurn("done");
+      };
 
       yield* homeAt(agentDir);
       writeFileSync(path.join(agentDir, "APPEND_SYSTEM.md"), "Answer briefly.");
@@ -766,20 +774,18 @@ describe(PiHarness, () => {
 
         mkdirSync(beds);
         writeFileSync(path.join(kit.dir, "AGENTS.md"), "Water the beds daily.");
-        yield* pi.createConversation(specOf(threadId, beds));
-        faux.setResponses([
-          (context) => {
-            sent.push(JSON.stringify(context.messages));
-
-            return textTurn("done");
-          },
-        ]);
+        yield* pi.createConversation(
+          specOf(threadId, beds, DEFAULT_PERMISSIONS, "scratch")
+        );
+        yield* pi.createConversation(specOf(projectThread, beds));
+        faux.setResponses([record, record]);
         yield* runTurn(pi, threadId, "req_1", "hello");
+        yield* runTurn(pi, projectThread, "req_2", "hello");
 
         return beds;
       }).pipe(Effect.provideService(AgentDir, Option.some(agentDir)));
 
-      const [prompt = ""] = sent;
+      const [prompt = "", projectPrompt = ""] = sent;
 
       const order = [
         "You tend a garden.",
@@ -796,6 +802,13 @@ describe(PiHarness, () => {
       assert.deepStrictEqual(
         order,
         order.toSorted((left, right) => left - right)
+      );
+      assert.deepStrictEqual(
+        {
+          projectContext: projectPrompt.includes("Water the beds daily."),
+          skills: projectPrompt.includes("<name>prune-roses</name>"),
+        },
+        { projectContext: true, skills: false }
       );
     }).pipe(Effect.scoped)
   );
@@ -938,7 +951,7 @@ describe(PiHarness, () => {
       const worktree = mkdtempSync(path.join(tmpdir(), "cairn-fork-"));
       const full = permissionsOf("full-access");
 
-      yield* pi.createConversation(specOf(parent, kit.dir, full));
+      yield* pi.createConversation(specOf(parent, kit.dir, full, "scratch"));
       kit.faux.setResponses([textTurn("one")]);
 
       const firstTurn = yield* runTurn(pi, parent, "req_1", "first");
@@ -950,7 +963,7 @@ describe(PiHarness, () => {
         return;
       }
 
-      yield* pi.fork(parent, at.id, specOf(child, worktree, full));
+      yield* pi.fork(parent, at.id, specOf(child, worktree, full, "scratch"));
       kit.faux.setResponses([
         toolTurn([[WRITE_FILE, { path: "fork.txt", content: "forked\n" }]]),
         toolTurn([[BASH, { command: "pwd; cat fork.txt" }]]),
@@ -1414,41 +1427,50 @@ describe(PiHarness, () => {
     );
   });
 
-  it.effect("offers each role only its own subagent tools", () =>
-    Effect.gen(function* () {
-      const { dir, pi } = yield* openRoleKit(newFaux());
-      const roles: ReadonlyArray<ThreadRole> = [
-        "project",
-        "scratch",
-        "subagent",
-        "workflow_node",
-        "judge",
-      ];
-      const offered = new Map<ThreadRole, ReadonlyArray<string>>();
+  it.effect(
+    "offers each role only its own subagent tools, and every role but a project thread a tool off the project thread's list",
+    () =>
+      Effect.gen(function* () {
+        const { dir, pi } = yield* openRoleKit(newFaux());
+        const roles: ReadonlyArray<ThreadRole> = [
+          "project",
+          "scratch",
+          "subagent",
+          "workflow_node",
+          "judge",
+        ];
+        const offered = new Map<ThreadRole, ReadonlyArray<string>>();
 
-      for (const role of roles) {
-        const threadId = thread(`thr_offer_${role}`);
+        for (const role of roles) {
+          const threadId = thread(`thr_offer_${role}`);
 
-        yield* pi.createConversation(roleSpec(threadId, dir, role));
-        offered.set(role, yield* offeredTools(pi, threadId));
-      }
+          yield* pi.createConversation(roleSpec(threadId, dir, role));
+          offered.set(role, yield* offeredTools(pi, threadId));
+        }
 
-      const subagentsOf = (role: ThreadRole) =>
-        subagentToolsOffered(offered.get(role) ?? []);
+        const subagentsOf = (role: ThreadRole) =>
+          subagentToolsOffered(offered.get(role) ?? []);
 
-      assert.deepStrictEqual(subagentsOf("project"), sorted(DELEGATING_TOOLS));
-      assert.deepStrictEqual(subagentsOf("scratch"), sorted(SCRATCH_TOOLS));
-      assert.deepStrictEqual(subagentsOf("subagent"), sorted(DELEGATED_TOOLS));
-      assert.deepStrictEqual(
-        subagentsOf("workflow_node"),
-        sorted(DELEGATED_TOOLS)
-      );
-      assert.deepStrictEqual(subagentsOf("judge"), []);
+        assert.deepStrictEqual(
+          subagentsOf("project"),
+          sorted(DELEGATING_TOOLS)
+        );
+        assert.deepStrictEqual(subagentsOf("scratch"), sorted(SCRATCH_TOOLS));
+        assert.deepStrictEqual(
+          subagentsOf("subagent"),
+          sorted(DELEGATED_TOOLS)
+        );
+        assert.deepStrictEqual(
+          subagentsOf("workflow_node"),
+          sorted(DELEGATED_TOOLS)
+        );
+        assert.deepStrictEqual(subagentsOf("judge"), []);
 
-      for (const role of roles) {
-        assert.include(offered.get(role) ?? [], "plain_tool");
-      }
-    }).pipe(Effect.scoped)
+        assert.deepStrictEqual(
+          roles.map((role) => (offered.get(role) ?? []).includes("plain_tool")),
+          [false, true, true, true, true]
+        );
+      }).pipe(Effect.scoped)
   );
 
   it.effect("scopes a thread's tools again when it is rebound", () =>
@@ -1630,12 +1652,22 @@ describe(PiHarness, () => {
         assert.deepStrictEqual(yield* storedModelTools(pi, parent), {
           remove: [...DELEGATED_TOOLS],
         });
+        const childOffered = yield* offeredTools(pi, child);
+
         assert.deepStrictEqual(
-          yield* offeredTools(pi, child),
-          (yield* offeredTools(pi, parent)).filter(
-            (name) =>
-              !WORKFLOW_TOOLS.includes(name) && name !== PROPOSE_PLAN_TOOL
+          sorted(
+            childOffered.filter((name) => !PROJECT_WORK_TOOLS.includes(name))
+          ),
+          sorted(
+            (yield* offeredTools(pi, parent)).filter(
+              (name) =>
+                !WORKFLOW_TOOLS.includes(name) && name !== PROPOSE_PLAN_TOOL
+            )
           )
+        );
+        assert.deepStrictEqual(
+          PROJECT_WORK_TOOLS.filter((name) => childOffered.includes(name)),
+          PROJECT_WORK_TOOLS
         );
         assert.deepStrictEqual(visibleKinds(entries), [
           "cairn.user",

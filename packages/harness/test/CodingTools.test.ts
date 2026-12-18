@@ -46,7 +46,7 @@ const open = Effect.fnUntraced(function* (
   dir: string
 ) {
   return yield* pi.createConversation(
-    specOf(threadId, dir, permissionsOf("full-access"))
+    specOf(threadId, dir, permissionsOf("full-access"), "scratch")
   );
 });
 

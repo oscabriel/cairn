@@ -44,6 +44,7 @@ import type {
   PageItem,
   PageRequest,
   ThreadPage,
+  ToolResultText,
 } from "../transcript/ThreadPages.ts";
 import { STOPPED_TEXT } from "./Attempt.ts";
 import { errorResult } from "./CodingTools.ts";
@@ -253,7 +254,7 @@ export const ThreadReadArgs = Schema.Struct({
   view: Schema.optionalKey(
     ThreadReadView.annotate({
       description:
-        "Optional, default messages: the user's messages, the brain inputs it was sent (a subagent's brief, notes, scheduled prompts) and the assistant's replies. activity shows every item: tool calls (one line each), tool results, notices and compactions too.",
+        "Optional, default messages: the user's messages, the brain inputs it was sent (a subagent's brief, notes, scheduled prompts) and the assistant's replies. activity shows every item: tool calls (one line each), tool results (one line each when a project thread reads), notices and compactions too.",
     })
   ),
   before_position: Schema.optionalKey(
@@ -320,7 +321,7 @@ export const ThreadReadDetails = Schema.Struct({
 export const THREAD_LIST_DESCRIPTION =
   "List this project's threads, newest activity first: its project thread, the earlier project threads a refresh replaced, its other top-level threads and the subagents and workflow nodes they manage, each with its link, place, state and model. Page with cursor. To see what an earlier or sibling thread did, read it with thread_read. When you name a thread in your reply, write its link as given.";
 
-export const THREAD_READ_DESCRIPTION = `Read any thread of this project by id, a page at a time. view messages (the default) or activity (every item, tool calls one line each). Newest items first; for older ones pass before_position as the page's earlier position; from the start pass after_position -1, then the page's later position. Text past max_chars_per_item is cut: read the rest with item_position and text_offset. A page holds at most ${String(THREAD_READ_BUDGET)} characters. When you name the thread in your reply, write its link as given.`;
+export const THREAD_READ_DESCRIPTION = `Read any thread of this project by id, a page at a time. view messages (the default) or activity (every item, tool calls one line each). A project thread reads each tool result as a one-line summary: what a tool returned in full stays with the thread that called it, so ask that subagent, or start one. Newest items first; for older ones pass before_position as the page's earlier position; from the start pass after_position -1, then the page's later position. Text past max_chars_per_item is cut: read the rest with item_position and text_offset. A page holds at most ${String(THREAD_READ_BUDGET)} characters. When you name the thread in your reply, write its link as given.`;
 
 export const THREAD_SEARCH_DESCRIPTION =
   "Search this project's threads by title and by message text (the user's typed text, the assistant's text and notices, ignoring case), titles first, then newest first. Each hit names the newest matching message's position, for thread_read. It searches the most recently active threads for a short time and says when it searched fewer. When you name a thread in your reply, write its link as given.";
@@ -337,10 +338,15 @@ const plural = (count: number, word: string): string =>
 
 export const refusesRole = (role: ThreadRole): boolean => role === "judge";
 
+interface Caller {
+  readonly threadId: ThreadId;
+  readonly role: ThreadRole;
+}
+
 const callerOf = (
   tool: string,
   binding: ThreadBinding
-): Result.Result<ThreadId, string> => {
+): Result.Result<Caller, string> => {
   if (Option.isNone(binding.threadId)) {
     return Result.fail(UNBOUND_TEXT(tool));
   }
@@ -351,8 +357,14 @@ const callerOf = (
 
   return refusesRole(binding.role.value)
     ? Result.fail(THREAD_READ_REFUSED_TEXT(tool))
-    : Result.succeed(binding.threadId.value);
+    : Result.succeed({
+        threadId: binding.threadId.value,
+        role: binding.role.value,
+      });
 };
+
+export const toolResultsFor = (reader: ThreadRole): ToolResultText =>
+  reader === "project" ? "summary" : "whole";
 
 const PLACE_WORDS: Readonly<Record<ThreadPlace, string>> = {
   project_thread: "project thread",
@@ -603,8 +615,12 @@ const run = async (
     }
   );
 
-export const pageRequestOf = (args: ThreadReadArgs): PageRequest => ({
+export const pageRequestOf = (
+  args: ThreadReadArgs,
+  reader: ThreadRole
+): PageRequest => ({
   view: args.view ?? "messages",
+  toolResults: toolResultsFor(reader),
   before: Option.fromUndefinedOr(args.before_position),
   after: Option.fromUndefinedOr(args.after_position),
   item: Option.fromUndefinedOr(args.item_position),
@@ -626,7 +642,7 @@ interface ToolSpec<A> {
   readonly parameters: Schema.Codec<A, unknown>;
   run(
     args: A,
-    caller: ThreadId,
+    caller: Caller,
     context: ChordContext
   ): Promise<ToolExecutionResult>;
 }
@@ -677,7 +693,7 @@ export class ThreadReadTools extends Context.Service<
             runner,
             reader
               .list({
-                callerThreadId: caller,
+                callerThreadId: caller.threadId,
                 titleContains: Option.fromUndefinedOr(args.title_contains),
                 includeSubagents: args.include_subagents ?? true,
                 cursor: args.cursor ?? 0,
@@ -707,9 +723,9 @@ export class ThreadReadTools extends Context.Service<
             runner,
             reader
               .read({
-                callerThreadId: caller,
+                callerThreadId: caller.threadId,
                 threadId: args.thread_id,
-                page: pageRequestOf(args),
+                page: pageRequestOf(args, caller.role),
               })
               .pipe(
                 Effect.map((reading) =>
@@ -729,7 +745,7 @@ export class ThreadReadTools extends Context.Service<
             runner,
             reader
               .search({
-                callerThreadId: caller,
+                callerThreadId: caller.threadId,
                 query: args.query,
                 limit: Math.min(
                   args.limit ?? THREAD_SEARCH_DEFAULT_LIMIT,

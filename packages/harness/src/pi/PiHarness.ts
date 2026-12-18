@@ -18,21 +18,14 @@ import type {
   NoteDelivery,
   PermissionsChoice,
   RequestId,
+  RoleRebind,
   RunOutcomeSummary,
   SettlementSummary,
   ToolSwitchesChoice,
   TurnRequest,
   TypedResult,
 } from "@cairn/domain/Ports";
-import {
-  DELEGATED_TOOLS,
-  DELEGATING_TOOLS,
-  GOAL_TOOLS,
-  REPORT_TOOL,
-  reportOfDetails,
-  SCHEDULE_TOOLS,
-  SUBAGENT_TOOLS,
-} from "@cairn/domain/SubagentTools";
+import { REPORT_TOOL, reportOfDetails } from "@cairn/domain/SubagentTools";
 import type { ReportDetails } from "@cairn/domain/SubagentTools";
 import {
   AttachmentRef,
@@ -46,7 +39,6 @@ import type {
   RichQuestion,
   RunFailureClass,
   ThinkingLevel,
-  ThreadRole,
   Workspace,
 } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
@@ -64,7 +56,6 @@ import {
   ResetEntry,
 } from "@earendil-works/pi-durable";
 import type {
-  AgentState,
   CommitPublication,
   CompactionResult,
   Conversation,
@@ -84,7 +75,6 @@ import type {
   UserInput,
 } from "@earendil-works/pi-durable";
 import {
-  Array as Arr,
   Clock,
   Context,
   Effect,
@@ -120,9 +110,8 @@ import {
 } from "../tools/BackgroundCommands.ts";
 import type { BackgroundStopOutcome } from "../tools/BackgroundCommands.ts";
 import { verdictNoteText } from "../tools/GoalTools.ts";
+import { scopeRoleTools } from "../tools/RoleGate.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
-import { REQUEST_SECRET_TOOL } from "../tools/SecretTools.ts";
-import { THREAD_READ_TOOLS } from "../tools/ThreadReadTools.ts";
 import {
   acceptedResultOf,
   freshRequest,
@@ -561,65 +550,6 @@ const writePermissions = (
   };
 };
 
-const HIDDEN_TOOLS: Readonly<Record<ThreadRole, ReadonlyArray<string>>> = {
-  project: DELEGATED_TOOLS,
-  scratch: [...DELEGATED_TOOLS, ...SCHEDULE_TOOLS, ...GOAL_TOOLS],
-  subagent: DELEGATING_TOOLS,
-  workflow_node: DELEGATING_TOOLS,
-  judge: [...SUBAGENT_TOOLS, REQUEST_SECRET_TOOL, ...THREAD_READ_TOOLS],
-};
-
-const ROLE_HIDDEN_TOOLS: ReadonlySet<string> = new Set(
-  Object.values(HIDDEN_TOOLS).flat()
-);
-
-export const hiddenToolsOf = (role: ThreadRole): ReadonlyArray<string> =>
-  HIDDEN_TOOLS[role];
-
-const sameNames = (
-  left: ReadonlyArray<string> | undefined,
-  right: ReadonlyArray<string>
-): boolean =>
-  left !== undefined &&
-  left.length === right.length &&
-  left.every((name, index) => name === right[index]);
-
-const scopeModelTools = (agent: AgentState, role: ThreadRole): boolean => {
-  const hidden = hiddenToolsOf(role);
-  const current = agent.modelTools;
-
-  if (Arr.isArray(current)) {
-    const offered = current.filter((name) => !hidden.includes(name));
-
-    if (offered.length === current.length) {
-      return false;
-    }
-
-    agent.modelTools = offered;
-
-    return true;
-  }
-
-  const remove = [
-    ...(current?.remove ?? []).filter((name) => !ROLE_HIDDEN_TOOLS.has(name)),
-    ...hidden,
-  ];
-
-  if (sameNames(current?.remove, remove)) {
-    return false;
-  }
-
-  agent.modelTools =
-    current?.add === undefined ? { remove } : { remove, add: [...current.add] };
-
-  return true;
-};
-
-export type RoleRebind = Pick<
-  ConversationSpec,
-  "threadId" | "role" | "origin" | "projectTitle"
->;
-
 export type RoleRebound = "changed" | "unchanged";
 
 const writeRole = (thread: ThreadDocState, rebind: RoleRebind): boolean => {
@@ -650,7 +580,7 @@ const bindRole = async (
   const thread = await tx.doc(ThreadDoc, conversationId);
   const agent = await tx.doc(AgentDoc, conversationId);
   const wrote = writeRole(thread, rebind);
-  const scoped = scopeModelTools(agent, rebind.role);
+  const scoped = scopeRoleTools(agent, rebind.role);
 
   return wrote || scoped ? "changed" : "unchanged";
 };
@@ -665,7 +595,7 @@ const bindThread =
     await tx.doc(LiveDoc, conversationId);
     index.items[spec.threadId] = Number(conversationId);
     writeThreadDoc(thread, spec);
-    scopeModelTools(agent, spec.role);
+    scopeRoleTools(agent, spec.role);
   };
 
 const FAILURE_CLASSES: Readonly<
@@ -1591,7 +1521,7 @@ export class PiHarness extends Context.Service<
             const agent = await tx.doc(AgentDoc, conversationId);
 
             writeThreadDoc(thread, spec);
-            scopeModelTools(agent, spec.role);
+            scopeRoleTools(agent, spec.role);
           }, context);
         });
 
@@ -2800,6 +2730,13 @@ export class PiHarness extends Context.Service<
           pi
             .setToolSwitches(choice)
             .pipe(Effect.mapError(failedWith(choice.threadId, "toolSwitches"))),
+        rebindRole: (rebind) =>
+          pi
+            .rebindRole(rebind)
+            .pipe(
+              Effect.asVoid,
+              Effect.mapError(failedWith(rebind.threadId, "role"))
+            ),
         submitTurn: (request) =>
           pi
             .submitTurn(request)

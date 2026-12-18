@@ -26,7 +26,12 @@ describe("ApprovalGate and Always allow", () => {
         const threadId = thread("thr_gate_always");
 
         yield* pi.createConversation(
-          specOf(threadId, kit.dir, permissionsOf("approval-required"))
+          specOf(
+            threadId,
+            kit.dir,
+            permissionsOf("approval-required"),
+            "subagent"
+          )
         );
         kit.faux.setResponses([
           toolTurn([[WRITE_FILE, { path: "a.txt", content: "a" }]]),

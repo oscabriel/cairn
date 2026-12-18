@@ -557,6 +557,7 @@ const keptWithoutRole = (brain: Brain, threadId: ThreadId) =>
         thread.role = null;
         thread.origin = null;
         thread.projectTitle = null;
+        delete agent.tools;
         delete agent.modelTools;
       }, context);
     });
@@ -834,6 +835,124 @@ describe("delegation through a booted brain", () => {
           parentActivity: Option.some("idle"),
           slots: [],
           unscripted: 0,
+        });
+      }).pipe(Effect.scoped),
+    DELEGATION_LIMIT
+  );
+
+  it.live(
+    "refuses the project thread's own file read, so it spawns a subagent that reads the file",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-delegation-gate-");
+        const brain = yield* staged({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Gate laptop");
+        const log: Array<Seen> = [];
+        const parent = {
+          ...projectIds("gate"),
+          title: "Gate",
+          root: folder(dir, "project"),
+        };
+        const reported = "The subagent read forty-two in NOTES.";
+
+        yield* openProject(brain, device.token, parent);
+        yield* drive(brain, log, (seen) => {
+          if (seen.role === "project") {
+            if (answersTool(seen, READ_FILE)) {
+              return toolTurn([
+                [
+                  SUBAGENT_SPAWN_TOOL,
+                  { title: "Read NOTES", task: "Read NOTES and report it." },
+                ],
+              ]);
+            }
+
+            if (answersTool(seen, SUBAGENT_SPAWN_TOOL)) {
+              return textTurn("I started a subagent to read NOTES.");
+            }
+
+            if (wokenBy(seen, SETTLED_NOTE)) {
+              return textTurn(reported);
+            }
+
+            return toolTurn([[READ_FILE, { path: "NOTES" }]]);
+          }
+
+          if (seen.role === "subagent") {
+            if (answersTool(seen, READ_FILE)) {
+              return toolTurn([
+                [
+                  REPORT_TOOL,
+                  {
+                    summary: resultsOf(seen, READ_FILE)
+                      .map((result) => result.text)
+                      .join(""),
+                  },
+                ],
+              ]);
+            }
+
+            if (answersTool(seen, REPORT_TOOL)) {
+              return textTurn("Reported.");
+            }
+
+            return toolTurn([[READ_FILE, { path: "NOTES" }]]);
+          }
+
+          return textTurn(UNSCRIPTED);
+        });
+        yield* ask(
+          brain,
+          device.token,
+          parent.threadId,
+          "What does NOTES say?"
+        );
+
+        yield* eventually(
+          "the parent to report the settlement it was woken by",
+          brain.pi.readEntries(parent.threadId),
+          (entries) => replied(entries, reported) > 0
+        );
+
+        const [child = ThreadId.make("none")] = yield* childrenOf(
+          brain,
+          parent.threadId
+        );
+        const parentEntries = yield* brain.pi.readEntries(parent.threadId);
+        const projectReads = requestsBy(
+          log,
+          (seen) => seen.role === "project" && answersTool(seen, READ_FILE)
+        ).flatMap((seen) => resultsOf(seen, READ_FILE));
+        const childReads = requestsBy(
+          log,
+          (seen) => seen.role === "subagent" && answersTool(seen, READ_FILE)
+        ).flatMap((seen) => resultsOf(seen, READ_FILE));
+
+        expect({
+          projectRead: projectReads.map((result) => ({
+            isError: result.isError,
+            steered:
+              result.text.includes("Not available in a project thread") &&
+              result.text.includes(SUBAGENT_SPAWN_TOOL),
+            leaked: result.text.includes("forty-two"),
+          })),
+          projectOffered: requestsBy(log, (seen) => seen.role === "project")
+            .map((seen) => seen.tools.includes(READ_FILE))
+            .some(Boolean),
+          childRead: childReads.map((result) => ({
+            isError: result.isError,
+            text: result.text.trim(),
+          })),
+          settlement: settlementsOf(parentEntries, child).map((note) =>
+            summaryText(note)
+          ),
+          replies: replied(parentEntries, reported),
+        }).toStrictEqual({
+          projectRead: [{ isError: true, steered: true, leaked: false }],
+          projectOffered: false,
+          childRead: [{ isError: false, text: "forty-two" }],
+          settlement: [Option.some("forty-two")],
+          replies: 1,
         });
       }).pipe(Effect.scoped),
     DELEGATION_LIMIT

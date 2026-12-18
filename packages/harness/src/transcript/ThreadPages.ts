@@ -22,10 +22,13 @@ export const TOOL_CALL_SUMMARY_LIMIT = 200;
 
 export const FROM_THE_START = -1;
 
+export type ToolResultText = "whole" | "summary";
+
 const USER_FROM = "user";
 
 export interface PageRequest {
   readonly view: ThreadReadView;
+  readonly toolResults: ToolResultText;
   readonly before: Option.Option<number>;
   readonly after: Option.Option<number>;
   readonly item: Option.Option<number>;
@@ -148,7 +151,10 @@ const shownText = (item: TranscriptItem): string => {
     : fromContent;
 };
 
-const toolResultLabel = (item: TranscriptItem): string => {
+const toolResultLabel = (
+  item: TranscriptItem,
+  toolResults: ToolResultText
+): string => {
   const message = listOf(item.content).find(isRecord);
   const name = Option.getOrElse(
     Option.flatMap(Option.fromUndefinedOr(message), (found) =>
@@ -158,8 +164,25 @@ const toolResultLabel = (item: TranscriptItem): string => {
   );
   const failed =
     message !== undefined && isRecord(message) && message.isError === true;
+  const marks = [
+    ...(failed ? ["error"] : []),
+    ...(toolResults === "summary" ? ["summary"] : []),
+  ];
 
-  return `tool result: ${name}${failed ? " (error)" : ""}`;
+  return marks.length === 0
+    ? `tool result: ${name}`
+    : `tool result: ${name} (${marks.join(", ")})`;
+};
+
+const toolResultText = (
+  item: TranscriptItem,
+  toolResults: ToolResultText
+): string => {
+  const text = messagesText(item.content, false);
+
+  return toolResults === "summary"
+    ? oneLine(text, TOOL_CALL_SUMMARY_LIMIT)
+    : text;
 };
 
 const compactionText = (item: TranscriptItem): string =>
@@ -182,7 +205,8 @@ const userText = (item: TranscriptItem): string =>
 
 const readable = (
   item: TranscriptItem,
-  view: ThreadReadView
+  view: ThreadReadView,
+  toolResults: ToolResultText
 ): Option.Option<ReadableItem> => {
   const at = (label: string, text: string): Option.Option<ReadableItem> =>
     Option.some({ position: item.offset, label, text });
@@ -211,7 +235,10 @@ const readable = (
     }
     case "tool_result": {
       return view === "activity"
-        ? at(toolResultLabel(item), messagesText(item.content, false))
+        ? at(
+            toolResultLabel(item, toolResults),
+            toolResultText(item, toolResults)
+          )
         : Option.none();
     }
     case "compaction": {
@@ -235,12 +262,13 @@ const readable = (
 
 export const readableItems = (
   entries: ReadonlyArray<EntryRecord>,
-  view: ThreadReadView
+  view: ThreadReadView,
+  toolResults: ToolResultText
 ): ReadonlyArray<ReadableItem> =>
   entries.flatMap((entry, offset) =>
     Option.toArray(
       Option.flatMap(projectEntry(entry, offset), (item) =>
-        readable(item, view)
+        readable(item, view, toolResults)
       )
     )
   );
@@ -308,7 +336,7 @@ export const pageOf = (
   entries: ReadonlyArray<EntryRecord>,
   request: PageRequest
 ): ThreadPage => {
-  const all = readableItems(entries, request.view);
+  const all = readableItems(entries, request.view, request.toolResults);
   const maxChars = clamp(
     request.maxCharsPerItem,
     1,

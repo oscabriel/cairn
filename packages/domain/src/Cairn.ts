@@ -94,6 +94,10 @@ import {
   QuestionTimeoutLive,
 } from "./policies/QuestionTimeout.ts";
 import {
+  RebindUnarchivedThread,
+  RebindUnarchivedThreadLive,
+} from "./policies/RebindUnarchivedThread.ts";
+import {
   ArmLimitedRunResume,
   ArmLimitedRunResumeLive,
   ResumeLimitedRun,
@@ -231,6 +235,7 @@ export class Cairn extends Domain.Model("Cairn", {
     ApplyPermissionsChange,
     ApplyInteractionMode,
     ApplyToolSwitches,
+    RebindUnarchivedThread,
     TrackLastUsedModel,
     ExecuteStop,
     ExecuteDelete,
@@ -270,6 +275,7 @@ export const CairnHandlers = Layer.mergeAll(
   ApplyPermissionsChangeLive,
   ApplyInteractionModeLive,
   ApplyToolSwitchesLive,
+  RebindUnarchivedThreadLive,
   TrackLastUsedModelLive,
   ExecuteStopLive,
   ExecuteDeleteLive,

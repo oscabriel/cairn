@@ -8,6 +8,7 @@ import { Context, Effect, FileSystem, Option } from "effect";
 
 import { durableRunner } from "../pi/Durable.ts";
 import { readThreadBinding } from "../pi/ThreadDoc.ts";
+import { isProjectThread } from "../tools/RoleGate.ts";
 import {
   makePiResources,
   NO_RESOURCES,
@@ -512,6 +513,25 @@ export const contextExtension: Effect.Effect<
     return value;
   };
 
+  const skillsFor = async (
+    input: PromptInput,
+    chord: ChordContext
+  ): Promise<string> => {
+    const { role } = await readThreadBinding(
+      input.read,
+      input.conversationId,
+      chord
+    );
+
+    if (isProjectThread(role)) {
+      return "";
+    }
+
+    const { skills } = await pinned(input, chord);
+
+    return skills;
+  };
+
   const sectionOf = (
     key: string,
     pick: (context: ContextRead) => string,
@@ -534,7 +554,15 @@ export const contextExtension: Effect.Effect<
       section(ROLE_SECTION, roleTextOf),
       sectionOf(ADDENDUM_SECTION, (context) => context.addendum),
       sectionOf(PROJECT_CONTEXT_SECTION, (context) => context.projectContext),
-      sectionOf(SKILLS_SECTION, (context) => context.skills),
+      section(
+        SKILLS_SECTION,
+        async (input, chord) => {
+          const skills = await skillsFor(input, chord);
+
+          return skills === "" ? undefined : skills;
+        },
+        { tag: true }
+      ),
       section(CWD_SECTION, (input) => input.agent.cwd?.replaceAll("\\", "/")),
     ],
   });

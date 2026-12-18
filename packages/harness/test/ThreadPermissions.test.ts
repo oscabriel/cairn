@@ -71,7 +71,7 @@ describe("thread permissions", () => {
         const threadId = thread("thr_narrowed");
 
         yield* pi.createConversation(
-          specOf(threadId, kit.dir, permissionsOf("full-access"))
+          specOf(threadId, kit.dir, permissionsOf("full-access"), "subagent")
         );
         yield* port.setPermissions({
           threadId,
@@ -103,7 +103,12 @@ describe("thread permissions", () => {
         const threadId = thread("thr_narrowed_mid_turn");
 
         yield* pi.createConversation(
-          specOf(threadId, kit.dir, permissionsOf("auto-accept-edits"))
+          specOf(
+            threadId,
+            kit.dir,
+            permissionsOf("auto-accept-edits"),
+            "subagent"
+          )
         );
         kit.faux.setResponses([
           toolTurn([[BASH, { command: "echo first" }]]),
@@ -144,7 +149,12 @@ describe("thread permissions", () => {
         const threadId = thread("thr_kept_allow");
 
         yield* pi.createConversation(
-          specOf(threadId, kit.dir, permissionsOf("approval-required"))
+          specOf(
+            threadId,
+            kit.dir,
+            permissionsOf("approval-required"),
+            "subagent"
+          )
         );
         kit.faux.setResponses([
           toolTurn([[WRITE_FILE, { path: "a.txt", content: "a" }]]),

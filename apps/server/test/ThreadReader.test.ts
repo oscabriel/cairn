@@ -52,6 +52,8 @@ const ELSEWHERE = ThreadId.make("t-read-elsewhere");
 
 const BRIEF = "Read README and say what it holds.";
 
+const UNDER_THE_FRAME = "kept under the cold frame 3b9e";
+
 const launchOf = (title: string): LaunchSpec => ({
   title: Option.some(Title.make(title)),
   model: Option.some(FAUX_MODEL),
@@ -67,6 +69,7 @@ const launchOf = (title: string): LaunchSpec => ({
 
 const page = (overrides: Partial<PageRequest> = {}): PageRequest => ({
   view: "messages",
+  toolResults: "whole",
   before: Option.none(),
   after: Option.none(),
   item: Option.none(),
@@ -171,7 +174,7 @@ const readOf = (
 
 describe("reading the brain's threads from a thread", () => {
   it.live(
-    "lists the earlier project thread after a refresh, pages a child's activity with its tool calls, keeps a page's positions after new entries are appended, and searches this project's threads with an accented query within its bound",
+    "lists the earlier project thread after a refresh, pages a child's activity with its tool calls, keeps a page's positions after new entries are appended, and searches this project's threads with an accented query within its bound but never in a tool result's text",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-thread-reader-");
@@ -180,7 +183,10 @@ describe("reading the brain's threads from a thread", () => {
 
         mkdirSync(garden);
         mkdirSync(shed);
-        writeFileSync(path.join(garden, "README"), "hello from the garden\n");
+        writeFileSync(
+          path.join(garden, "README"),
+          `hello from the garden\n${UNDER_THE_FRAME}\n`
+        );
 
         const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
         const device = yield* pairDevice(brain, "Reader laptop");
@@ -317,6 +323,11 @@ describe("reading the brain's threads from a thread", () => {
           query: "café crème",
           limit: 1,
         });
+        const inToolResult = yield* reader.search({
+          callerThreadId: CURRENT,
+          query: UNDER_THE_FRAME,
+          limit: 10,
+        });
         const listing = yield* reader.list({
           callerThreadId: CURRENT,
           titleContains: Option.none(),
@@ -403,6 +414,10 @@ describe("reading the brain's threads from a thread", () => {
               ]
             ),
             bounded: [bounded.hits.length, bounded.more],
+            inToolResult: inToolResult.hits,
+            readWhole: wholeActivity.page.items.some((item) =>
+              item.text.includes(UNDER_THE_FRAME)
+            ),
           },
         }).toStrictEqual({
           listedEarlier: true,
@@ -433,6 +448,8 @@ describe("reading the brain's threads from a thread", () => {
             threads: [CHILD, EARLIER].toSorted(),
             earlierAt: Option.some(["user", true]),
             bounded: [1, true],
+            inToolResult: [],
+            readWhole: true,
           },
         });
       }).pipe(Effect.scoped),

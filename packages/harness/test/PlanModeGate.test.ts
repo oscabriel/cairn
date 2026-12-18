@@ -7,6 +7,7 @@ import {
   SUBAGENT_SPAWN_TOOL,
   WORKFLOW_PLAN_TOOL,
 } from "@cairn/domain/SubagentTools";
+import type { ThreadRole } from "@cairn/domain/Types";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Queue, Ref } from "effect";
@@ -78,11 +79,14 @@ const openIn = Effect.fnUntraced(function* (
   kit: Kit,
   pi: PiHarness["Service"],
   id: string,
-  mode: "approval-required" | "full-access"
+  mode: "approval-required" | "full-access",
+  role: ThreadRole = "project"
 ) {
   const threadId = thread(id);
 
-  yield* pi.createConversation(specOf(threadId, kit.dir, permissionsOf(mode)));
+  yield* pi.createConversation(
+    specOf(threadId, kit.dir, permissionsOf(mode), role)
+  );
 
   return threadId;
 });
@@ -137,7 +141,8 @@ describe("plan mode at the approval gate", () => {
           kit,
           pi,
           "thr_planning",
-          "approval-required"
+          "approval-required",
+          "scratch"
         );
         const marker = path.join(kit.dir, "ran.txt");
 
@@ -178,7 +183,13 @@ describe("plan mode at the approval gate", () => {
     Effect.gen(function* () {
       const kit = yield* startKit();
       const { pi } = yield* kit.current;
-      const threadId = yield* openIn(kit, pi, "thr_acting", "full-access");
+      const threadId = yield* openIn(
+        kit,
+        pi,
+        "thr_acting",
+        "full-access",
+        "scratch"
+      );
       const marker = path.join(kit.dir, "acted.txt");
 
       yield* planning(kit, threadId, "plan");
@@ -207,7 +218,13 @@ describe("plan mode at the approval gate", () => {
     Effect.gen(function* () {
       const kit = yield* startKit();
       const { pi } = yield* kit.current;
-      const threadId = yield* openIn(kit, pi, "thr_scripted", "full-access");
+      const threadId = yield* openIn(
+        kit,
+        pi,
+        "thr_scripted",
+        "full-access",
+        "scratch"
+      );
       const marker = path.join(kit.dir, "scripted.txt");
 
       yield* planning(kit, threadId, "plan");
@@ -228,6 +245,47 @@ describe("plan mode at the approval gate", () => {
       assert.include(codemodeTexts(entries), "plan mode");
       assert.isFalse(existsSync(marker));
     }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "tells a project thread in plan mode that it plans from what it holds and reads no files",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const threadId = yield* openIn(
+          kit,
+          pi,
+          "thr_planning_project",
+          "full-access"
+        );
+
+        yield* planning(kit, threadId, "plan");
+        kit.faux.setResponses([
+          toolTurn([
+            [
+              SUBAGENT_SPAWN_TOOL,
+              { title: "Survey", task: "Survey the beds." },
+            ],
+          ]),
+          textTurn("Here is the plan."),
+        ]);
+
+        const [text = ""] = toolResultTexts(
+          yield* runTurn(pi, threadId, "req_plan_project", "plan the change")
+        );
+
+        assert.deepStrictEqual(
+          {
+            planned: text.includes(PLAN_MARK),
+            noReads: text.includes(
+              "has no tool that reads the project's files"
+            ),
+            claimsReads: text.includes("you read and think"),
+          },
+          { planned: true, noReads: true, claimsReads: false }
+        );
+      }).pipe(Effect.scoped)
   );
 
   it.effect("blocks an approved workflow script in plan mode", () =>

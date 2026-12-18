@@ -1,5 +1,6 @@
 import type { ThreadId } from "@cairn/domain/Ids";
 import { PROPOSE_PLAN_TOOL, TODO_WRITE_TOOL } from "@cairn/domain/PlanTools";
+import type { ThreadRole } from "@cairn/domain/Types";
 import { getCurrentTools } from "@earendil-works/pi-ai";
 import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { assert, describe, it } from "@effect/vitest";
@@ -30,12 +31,16 @@ const PLAN = {
   markdown: "1. Rename `beds.ts`\n2. Run the tests",
 };
 
-const open = Effect.fnUntraced(function* (kit: Kit, id: string) {
+const open = Effect.fnUntraced(function* (
+  kit: Kit,
+  id: string,
+  role: ThreadRole = "project"
+) {
   const { pi } = yield* kit.current;
   const threadId = thread(id);
 
   yield* pi.createConversation(
-    specOf(threadId, kit.dir, permissionsOf("full-access"))
+    specOf(threadId, kit.dir, permissionsOf("full-access"), role)
   );
 
   return { pi, threadId };
@@ -152,7 +157,7 @@ describe("the plan tools", () => {
     () =>
       Effect.gen(function* () {
         const kit = yield* startKit();
-        const { pi, threadId } = yield* open(kit, "thr_refused");
+        const { pi, threadId } = yield* open(kit, "thr_refused", "scratch");
 
         yield* planning(kit, threadId);
         kit.faux.setResponses([

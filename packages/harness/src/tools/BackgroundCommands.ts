@@ -156,13 +156,10 @@ const fullText = (live: number): string =>
 const withoutCwdText =
   "bash has no working directory for this thread, so it cannot start a background command.";
 
-const BACKGROUND_ROLES: ReadonlySet<ThreadRole> = new Set([
-  "project",
-  "scratch",
-]);
+const BACKGROUND_ROLES: ReadonlySet<ThreadRole> = new Set(["scratch"]);
 
 const outsideRoleText =
-  "bash refused to start a background command: only a project or scratch thread can run one. Run it in the foreground with timeoutSeconds, or hand it back to the thread that started you.";
+  "bash refused to start a background command: only a scratch thread can run one. Run it in the foreground with timeoutSeconds.";
 
 export const cutCommandLine = (command: string): string =>
   command.length <= COMMAND_LINE_LIMIT

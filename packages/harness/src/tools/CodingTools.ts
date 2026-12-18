@@ -324,7 +324,7 @@ const BashArgs = Schema.Struct({
   ),
   background: Schema.optionalKey(
     Schema.Boolean.annotate({
-      description: `Run it in the background for up to ${String(Duration.toHours(COMMAND_TIME_LIMIT))} hours, for long builds and test runs: bash returns at once with the command's id, and when it ends its exit code and the end of its output arrive as a note that wakes this thread. timeoutSeconds does not apply. Only a project or scratch thread can run one, at most ${String(MAX_LIVE_COMMANDS)} at once, and stopping the thread ends them. A file request_secret gave is removed soon after the turn ends, so the command must read it at its start.`,
+      description: `Run it in the background for up to ${String(Duration.toHours(COMMAND_TIME_LIMIT))} hours, for long builds and test runs: bash returns at once with the command's id, and when it ends its exit code and the end of its output arrive as a note that wakes this thread. timeoutSeconds does not apply. Only a scratch thread can run one, at most ${String(MAX_LIVE_COMMANDS)} at once, and stopping the thread ends them. A file request_secret gave is removed soon after the turn ends, so the command must read it at its start.`,
     })
   ),
 });

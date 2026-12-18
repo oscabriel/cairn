@@ -11,7 +11,7 @@ import {
   SecretLabel,
   ToolName,
 } from "@cairn/domain/Types";
-import type { ToolGateDecision } from "@cairn/domain/Types";
+import type { ThreadRole, ToolGateDecision } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type {
@@ -207,8 +207,16 @@ export const CANCELLED_TEXT = (summary: string) =>
 export const UNBOUND_TEXT = (toolName: string) =>
   `${toolName} needs an approval, but this conversation has no thread to ask, so it did not run.`;
 
-export const PLAN_MODE_TEXT = (summary: string) =>
-  `This thread is in plan mode, so ${summary} did not run. In plan mode you read and think but change nothing: no file edits, no commands, no subagents, workflows or scheduled tasks. Finish your turn by calling ${PROPOSE_PLAN_TOOL} with your plan, which shows it to the user with Implement. They press Implement, or switch plan mode off, when they want it carried out.`;
+const planModeScope = (role: Option.Option<ThreadRole>): string =>
+  Option.contains(role, "project")
+    ? "In plan mode a project thread plans from what it already holds, the conversation, settlement notes and the status tools, and starts nothing: no subagents, workflows or scheduled tasks. It has no tool that reads the project's files, so name in the plan what a subagent should read or check first."
+    : "In plan mode you read and think but change nothing: no file edits, no commands, no subagents, workflows or scheduled tasks.";
+
+export const PLAN_MODE_TEXT = (
+  summary: string,
+  role: Option.Option<ThreadRole>
+) =>
+  `This thread is in plan mode, so ${summary} did not run. ${planModeScope(role)} Finish your turn by calling ${PROPOSE_PLAN_TOOL} with your plan, which shows it to the user with Implement. They press Implement, or switch plan mode off, when they want it carried out.`;
 
 export const CUT_OFF_TEXT = (toolName: string) =>
   `${toolName} was cut off after it started and is not run again: it may have taken effect. Check the current state with a read before running anything again.`;
@@ -266,7 +274,9 @@ const gatePlanOnly = async (
     context
   );
 
-  return gate === "plan" ? { block: PLAN_MODE_TEXT(call.name) } : undefined;
+  return gate === "plan"
+    ? { block: PLAN_MODE_TEXT(call.name, binding.role) }
+    : undefined;
 };
 
 const gateCall = async (
@@ -331,7 +341,7 @@ const gateCall = async (
   }
 
   if (gate === "plan") {
-    return { block: PLAN_MODE_TEXT(summary) };
+    return { block: PLAN_MODE_TEXT(summary, binding.role) };
   }
 
   if (Option.isNone(binding.threadId)) {

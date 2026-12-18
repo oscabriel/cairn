@@ -408,7 +408,7 @@ describe("compacting an idle thread", () => {
         const gate = path.join(kit.dir, "gate");
 
         yield* pi.createConversation({
-          ...specOf(threadId, kit.dir, permissionsOf("full-access")),
+          ...specOf(threadId, kit.dir, permissionsOf("full-access"), "scratch"),
           model: Option.some(ModelSpec.make("claude-bridge/faux-1")),
         });
         faux.setResponses([

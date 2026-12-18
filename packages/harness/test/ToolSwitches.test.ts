@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { DEFAULT_PERMISSIONS } from "@cairn/domain/Types";
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
@@ -85,7 +86,9 @@ describe("tool switches", () => {
           const kit = yield* startKit({ faux });
           const { pi } = yield* kit.current;
 
-          yield* pi.createConversation(specOf(threadId, kit.dir));
+          yield* pi.createConversation(
+            specOf(threadId, kit.dir, DEFAULT_PERMISSIONS, "scratch")
+          );
           faux.setResponses([capture("one"), capture("two")]);
           yield* runTurn(pi, threadId, "req_1", "hello");
           yield* pi.setToolSwitches({

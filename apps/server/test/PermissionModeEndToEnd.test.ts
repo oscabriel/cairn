@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { REPORT_TOOL, SUBAGENT_SPAWN_TOOL } from "@cairn/domain/SubagentTools";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { Permissions } from "@cairn/domain/Types";
 import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
@@ -12,13 +13,13 @@ import { describe, expect, it } from "@effect/vitest";
 import { Array, Effect, Option } from "effect";
 
 import {
+  answerEach,
   bearer,
   bootBrain,
   eventually,
   FAUX_MODEL,
   pairDevice,
   postJson,
-  respond,
   textTurn,
   toolTurn,
   withApi,
@@ -60,9 +61,12 @@ const pendingGateOf = (detail: ThreadDetail | null) =>
       : Option.none()
   );
 
+const firstChildOf = (detail: ThreadDetail | null) =>
+  Option.fromUndefinedOr(detail?.children[0]?.threadId);
+
 describe("a permission mode changed after launch", () => {
   it.live(
-    "asks before the next command once the composer narrows a full-access thread to Supervised",
+    "asks before a subagent's next command once the composer narrows it from full access to Supervised",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-e2e-mode-");
@@ -75,6 +79,12 @@ describe("a permission mode changed after launch", () => {
 
         const brain = yield* bootBrain({ dataDir: path.join(dir, "brain") });
         const device = yield* pairDevice(brain, "Mode phone");
+        const send = (to: ThreadId, text: string) =>
+          postJson(
+            `${brain.server.baseUrl}/api/threads/${to}/messages`,
+            { text },
+            bearer(device.token)
+          );
 
         yield* withApi(brain, device.token, (api) =>
           Effect.gen(function* () {
@@ -106,33 +116,51 @@ describe("a permission mode changed after launch", () => {
           })
         );
         yield* harnessIdle(brain, threadId);
-        yield* withApi(brain, device.token, (api) =>
-          api.SetPermissions(
-            { threadId, permissions: supervised },
-            { consistency: "strong" }
+        yield* answerEach(brain, (asked) => {
+          if (!asked.offers(REPORT_TOOL)) {
+            return Option.contains(asked.lastUserText, "Start a helper.")
+              ? toolTurn([
+                  [
+                    SUBAGENT_SPAWN_TOOL,
+                    { title: "Helper", task: "Wait for the user." },
+                  ],
+                ])
+              : textTurn("Noted.");
+          }
+
+          if (asked.answers(BASH)) {
+            return textTurn("Touched the file.");
+          }
+
+          return Option.contains(asked.lastUserText, "Touch ran.txt.")
+            ? toolTurn([[BASH, { command: "touch ran.txt" }]])
+            : textTurn("Waiting.");
+        });
+
+        const started = yield* send(threadId, "Start a helper.");
+        const child = yield* withApi(brain, device.token, (api) =>
+          eventually(
+            "the project thread to start a subagent",
+            api.ThreadDetailView.get(threadId).pipe(Effect.map(firstChildOf)),
+            Option.isSome
           )
+        ).pipe(Effect.map(Option.getOrThrow));
+
+        yield* harnessIdle(brain, child);
+        yield* withApi(brain, device.token, (api) =>
+          api.SetPermissions({ threadId: child, permissions: supervised })
         );
 
         const stored = yield* eventually(
-          "the conversation to take the Supervised mode",
-          conversationPermissions(brain, threadId),
+          "the subagent's conversation to take the Supervised mode",
+          conversationPermissions(brain, child),
           (permissions) => permissions.mode === supervised.mode
         );
-
-        yield* respond(brain, [
-          toolTurn([[BASH, { command: "touch ran.txt" }]]),
-          textTurn("Touched the file."),
-        ]);
-
-        const asked = yield* postJson(
-          `${brain.server.baseUrl}/api/threads/${threadId}/messages`,
-          { text: "Touch ran.txt." },
-          bearer(device.token)
-        );
+        const asked = yield* send(child, "Touch ran.txt.");
         const detail = yield* withApi(brain, device.token, (api) =>
           eventually(
             "the command to ask or to run",
-            api.ThreadDetailView.get(threadId),
+            api.ThreadDetailView.get(child),
             (found) => Option.isSome(pendingGateOf(found)) || existsSync(ran)
           )
         );
@@ -142,11 +170,13 @@ describe("a permission mode changed after launch", () => {
         yield* brain.stop;
 
         expect({
+          started: started.status,
           asked: asked.status,
           stored,
           toolName: pending,
           ranUnasked,
         }).toStrictEqual({
+          started: 202,
           asked: 202,
           stored: supervised,
           toolName: Option.some(BASH),

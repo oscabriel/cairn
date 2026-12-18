@@ -5,6 +5,8 @@ import { RunId } from "@cairn/domain/Ids";
 import type { ThreadId } from "@cairn/domain/Ids";
 import { HarnessNote } from "@cairn/domain/Ports";
 import type { NoteDelivery } from "@cairn/domain/Ports";
+import { SUBAGENT_STATUS_TOOL } from "@cairn/domain/SubagentTools";
+import { DEFAULT_PERMISSIONS } from "@cairn/domain/Types";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type {
   AssistantMessage,
@@ -20,18 +22,20 @@ import {
 } from "@earendil-works/pi-durable";
 import type { EntryRecord, JsonObject } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Layer, Option, Predicate, Schema } from "effect";
+import { Effect, Latch, Layer, Option, Predicate, Schema } from "effect";
 
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import { piSubmissionId } from "../src/pi/PiIds.ts";
 import { READ_BEFORE_WAKE_TEXT } from "../src/pi/WakeBatching.ts";
 import { BASH, READ_FILE } from "../src/tools/CodingTools.ts";
 import {
+  listText,
   SUBAGENT_TOOLS_EXTENSION,
   SubagentTools,
 } from "../src/tools/SubagentTools.ts";
 import { NOTE_ENTRY_KIND } from "../src/transcript/TranscriptProjection.ts";
 import {
+  listingSubagents,
   permissionsOf,
   request,
   settle,
@@ -47,6 +51,8 @@ import { testLimit } from "./TestKit.ts";
 const WAKE_LIMIT = testLimit(30_000);
 
 const SPARE_TURNS = 4;
+
+const NO_SUBAGENTS_TEXT = listText([]);
 
 const settlement = (childThreadId: ThreadId, runId: string): HarnessNote => ({
   _tag: "Settlement",
@@ -443,7 +449,9 @@ describe("settlement wakes", () => {
         );
 
         yield* writeEvidence(kit.dir);
-        yield* pi.createConversation(specOf(parent, kit.dir));
+        yield* pi.createConversation(
+          specOf(parent, kit.dir, DEFAULT_PERMISSIONS, "scratch")
+        );
         kit.faux.setResponses(model.steps);
 
         const turn = yield* pi.submitTurn({
@@ -520,7 +528,7 @@ describe("settlement wakes", () => {
         );
 
         yield* pi.createConversation(
-          specOf(parent, kit.dir, permissionsOf("full-access"))
+          specOf(parent, kit.dir, permissionsOf("full-access"), "scratch")
         );
         kit.faux.setResponses(model.steps);
         model.release();
@@ -570,6 +578,140 @@ describe("settlement wakes", () => {
           },
           {
             toolRan: true,
+            requests: 3,
+            answers: ["Hello back.", "Both read."],
+            notesSeen: [[], [], children],
+            wakeCopies: [1, 1],
+          }
+        );
+      }).pipe(Effect.scoped),
+    WAKE_LIMIT
+  );
+
+  it.effect(
+    "stay out of every request of a project thread's turn that reaches a tool round after they arrive, then wake it once with each",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit({
+          subagents: listingSubagents(Effect.succeed([])),
+        });
+        const { pi } = yield* kit.current;
+        const parent = thread("thr_batch_round_project");
+        const children = [thread("thr_kid_gp"), thread("thr_kid_hp")];
+        const model = heldModel(toolTurn([[SUBAGENT_STATUS_TOOL, {}]]), [
+          textTurn("Hello back."),
+          textTurn("Both read."),
+        ]);
+
+        yield* pi.createConversation(specOf(parent, kit.dir));
+        kit.faux.setResponses(model.steps);
+
+        const turn = yield* submitUserTurn(
+          pi,
+          parent,
+          "req_user_round_project",
+          "hello"
+        );
+        const submitted = yield* Effect.forEach(children, (child) =>
+          pi.deliverNote(wakeOf(parent, child, "run_1"))
+        );
+
+        model.release();
+
+        if (Option.isSome(turn.submissionId)) {
+          yield* pi.awaitSubmission(turn.submissionId.value);
+        }
+
+        yield* Effect.forEach(submitted, (id) => pi.awaitSubmission(id));
+        yield* pi.waitForIdle(parent);
+
+        const entries = yield* pi.readEntries(parent);
+
+        assert.deepStrictEqual(
+          {
+            statusRead: toolResultTexts(entries).some((text) =>
+              text.includes(NO_SUBAGENTS_TEXT)
+            ),
+            requests: model.requests.length,
+            answers: answersOf(entries),
+            notesSeen: seenIn(model.requests, children),
+            wakeCopies: children.map((child) =>
+              messagesNaming(model.requests[2] ?? [], child)
+            ),
+          },
+          {
+            statusRead: true,
+            requests: 3,
+            answers: ["Hello back.", "Both read."],
+            notesSeen: [[], [], children],
+            wakeCopies: [1, 1],
+          }
+        );
+      }).pipe(Effect.scoped),
+    WAKE_LIMIT
+  );
+
+  it.effect(
+    "stay out of every request of a project thread's turn when they arrive during its tool call, then wake it once with each",
+    () =>
+      Effect.gen(function* () {
+        const started = yield* Latch.make(false);
+        const gate = yield* Latch.make(false);
+        const kit = yield* startKit({
+          subagents: listingSubagents(
+            started.open.pipe(Effect.andThen(gate.await), Effect.as([]))
+          ),
+        });
+        const { pi } = yield* kit.current;
+        const parent = thread("thr_batch_tool_project");
+        const children = [thread("thr_kid_ip"), thread("thr_kid_jp")];
+        const model = heldModel(toolTurn([[SUBAGENT_STATUS_TOOL, {}]]), [
+          textTurn("Hello back."),
+          textTurn("Both read."),
+        ]);
+
+        yield* pi.createConversation(specOf(parent, kit.dir));
+        kit.faux.setResponses(model.steps);
+        model.release();
+
+        const turn = yield* submitUserTurn(
+          pi,
+          parent,
+          "req_user_tool_project",
+          "hello"
+        );
+
+        yield* started.await;
+
+        const submitted = yield* Effect.forEach(children, (child) =>
+          pi.deliverNote(wakeOf(parent, child, "run_1"))
+        );
+
+        yield* gate.open;
+
+        if (Option.isSome(turn.submissionId)) {
+          yield* pi.awaitSubmission(turn.submissionId.value);
+        }
+
+        yield* Effect.forEach(submitted, (id) => pi.awaitSubmission(id));
+        yield* pi.waitForIdle(parent);
+
+        const entries = yield* pi.readEntries(parent);
+
+        assert.deepStrictEqual(
+          {
+            statusRead: toolResultTexts(entries).some((text) =>
+              text.includes(NO_SUBAGENTS_TEXT)
+            ),
+            requests: model.requests.length,
+            answers: answersOf(entries),
+            notesSeen: seenIn(model.requests, children),
+            wakeCopies: children.map((child) =>
+              messagesNaming(model.requests[2] ?? [], child)
+            ),
+          },
+          {
+            statusRead: true,
             requests: 3,
             answers: ["Hello back.", "Both read."],
             notesSeen: [[], [], children],
@@ -790,7 +932,9 @@ describe("settlement wakes", () => {
         ]);
 
         yield* writeEvidence(kit.dir);
-        yield* pi.createConversation(specOf(parent, kit.dir));
+        yield* pi.createConversation(
+          specOf(parent, kit.dir, DEFAULT_PERMISSIONS, "scratch")
+        );
         kit.faux.setResponses(model.steps);
         yield* submitUserTurn(pi, parent, "req_user_restart", "hello");
         yield* requestCount(model, 1);

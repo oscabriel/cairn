@@ -63,8 +63,13 @@ export class HtmlRenderRegistrar extends Context.Service<
 
 export interface PageSource {
   readonly html: string;
-  readonly cwd: string;
+  readonly imageFolder: Option.Option<string>;
 }
+
+const outsideText = (source: PageSource): string =>
+  Option.isSome(source.imageFolder)
+    ? "which lies outside the thread's folder and the brain's attachments. Copy it into the thread's folder first."
+    : "which is not one of the brain's attachments. A project thread's pages show only attached images; ask a subagent to build a page that needs a file from the project.";
 
 export interface PreviewRequest extends PageSource {
   readonly width: Option.Option<number>;
@@ -138,15 +143,19 @@ export class HtmlRender extends Context.Service<
       const realPathOf = (file: string) =>
         fs.realPath(file).pipe(Effect.option);
 
-      const rootsFor = (cwd: string) =>
+      const rootsFor = (imageFolder: Option.Option<string>) =>
         Effect.map(
-          Effect.forEach([cwd, store.directory], realPathOf),
+          Effect.forEach(
+            [...Option.toArray(imageFolder), store.directory],
+            realPathOf
+          ),
           (roots) => roots.flatMap(Option.toArray)
         );
 
       const inlined = Effect.fnUntraced(function* (
         file: string,
-        roots: ReadonlyArray<string>
+        roots: ReadonlyArray<string>,
+        outside: string
       ) {
         const real = yield* realPathOf(file);
 
@@ -157,9 +166,7 @@ export class HtmlRender extends Context.Service<
         }
 
         if (!roots.some((root) => isInside(root, real.value))) {
-          return yield* refused(
-            `The page names the image ${file}, which lies outside the thread's folder and the brain's attachments. Copy it into the thread's folder first.`
-          );
+          return yield* refused(`The page names the image ${file}, ${outside}`);
         }
 
         const info = yield* fs
@@ -216,12 +223,12 @@ export class HtmlRender extends Context.Service<
 
         const references = localImagesOf(source.html);
         const paths = [...new Set(references.map((each) => each.path))];
-        const roots = yield* rootsFor(source.cwd);
+        const roots = yield* rootsFor(source.imageFolder);
         const uris = new Map<string, string>();
         let total = encoder.encode(source.html).byteLength;
 
         for (const file of paths) {
-          const uri = yield* inlined(file, roots);
+          const uri = yield* inlined(file, roots, outsideText(source));
           const uses = references.filter((each) => each.path === file).length;
 
           total += uses * uri.length;

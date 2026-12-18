@@ -65,6 +65,7 @@ import type {
   PeerLaunch,
   PermissionsChoice,
   InteractionChoice,
+  RoleRebind,
   ToolSwitchesChoice,
   PeerSettlement,
   PreparedWorkspace,
@@ -112,6 +113,7 @@ export type PortCall =
   | { readonly _tag: "SetPermissions"; readonly choice: PermissionsChoice }
   | { readonly _tag: "SetInteraction"; readonly choice: InteractionChoice }
   | { readonly _tag: "SetToolSwitches"; readonly choice: ToolSwitchesChoice }
+  | { readonly _tag: "RebindRole"; readonly rebind: RoleRebind }
   | { readonly _tag: "DoneWhen"; readonly request: DoneWhenRequest }
   | { readonly _tag: "Placement"; readonly threadId: ThreadId }
   | { readonly _tag: "PeerLaunch"; readonly request: PeerLaunch }
@@ -366,6 +368,7 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
             record({ _tag: "SetInteraction", choice }),
           setToolSwitches: (choice) =>
             record({ _tag: "SetToolSwitches", choice }),
+          rebindRole: (rebind) => record({ _tag: "RebindRole", rebind }),
           submitTurn: (request) => record({ _tag: "Submit", request }),
           signalApproval: (request) =>
             Effect.gen(function* () {

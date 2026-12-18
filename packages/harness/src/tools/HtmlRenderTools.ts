@@ -35,6 +35,7 @@ import { durableRunner } from "../pi/Durable.ts";
 import type { DurableRunner } from "../pi/Durable.ts";
 import { errorResult, toolScopeOf } from "./CodingTools.ts";
 import type { ToolCallScope } from "./CodingTools.ts";
+import { confinedToProject } from "./RoleGate.ts";
 import { toolArgumentsDecoder, toolParameters } from "./SchemaParams.ts";
 
 export const HTML_RENDER_EXTENSION = "cairn.html-render";
@@ -109,6 +110,9 @@ export const RENDER_DESCRIPTION = [
   LAYOUT_GUIDE,
   THEME_GUIDE,
 ].join(" ");
+
+const imageFolderOf = (scope: ToolCallScope): Option.Option<string> =>
+  confinedToProject(scope) ? Option.none() : Option.some(scope.cwd);
 
 const json = JSON.stringify;
 
@@ -216,7 +220,7 @@ export class HtmlRenderTools extends Context.Service<
           Effect.map(
             html.preview({
               html: args.html,
-              cwd: scope.cwd,
+              imageFolder: imageFolderOf(scope),
               width: Option.fromUndefinedOr(args.width),
               appearance: Option.fromUndefinedOr(args.appearance),
             }),
@@ -245,7 +249,7 @@ export class HtmlRenderTools extends Context.Service<
 
             const published = yield* html.publish({
               html: args.html,
-              cwd: scope.cwd,
+              imageFolder: imageFolderOf(scope),
               title: args.title,
               height: args.height,
               threadId: scope.threadId.value,

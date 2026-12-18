@@ -84,7 +84,7 @@ const open = Effect.fnUntraced(function* (
   dir: string
 ) {
   return yield* pi.createConversation(
-    specOf(threadId, dir, permissionsOf("full-access"))
+    specOf(threadId, dir, permissionsOf("full-access"), "scratch")
   );
 });
 
@@ -1279,7 +1279,7 @@ describe("background commands", () => {
 
             return {
               refused: toolResultTexts(entries).map((text) =>
-                text.includes("only a project or scratch thread can run one")
+                text.includes("only a scratch thread can run one")
               ),
               records: (yield* commandsOf(pi, threadId)).length,
             };

@@ -611,7 +611,7 @@ const gateWorkflow = async (
   );
 
   if (planned) {
-    return { block: PLAN_MODE_TEXT("this workflow") };
+    return { block: PLAN_MODE_TEXT("this workflow", binding.role) };
   }
 
   if (Option.isNone(binding.threadId)) {

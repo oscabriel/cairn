@@ -7,7 +7,11 @@ import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { PiHarnessPort, RequestId } from "@cairn/domain/Ports";
 import type { ConversationSpec } from "@cairn/domain/Ports";
 import { DEFAULT_PERMISSIONS, ModelSpec } from "@cairn/domain/Types";
-import type { PermissionMode, Permissions } from "@cairn/domain/Types";
+import type {
+  PermissionMode,
+  Permissions,
+  ThreadRole,
+} from "@cairn/domain/Types";
 import {
   createModels,
   fauxAssistantMessage,
@@ -62,6 +66,7 @@ import { SlashCommands } from "../src/context/SlashCommands.ts";
 import { HtmlBrowser } from "../src/html/HeadlessChrome.ts";
 import { HtmlRender, HtmlRenderRegistrar } from "../src/html/HtmlRender.ts";
 import { cairnExtensions } from "../src/pi/CairnExtensions.ts";
+import type { OrderedExtension } from "../src/pi/ExtensionOrder.ts";
 import { HarnessModels } from "../src/pi/HarnessModels.ts";
 import {
   CrashGuardLimit,
@@ -91,6 +96,7 @@ import {
   SubagentsUnavailable,
   SubagentTools,
 } from "../src/tools/SubagentTools.ts";
+import type { SubagentSummary } from "../src/tools/SubagentTools.ts";
 import {
   THREAD_READ_TOOLS_EXTENSION,
   ThreadReadTools,
@@ -133,12 +139,13 @@ export const permissionsOf = (
 export const specOf = (
   threadId: ThreadId,
   cwd: string,
-  permissions: Permissions = DEFAULT_PERMISSIONS
+  permissions: Permissions = DEFAULT_PERMISSIONS,
+  role: ThreadRole = "project"
 ): ConversationSpec => ({
   threadId,
   projectId: PROJECT,
   lineage: Option.none(),
-  role: "project",
+  role,
   origin: Option.none(),
   projectTitle: Option.none(),
   model: Option.some(FAUX_MODEL),
@@ -303,6 +310,7 @@ export interface KitOptions {
   readonly proposer?: Layer.Layer<WorkflowProposer>;
   readonly secretTools?: Layer.Layer<SecretTools>;
   readonly goalTools?: Layer.Layer<GoalTools>;
+  readonly extensions?: ReadonlyArray<OrderedExtension>;
 }
 
 const noSubagents = (operation: SubagentsUnavailable["operation"]) =>
@@ -314,20 +322,30 @@ const noSubagents = (operation: SubagentsUnavailable["operation"]) =>
     })
   );
 
+const unavailableOperations = SubagentOperations.of({
+  spawn: () => noSubagents("spawn"),
+  send: () => noSubagents("send"),
+  list: () => noSubagents("list"),
+  inspect: () => noSubagents("inspect"),
+  stop: () => noSubagents("stop"),
+  reply: () => noSubagents("reply"),
+  askParent: () => noSubagents("ask_parent"),
+  listModels: () => noSubagents("list_models"),
+  queue: () => noSubagents("queue"),
+});
+
 export const unavailableSubagents = Layer.succeed(
   SubagentOperations,
-  SubagentOperations.of({
-    spawn: () => noSubagents("spawn"),
-    send: () => noSubagents("send"),
-    list: () => noSubagents("list"),
-    inspect: () => noSubagents("inspect"),
-    stop: () => noSubagents("stop"),
-    reply: () => noSubagents("reply"),
-    askParent: () => noSubagents("ask_parent"),
-    listModels: () => noSubagents("list_models"),
-    queue: () => noSubagents("queue"),
-  })
+  unavailableOperations
 );
+
+export const listingSubagents = (
+  list: Effect.Effect<ReadonlyArray<SubagentSummary>>
+) =>
+  Layer.succeed(
+    SubagentOperations,
+    SubagentOperations.of({ ...unavailableOperations, list: () => list })
+  );
 
 const noWorkflows = (operation: WorkflowsUnavailable["operation"]) =>
   Effect.fail(
@@ -447,7 +465,12 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
   ).pipe(Layer.provideMerge(services));
   const gated = ApprovalGate.layerNoDeps.pipe(Layer.provideMerge(tools));
   const harness = PiHarness.layerNoDeps.pipe(
-    Layer.provide(Layer.mergeAll(cairnExtensions(), SlashCommands.layerNoDeps)),
+    Layer.provide(
+      Layer.mergeAll(
+        cairnExtensions(options.extensions),
+        SlashCommands.layerNoDeps
+      )
+    ),
     Layer.provideMerge(attachments),
     Layer.provideMerge(gated),
     Layer.provide(

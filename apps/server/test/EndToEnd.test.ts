@@ -25,6 +25,7 @@ import {
   ThreadId,
   WorkflowId,
 } from "@cairn/domain/Ids";
+import { REPORT_TOOL, SUBAGENT_SPAWN_TOOL } from "@cairn/domain/SubagentTools";
 import {
   BranchName,
   ModelSpec,
@@ -66,6 +67,7 @@ import {
 } from "../src/config/BrainConfig.ts";
 import { BACKUP_KEEP, BACKUP_STORES } from "../src/ops/RollingBackup.ts";
 import {
+  answerEach,
   bearer,
   bootBrain,
   eventually,
@@ -140,11 +142,6 @@ const fakeEndpoint = Effect.promise(async () => {
 const History = Schema.Struct({ items: Schema.Array(Schema.Unknown) });
 
 const fullAccess: Permissions = { mode: "full-access", allow: [] };
-
-const approvalRequired: Permissions = {
-  mode: "approval-required",
-  allow: [],
-};
 
 const projectCheckout: Workspace = {
   _tag: "ProjectCheckout",
@@ -1462,7 +1459,7 @@ describe("Cairn end to end", () => {
   );
 
   it.live(
-    "parks a gated write until a paired client accepts it for the thread, then runs it once",
+    "parks a subagent's gated write until a paired client accepts it for the subagent, then runs it once",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-e2e-approval-");
@@ -1480,25 +1477,60 @@ describe("Cairn end to end", () => {
         const device = yield* pairDevice(brain, "Approvals phone");
 
         yield* withApi(brain, device.token, (api) =>
-          addProjectThread(api, ids, root, approvalRequired)
+          addProjectThread(api, ids, root)
         );
         yield* harnessIdle(brain, ids.threadId);
-        yield* respond(brain, [
-          toolTurn([[WRITE_FILE, { path: "gated.txt", content: "once" }]]),
-          textTurn("Wrote the gated file."),
-          toolTurn([[WRITE_FILE, { path: "again.txt", content: "twice" }]]),
-          textTurn("Wrote the second file."),
-        ]);
+        yield* answerEach(brain, (asked) => {
+          if (!asked.offers(REPORT_TOOL)) {
+            return Option.contains(asked.lastUserText, "Write the gated file.")
+              ? toolTurn([
+                  [
+                    SUBAGENT_SPAWN_TOOL,
+                    {
+                      title: "Gated writer",
+                      task: "Write the gated file.",
+                      mode: "approval-required",
+                    },
+                  ],
+                ])
+              : textTurn("Noted.");
+          }
+
+          if (asked.answers(WRITE_FILE)) {
+            return textTurn("Wrote the file.");
+          }
+
+          if (Option.contains(asked.lastUserText, "Write the second file.")) {
+            return toolTurn([
+              [WRITE_FILE, { path: "again.txt", content: "twice" }],
+            ]);
+          }
+
+          return toolTurn([
+            [WRITE_FILE, { path: "gated.txt", content: "once" }],
+          ]);
+        });
 
         const asked = yield* postJson(
           `${brain.server.baseUrl}/api/threads/${ids.threadId}/messages`,
           { text: "Write the gated file." },
           bearer(device.token)
         );
+        const child = yield* withApi(brain, device.token, (api) =>
+          eventually(
+            "the project thread to start a subagent",
+            detailOf(api, ids.threadId).pipe(
+              Effect.map((detail) =>
+                Option.fromUndefinedOr(detail?.children[0]?.threadId)
+              )
+            ),
+            Option.isSome
+          )
+        ).pipe(Effect.map(Option.getOrThrow));
         const parked = yield* withApi(brain, device.token, (api) =>
           eventually(
             "the tool approval to be requested",
-            detailOf(api, ids.threadId),
+            detailOf(api, child),
             (detail) =>
               detail !== null &&
               detail.approvals.some(
@@ -1521,7 +1553,7 @@ describe("Cairn end to end", () => {
             yield* api.AnswerToolApproval(
               {
                 approvalId,
-                threadId: ids.threadId,
+                threadId: child,
                 decision: "accept_for_thread",
                 note: Option.none(),
                 decider: Option.none(),
@@ -1531,7 +1563,7 @@ describe("Cairn end to end", () => {
 
             return yield* eventually(
               "the parked write to run and its turn to settle",
-              detailOf(api, ids.threadId),
+              detailOf(api, child),
               (detail) =>
                 existsSync(gated) &&
                 settled(detail) &&
@@ -1544,14 +1576,14 @@ describe("Cairn end to end", () => {
         );
         const answeredThread = Option.getOrThrow(threadOf(answered));
         const second = yield* postJson(
-          `${brain.server.baseUrl}/api/threads/${ids.threadId}/messages`,
+          `${brain.server.baseUrl}/api/threads/${child}/messages`,
           { text: "Write the second file." },
           bearer(device.token)
         );
         const after = yield* withApi(brain, device.token, (api) =>
           eventually(
             "the second write to run without a new approval",
-            detailOf(api, ids.threadId),
+            detailOf(api, child),
             (detail) =>
               existsSync(again) &&
               settled(detail) &&
@@ -1563,7 +1595,7 @@ describe("Cairn end to end", () => {
               )
           )
         );
-        const history = yield* historyText(brain, device.token, ids.threadId);
+        const history = yield* historyText(brain, device.token, child);
 
         yield* brain.stop;
 

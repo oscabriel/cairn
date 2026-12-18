@@ -12,10 +12,13 @@ import {
   fauxProvider,
   fauxText,
   fauxToolCall,
+  getCurrentTools,
 } from "@earendil-works/pi-ai";
 import type {
   AssistantMessage,
   FauxProviderHandle,
+  FauxResponseStep,
+  Message,
   ToolCall,
 } from "@earendil-works/pi-ai";
 import {
@@ -137,6 +140,56 @@ export const respond = (
   Effect.sync(() => {
     Option.map(brain.faux, (handle) => {
       handle.setResponses([...responses]);
+    });
+  });
+
+const ANSWER_STEPS = 200;
+
+export interface Asked {
+  readonly offers: (tool: string) => boolean;
+  readonly answers: (tool: string) => boolean;
+  readonly lastUserText: Option.Option<string>;
+}
+
+const askedOf = (messages: ReadonlyArray<Message>): Asked => {
+  const offered = new Set(getCurrentTools(messages).map((tool) => tool.name));
+  const last = Option.fromUndefinedOr(
+    messages.findLast((message) => message.role !== "system")
+  );
+
+  return {
+    offers: (tool) => offered.has(tool),
+    answers: (tool) =>
+      Option.exists(
+        last,
+        (message) => message.role === "toolResult" && message.toolName === tool
+      ),
+    lastUserText: Option.flatMap(last, (message) =>
+      message.role === "user"
+        ? Option.some(
+            typeof message.content === "string"
+              ? message.content
+              : message.content
+                  .flatMap((part) => (part.type === "text" ? [part.text] : []))
+                  .join("\n")
+          )
+        : Option.none()
+    ),
+  };
+};
+
+export const answerEach = (
+  brain: Brain,
+  answer: (asked: Asked) => AssistantMessage
+) =>
+  Effect.sync(() => {
+    Option.map(brain.faux, (handle) => {
+      handle.setResponses(
+        Array.from(
+          { length: ANSWER_STEPS },
+          (): FauxResponseStep => (context) => answer(askedOf(context.messages))
+        )
+      );
     });
   });
 

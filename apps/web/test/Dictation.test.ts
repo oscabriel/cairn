@@ -6,6 +6,7 @@ import { Component, Subscription } from "effect/ui";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
+import { PICKABLE_MODES } from "../src/features/Describe.ts";
 import {
   ComposerEvents,
   ComposerMessage,
@@ -358,7 +359,7 @@ const composerScene = () =>
         threadId: THREAD,
         model: Option.some(SONNET),
         permissions: { mode: "auto", allow: [] },
-        modeCeiling: "full-access",
+        modes: PICKABLE_MODES,
         working: false,
         stopRequested: false,
       }),

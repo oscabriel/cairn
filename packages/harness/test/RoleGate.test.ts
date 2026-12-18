@@ -640,6 +640,7 @@ describe("role gate", () => {
           role: "subagent",
           origin: Option.none(),
           projectTitle: Option.none(),
+          heldByPlanMode: false,
         });
 
         const rebound = yield* agentTools(pi, project);
@@ -649,6 +650,7 @@ describe("role gate", () => {
           role: "project",
           origin: Option.none(),
           projectTitle: Option.none(),
+          heldByPlanMode: false,
         });
 
         kit.faux.setResponses([textTurn("Noted.")]);

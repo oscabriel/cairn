@@ -1906,6 +1906,7 @@ const rebindThread = Effect.fn("RolePass.rebindThread")(function* (
     role: threadRoleOf(thread.lineage, isScratchProject(project)),
     origin: thread.origin,
     projectTitle: projectTitleOf(project),
+    heldByPlanMode: Option.isSome(thread.heldByPlanMode),
   });
 });
 

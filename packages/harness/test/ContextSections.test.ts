@@ -437,6 +437,7 @@ describe("the context sections", () => {
           role: "project",
           origin: Option.none(),
           projectTitle: Option.some(Title.make("Garden")),
+          heldByPlanMode: false,
         });
         yield* runTurn(pi, threadId, "req_2", "after");
 

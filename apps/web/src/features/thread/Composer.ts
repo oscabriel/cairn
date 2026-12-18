@@ -94,7 +94,6 @@ import {
   commandFailureText,
   modeDescription,
   modeWord,
-  PERMISSION_MODES,
   PICKABLE_MODES,
 } from "../Describe.ts";
 import {
@@ -221,7 +220,6 @@ import {
   pastedFile,
   pastesAsFile,
 } from "./LongPaste.ts";
-import { PlanToggleNoDeps } from "./PlanToggle.ts";
 import {
   isFromOtherBrain,
   STASH_BUSY_TEXT,
@@ -247,7 +245,7 @@ export const ComposerTarget = UiSchema.TaggedEnum({
     threadId: ThreadId,
     model: Schema.Option(ModelSpec),
     permissions: Permissions,
-    modeCeiling: PermissionMode,
+    modes: Schema.Array(PermissionMode),
     working: Schema.Boolean,
     stopRequested: Schema.Boolean,
   },
@@ -2142,12 +2140,6 @@ const draftSave = (scope: string, model: ComposerModel) =>
       ).pipe(Stream.drain)
   );
 
-const modesUnder = (ceiling: PermissionMode): ReadonlyArray<PermissionMode> =>
-  PICKABLE_MODES.filter(
-    (mode) =>
-      PERMISSION_MODES.indexOf(mode) <= PERMISSION_MODES.indexOf(ceiling)
-  );
-
 const MOD_ENTER = "Ctrl+Enter or Cmd+Enter";
 
 const MOD_SHIFT_ENTER = "Ctrl+Shift+Enter or Cmd+Shift+Enter";
@@ -2773,24 +2765,6 @@ const modeControl = (h: Html.H<ComposerMessage>, input: ModeControlInput) =>
       })
     : modeMenu(h, input);
 
-const planToggle = (
-  h: Html.H<ComposerMessage>,
-  target: ComposerTarget,
-  scope: string,
-  layout: FooterLayout
-) =>
-  target._tag === "Thread" &&
-  PlanToggleNoDeps(h, {
-    key: `plan:${scope}`,
-    props: {
-      threadId: target.threadId,
-      compact: isFolded(layout, "mode"),
-    },
-    onEmit: {
-      FailedChange: ({ reason }) => ComposerMessage.FailedChange({ reason }),
-    },
-  });
-
 export const ComposerNoDeps = ComposerDef.make({
   init: () => ({
     draft: "",
@@ -2958,10 +2932,7 @@ export const ComposerNoDeps = ComposerDef.make({
     const stopping = h.isRunning(CairnUi.RequestStop);
     const mode =
       target._tag === "Thread" ? target.permissions.mode : model.heroMode;
-    const modes =
-      target._tag === "Thread"
-        ? modesUnder(target.modeCeiling)
-        : PICKABLE_MODES;
+    const modes = target._tag === "Thread" ? target.modes : PICKABLE_MODES;
     const working = target._tag === "Thread" && target.working;
     const choice = modelChoiceOf(
       target,
@@ -3173,7 +3144,6 @@ export const ComposerNoDeps = ComposerDef.make({
                 workspaceLabel: h.props.workspaceLabel,
                 canStash: canStash(model),
               }),
-              planToggle(h, target, scope, layout),
               stashMenu(h, {
                 scope,
                 brainId: h.props.brainId,

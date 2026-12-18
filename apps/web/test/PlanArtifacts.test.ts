@@ -19,7 +19,6 @@ import type {
 import { parseTranscriptItems } from "../src/features/thread/TranscriptParse.ts";
 import { WorkPanelNoDeps } from "../src/features/thread/WorkPanel.ts";
 import { SubmitTurn } from "../src/queries/BrainCommands.ts";
-import { CairnUi } from "../src/queries/CairnUi.ts";
 import { MintId } from "../src/queries/ClientCommands.ts";
 import {
   applyEvent,
@@ -33,7 +32,6 @@ import {
   detailOf,
   NO_GOAL,
   NO_STEPS,
-  RECEIPT,
   THREAD,
   threadRecord,
 } from "./Fixtures.ts";
@@ -375,7 +373,7 @@ describe("the proposed plan card", () => {
         });
         const card = Locator.attr("data-slot", "proposed-plan");
 
-        s.loaded("detail", detailOf(threadRecord({ interaction: "plan" })))
+        s.loaded("detail", detailOf(threadRecord()))
           .loaded("goal", NO_GOAL)
           .keepPending("sidebar")
           .loaded("transcript", transcriptOf(PLANNED))
@@ -431,9 +429,13 @@ describe("the proposed plan card", () => {
   );
 });
 
+const readOnly = { mode: "read-only", allow: [] } as const;
+
+const implementHint = Locator.attr("data-slot", "implement-hint");
+
 describe("Implement on a plan", () => {
   it.effect(
-    "leaves plan mode, then asks the thread to carry the plan out",
+    "asks the thread to carry the plan out and changes no permission",
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(PlanImplementNoDeps, {
@@ -441,15 +443,10 @@ describe("Implement on a plan", () => {
           threadId: THREAD,
         });
 
-        s.loaded("detail", detailOf(threadRecord({ interaction: "plan" })))
+        s.loaded("detail", detailOf(threadRecord()))
+          .expect(implementHint)
+          .toBeAbsent()
           .click(implement)
-          .expectExact(CairnUi.SetInteractionMode);
-
-        assert.deepStrictEqual(s.pending[0]?.command.args, {
-          input: { threadId: THREAD, interaction: "default" },
-        });
-
-        s.resolve(CairnUi.SetInteractionMode, RECEIPT)
           .expectExact(MintId)
           .resolve(MintId, "msg-implement")
           .expectExact(SubmitTurn);
@@ -464,34 +461,49 @@ describe("Implement on a plan", () => {
         s.resolve(SubmitTurn, {
           accepted: true,
           requestId: RequestId.make("msg-implement"),
-        });
+        }).expectExact();
       })
   );
 
-  it.effect("sends the follow-up alone when the thread already acts", () =>
+  it.effect(
+    "is disabled in a read-only thread, says how to go on, and sends nothing",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(PlanImplementNoDeps, {
+          brainId: BRAIN_A,
+          threadId: THREAD,
+        });
+
+        s.loaded("detail", detailOf(threadRecord({ permissions: readOnly })))
+          .expect(implement)
+          .toHaveAttributes({ "aria-disabled": "true" })
+          .expect(implementHint)
+          .toHaveText(
+            "This thread is read only. Pick a wider mode to implement the plan."
+          )
+          .click(implement)
+          .expectIgnored()
+          .expectExact();
+      })
+  );
+
+  it.effect("promises no wider mode to a thread that stays read only", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(PlanImplementNoDeps, {
         brainId: BRAIN_A,
         threadId: THREAD,
       });
 
-      s.loaded("detail", detailOf(threadRecord({})))
-        .click(implement)
-        .expectExact(MintId)
-        .resolve(MintId, "msg-alone")
-        .expectExact(SubmitTurn);
-
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        brainId: BRAIN_A,
-        threadId: THREAD,
-        text: IMPLEMENT_PLAN_TEXT,
-        requestId: "msg-alone",
-      });
-
-      s.resolve(SubmitTurn, {
-        accepted: true,
-        requestId: RequestId.make("msg-alone"),
-      });
+      s.loaded(
+        "detail",
+        detailOf(
+          threadRecord({ modeCeiling: "read-only", permissions: readOnly })
+        )
+      )
+        .expect(implementHint)
+        .toHaveText(
+          "This thread stays read only, so it cannot implement the plan."
+        );
     })
   );
 

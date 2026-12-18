@@ -8,12 +8,7 @@ import {
   CommitId,
   FailedCheckpoint,
 } from "./aggregates/Checkpoint.ts";
-import {
-  InteractionMode,
-  ParentStop,
-  TitleBasis,
-  ToolSwitches,
-} from "./aggregates/Thread.ts";
+import { ParentStop, TitleBasis, ToolSwitches } from "./aggregates/Thread.ts";
 import type { ForkPoint } from "./aggregates/Thread.ts";
 import type { AttachmentId } from "./Ids.ts";
 import {
@@ -117,7 +112,6 @@ export const HarnessOperation = Schema.Literals([
   "note",
   "permissions",
   "fork",
-  "interaction",
   "compact",
   "toolSwitches",
   "role",
@@ -147,10 +141,12 @@ export const ConversationSpec = Schema.Struct({
 
 export type ConversationSpec = typeof ConversationSpec.Type;
 
-export type RoleRebind = Pick<
+export interface RoleRebind extends Pick<
   ConversationSpec,
   "threadId" | "role" | "origin" | "projectTitle"
->;
+> {
+  readonly heldByPlanMode: boolean;
+}
 
 export const ModelChoice = Schema.Struct({
   threadId: ThreadId,
@@ -166,13 +162,6 @@ export const PermissionsChoice = Schema.Struct({
 });
 
 export type PermissionsChoice = typeof PermissionsChoice.Type;
-
-export const InteractionChoice = Schema.Struct({
-  threadId: ThreadId,
-  interaction: InteractionMode,
-});
-
-export type InteractionChoice = typeof InteractionChoice.Type;
 
 export const ToolSwitchesChoice = Schema.Struct({
   threadId: ThreadId,
@@ -390,9 +379,6 @@ export class PiHarnessPort extends Context.Service<
     setPermissions(
       choice: PermissionsChoice
     ): Effect.Effect<void, HarnessFailed>;
-    setInteractionMode(
-      choice: InteractionChoice
-    ): Effect.Effect<void, HarnessFailed>;
     setToolSwitches(
       choice: ToolSwitchesChoice
     ): Effect.Effect<void, HarnessFailed>;
@@ -446,7 +432,6 @@ export const PeerOperation = Schema.Literals([
   "placement",
   "launch",
   "stop",
-  "interaction",
   "permissions",
   "settle",
 ]);
@@ -497,10 +482,6 @@ export class PeerDelegationPort extends Context.Service<
       brainId: BrainId,
       threadId: ThreadId,
       subagents: SubagentStopPolicy
-    ): Effect.Effect<void, PeerDelegationFailed>;
-    setInteractionMode(
-      brainId: BrainId,
-      choice: InteractionChoice
     ): Effect.Effect<void, PeerDelegationFailed>;
     setPermissions(
       brainId: BrainId,

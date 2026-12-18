@@ -1,5 +1,5 @@
-import { couldNotStart } from "@cairn/domain/aggregates/Thread";
-import type { InteractionMode } from "@cairn/domain/aggregates/Thread";
+import { couldNotStart, modeProblem } from "@cairn/domain/aggregates/Thread";
+import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import type {
   ApprovalKind,
   Budget,
@@ -342,6 +342,15 @@ export const PERMISSION_MODES: ReadonlyArray<PermissionMode> = [
 export const PICKABLE_MODES: ReadonlyArray<PermissionMode> =
   PERMISSION_MODES.filter((mode) => mode !== "auto");
 
+export const modesOffered = (
+  thread: Pick<ThreadRecord, "modeCeiling" | "lineage" | "workspace">
+): ReadonlyArray<PermissionMode> =>
+  PICKABLE_MODES.filter((mode) =>
+    Option.isNone(
+      modeProblem(mode, thread.modeCeiling, thread.lineage, thread.workspace)
+    )
+  );
+
 const MODE_DESCRIPTION: Readonly<Record<PermissionMode, string>> = {
   "read-only":
     "Reads and searches run; edits, commands and other tools are refused, never asked.",
@@ -354,17 +363,6 @@ const MODE_DESCRIPTION: Readonly<Record<PermissionMode, string>> = {
 
 export const modeDescription = (mode: PermissionMode): string =>
   MODE_DESCRIPTION[mode];
-
-export const PLAN_WORD = "Plan";
-
-const INTERACTION_DESCRIPTION: Readonly<Record<InteractionMode, string>> = {
-  plan: "Plan mode is on: the thread reads and thinks but edits nothing, runs no commands and ends with a plan. Turn it off to let the thread act.",
-  default:
-    "Turn on plan mode: the thread reads and thinks but edits nothing, runs no commands and ends with a plan.",
-};
-
-export const interactionDescription = (interaction: InteractionMode): string =>
-  INTERACTION_DESCRIPTION[interaction];
 
 export const titleOr = (
   title: Option.Option<string>,

@@ -2081,7 +2081,7 @@ describe("Cairn end to end", () => {
   );
 
   it.live(
-    "delegates a subagent to a linked peer brain, settles it back and forwards plan mode and a stop",
+    "delegates a subagent to a linked peer brain, settles it back and forwards read only and a stop",
     () =>
       Effect.gen(function* () {
         const dir = yield* tempDir("cairn-e2e-peers-");
@@ -2167,20 +2167,20 @@ describe("Cairn end to end", () => {
         );
 
         yield* withApi(a, deviceA.token, (api) =>
-          api.SetInteractionMode(
-            { threadId: child, interaction: "plan" },
+          api.SetPermissions(
+            { threadId: child, permissions: { mode: "read-only", allow: [] } },
             { consistency: "strong" }
           )
         );
 
-        const planning = yield* withApi(b, deviceB.token, (api) =>
+        const restricted = yield* withApi(b, deviceB.token, (api) =>
           eventually(
-            "plan mode to reach the peer",
+            "read only to reach the peer",
             detailOf(api, child),
             (detail) =>
               Option.exists(
                 threadOf(detail),
-                (thread) => thread.interaction === "plan"
+                (thread) => thread.permissions.mode === "read-only"
               )
           )
         );
@@ -2228,9 +2228,9 @@ describe("Cairn end to end", () => {
             (line) => line.parentThreadId
           ),
           model: remoteThread.model,
-          interaction: Option.map(
-            threadOf(planning),
-            (thread) => thread.interaction
+          mode: Option.map(
+            threadOf(restricted),
+            (thread) => thread.permissions.mode
           ),
           settledNotes: notes.filter(
             (entry) =>
@@ -2247,7 +2247,7 @@ describe("Cairn end to end", () => {
           origin: Option.some(a.server.brainId),
           lineage: Option.some(ids.threadId),
           model: Option.some(PEER_MODEL),
-          interaction: Option.some("plan"),
+          mode: Option.some("read-only"),
           settledNotes: 1,
           stopRequested: Option.some(true),
           statuses: {

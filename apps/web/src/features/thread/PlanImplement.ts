@@ -1,5 +1,7 @@
+import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
+import { isReadOnlyMode } from "@cairn/domain/Types";
 import { Option, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -9,13 +11,13 @@ import { TYPE } from "../../kit/Classes.ts";
 import { SubmitTurn } from "../../queries/BrainCommands.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
-import { callFailureText, commandFailureText } from "../Describe.ts";
+import { callFailureText, modesOffered } from "../Describe.ts";
 import { IMPLEMENT_PLAN_TEXT } from "./PlanArtifacts.ts";
 import { threadOf } from "./ThreadDetailResult.ts";
+import type { DetailResult } from "./ThreadDetailResult.ts";
 
 export const PlanImplementMessage = UiSchema.TaggedEnum({
   Pressed: {},
-  LeftPlanMode: {},
   Minted: { requestId: Schema.String },
   Sent: {},
   Failed: { reason: Schema.String },
@@ -53,33 +55,21 @@ const mint = () =>
     Command.map((requestId) => PlanImplementMessage.Minted({ requestId }))
   );
 
-const handlePressed = PlanImplementDef.update("Pressed", ($) => {
-  if ($.model.sending) {
-    return $.model;
-  }
-
-  const next = $.evolve({ sending: true, error: Option.none() });
-  const planning = Option.exists(
-    threadOf($.queries.detail),
-    (thread) => thread.interaction === "plan"
+const readOnlyThreadOf = (detail: DetailResult): Option.Option<ThreadRecord> =>
+  Option.filter(threadOf(detail), (thread) =>
+    isReadOnlyMode(thread.permissions.mode)
   );
 
-  return planning
-    ? next.run(
-        CairnUi.SetInteractionMode.make({
-          input: { threadId: $.props.threadId, interaction: "default" },
-        }).pipe(
-          Command.match({
-            onSuccess: () => PlanImplementMessage.LeftPlanMode(),
-            onFailure: (failure) =>
-              PlanImplementMessage.Failed({
-                reason: commandFailureText(failure),
-              }),
-          })
-        )
-      )
-    : next.run(mint());
-});
+const readOnlyHint = (thread: ThreadRecord): string =>
+  modesOffered(thread).some((mode) => !isReadOnlyMode(mode))
+    ? "This thread is read only. Pick a wider mode to implement the plan."
+    : "This thread stays read only, so it cannot implement the plan.";
+
+const handlePressed = PlanImplementDef.update("Pressed", ($) =>
+  $.model.sending
+    ? $.model
+    : $.evolve({ sending: true, error: Option.none() }).run(mint())
+);
 
 const handleMinted = PlanImplementDef.update("Minted", ($, { requestId }) =>
   $.run(
@@ -107,13 +97,13 @@ export const PlanImplementNoDeps = PlanImplementDef.make({
   init: () => ({ sending: false, error: Option.none() }),
   update: {
     Pressed: handlePressed,
-    LeftPlanMode: ($) => $.run(mint()),
     Minted: handleMinted,
     Sent: ($) => $.evolve({ sending: false }),
     Failed: ($, { reason }) =>
       $.evolve({ sending: false, error: Option.some(reason) }),
   },
   view: (h, model) => {
+    const readOnly = readOnlyThreadOf(h.queries.detail);
     const offered = Option.exists(
       threadOf(h.queries.detail),
       (thread) => thread.launched && !thread.archived
@@ -128,10 +118,17 @@ export const PlanImplementNoDeps = PlanImplementDef.make({
             size: "small",
             variant: "primary",
             isBusy: model.sending,
+            isDisabled: Option.isSome(readOnly),
             onPress: Option.some(PlanImplementMessage.Pressed()),
           },
           ["Implement"]
         ),
+      offered &&
+        Option.isSome(readOnly) &&
+        h.p
+          .attr("data-slot", "implement-hint")
+          .class("basis-full text-ink-3", TYPE.small)
+          .children(readOnlyHint(readOnly.value)),
       Option.isSome(model.error) &&
         h.p
           .attr("role", "alert")

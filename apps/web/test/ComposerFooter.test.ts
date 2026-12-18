@@ -9,6 +9,7 @@ import { Locator } from "effect/ui/testing";
 
 import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
 import { EMPTY_HELD } from "../src/domain/DraftStore.ts";
+import { PICKABLE_MODES } from "../src/features/Describe.ts";
 import {
   ComposerMessage,
   ComposerNoDeps,
@@ -114,7 +115,7 @@ const targetOf = (mode: PermissionMode, working = false) =>
     threadId: THREAD,
     model: Option.some(SONNET),
     permissions: { mode, allow: [] },
-    modeCeiling: "full-access",
+    modes: PICKABLE_MODES,
     working,
     stopRequested: false,
   });

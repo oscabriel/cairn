@@ -84,6 +84,7 @@ import {
   callFailureText,
   commandFailureText,
   describeThreadState,
+  modesOffered,
   titleOr,
 } from "../Describe.ts";
 import { resolveFallbackModel } from "../models/ModelResolution.ts";
@@ -2032,7 +2033,7 @@ const footerOf = (
                     threadId: props.threadId,
                     model: shown.model,
                     permissions: shown.permissions,
-                    modeCeiling: shown.modeCeiling,
+                    modes: modesOffered(shown),
                     working:
                       shown.run.activity === "working" ||
                       shown.run.activity === "preparing",

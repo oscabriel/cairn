@@ -19,6 +19,7 @@ import {
 } from "../src/domain/ComposerInbox.ts";
 import type { ComposerInsert } from "../src/domain/ComposerInbox.ts";
 import { EMPTY_HELD } from "../src/domain/DraftStore.ts";
+import { PICKABLE_MODES } from "../src/features/Describe.ts";
 import {
   ComposerEvents,
   ComposerMessage,
@@ -83,7 +84,7 @@ const targetOf = (working: boolean) =>
     threadId: THREAD,
     model: Option.some(SONNET),
     permissions: { mode: "auto", allow: [] },
-    modeCeiling: "full-access",
+    modes: PICKABLE_MODES,
     working,
     stopRequested: false,
   });

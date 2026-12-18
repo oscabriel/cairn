@@ -64,7 +64,6 @@ import type {
   NoteDelivery,
   PeerLaunch,
   PermissionsChoice,
-  InteractionChoice,
   RoleRebind,
   ToolSwitchesChoice,
   PeerSettlement,
@@ -113,7 +112,6 @@ export type PortCall =
     }
   | { readonly _tag: "SetModel"; readonly choice: ModelChoice }
   | { readonly _tag: "SetPermissions"; readonly choice: PermissionsChoice }
-  | { readonly _tag: "SetInteraction"; readonly choice: InteractionChoice }
   | { readonly _tag: "SetToolSwitches"; readonly choice: ToolSwitchesChoice }
   | { readonly _tag: "RebindRole"; readonly rebind: RoleRebind }
   | { readonly _tag: "DoneWhen"; readonly request: DoneWhenRequest }
@@ -124,11 +122,6 @@ export type PortCall =
       readonly brainId: BrainId;
       readonly threadId: ThreadId;
       readonly subagents: SubagentStopPolicy;
-    }
-  | {
-      readonly _tag: "PeerInteraction";
-      readonly brainId: BrainId;
-      readonly choice: InteractionChoice;
     }
   | {
       readonly _tag: "PeerPermissions";
@@ -444,8 +437,6 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
             record({ _tag: "SetPermissions", choice }).pipe(
               Effect.andThen(applyPermissions(choice))
             ),
-          setInteractionMode: (choice) =>
-            record({ _tag: "SetInteraction", choice }),
           setToolSwitches: (choice) =>
             record({ _tag: "SetToolSwitches", choice }),
           rebindRole: (rebind) => record({ _tag: "RebindRole", rebind }),
@@ -559,8 +550,6 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
             ),
           stop: (brainId, threadId, subagents) =>
             record({ _tag: "PeerStop", brainId, threadId, subagents }),
-          setInteractionMode: (brainId, choice) =>
-            record({ _tag: "PeerInteraction", brainId, choice }),
           setPermissions: (brainId, choice) =>
             record({ _tag: "PeerPermissions", brainId, choice }).pipe(
               Effect.andThen(

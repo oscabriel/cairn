@@ -6,6 +6,7 @@ import { HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
+import { PICKABLE_MODES } from "../src/features/Describe.ts";
 import {
   ComposerEvents,
   ComposerNoDeps,
@@ -45,7 +46,7 @@ const THREAD_TARGET = ComposerTarget.Thread({
   threadId: THREAD,
   model: Option.some(SONNET),
   permissions: { mode: "auto", allow: [] },
-  modeCeiling: "full-access",
+  modes: PICKABLE_MODES,
   working: false,
   stopRequested: false,
 });

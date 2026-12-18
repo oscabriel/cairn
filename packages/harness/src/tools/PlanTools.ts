@@ -25,9 +25,9 @@ export const PLAN_TOOLS_EXTENSION = "cairn.plan-tools";
 
 export const PROPOSE_PLAN_DESCRIPTION = [
   "Show the user your plan as a card in the thread, with Copy and Implement, and end your turn.",
-  "Use it when the user asks for a plan, and to finish a turn in plan mode, where edits, commands and delegation are refused.",
+  "Use it when the user asks for a plan, or should agree to your approach before the work starts. It works in every permission mode and changes none.",
   "Write the whole plan in markdown: what will change, in what order, and how the result will be checked.",
-  "Do not repeat the plan in a reply: the card is the answer. Implement switches plan mode off and asks you to carry the plan out.",
+  "Do not repeat the plan in a reply: the card is the answer. Implement asks you to carry the plan out under the permissions this thread has then.",
 ].join(" ");
 
 export const TODO_WRITE_DESCRIPTION = [
@@ -44,7 +44,7 @@ export const PROPOSE_PLAN_REFUSED_TEXT = (role: ThreadRole) =>
 const PLANNING_ROLES: ReadonlySet<ThreadRole> = new Set(["project", "scratch"]);
 
 export const PROPOSED_PLAN_TEXT = (title: string) =>
-  `The plan "${title}" is shown to the user on a card with Copy and Implement, and your turn ends here. Implement switches plan mode off and asks you to carry it out.`;
+  `The plan "${title}" is shown to the user on a card with Copy and Implement, and your turn ends here. Implement asks you to carry it out under the permissions this thread has then.`;
 
 const countOf = (items: ReadonlyArray<TodoItem>, status: TodoItem["status"]) =>
   items.filter((item) => item.status === status).length;

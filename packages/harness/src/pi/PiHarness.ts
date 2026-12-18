@@ -13,7 +13,6 @@ import type {
   ApprovalSignalRequest,
   ConversationSpec,
   DoneWhenCheck,
-  InteractionChoice,
   ModelChoice,
   NoteDelivery,
   PermissionsChoice,
@@ -176,7 +175,13 @@ import type {
 import { piConversationId, piEntryId, piTaskId } from "./PiIds.ts";
 import { PiStorage } from "./PiStorage.ts";
 import { observeQueueState } from "./QueueObservation.ts";
-import { readThreadBinding, ThreadDoc, threadStateOf } from "./ThreadDoc.ts";
+import {
+  narrowToReadOnly,
+  NOT_IN_PLAN_MODE,
+  readThreadBinding,
+  ThreadDoc,
+  threadStateOf,
+} from "./ThreadDoc.ts";
 import type { ThreadDocState } from "./ThreadDoc.ts";
 import {
   admitNote,
@@ -564,6 +569,7 @@ const writePermissions = (
     mode: permissions.mode,
     allow: [...permissions.allow, ...kept],
   };
+  thread.interaction = NOT_IN_PLAN_MODE;
 };
 
 export type RoleRebound = "changed" | "unchanged";
@@ -596,9 +602,10 @@ const bindRole = async (
   const thread = await tx.doc(ThreadDoc, conversationId);
   const agent = await tx.doc(AgentDoc, conversationId);
   const wrote = writeRole(thread, rebind);
+  const narrowed = rebind.heldByPlanMode && narrowToReadOnly(thread);
   const scoped = scopeRoleTools(agent, rebind.role);
 
-  return wrote || scoped ? "changed" : "unchanged";
+  return wrote || narrowed || scoped ? "changed" : "unchanged";
 };
 
 const bindThread =
@@ -1142,9 +1149,6 @@ export class PiHarness extends Context.Service<
     setPermissions(
       choice: PermissionsChoice
     ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
-    setInteractionMode(
-      choice: InteractionChoice
-    ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
     setToolSwitches(
       choice: ToolSwitchesChoice
     ): Effect.Effect<void, ThreadNotOpen | PiDurableError>;
@@ -1501,20 +1505,6 @@ export class PiHarness extends Context.Service<
           }, context);
         });
       });
-
-      const setInteractionMode = Effect.fn("PiHarness.setInteractionMode")(
-        function* (choice: InteractionChoice) {
-          const conversationId = yield* conversationOf(choice.threadId);
-
-          yield* durable("set-interaction", async (context) => {
-            await harness.commit(async (tx) => {
-              const thread = await tx.doc(ThreadDoc, conversationId);
-
-              thread.interaction = choice.interaction;
-            }, context);
-          });
-        }
-      );
 
       const setToolSwitches = Effect.fn("PiHarness.setToolSwitches")(function* (
         choice: ToolSwitchesChoice
@@ -2640,7 +2630,6 @@ export class PiHarness extends Context.Service<
         createConversation,
         setModel,
         setPermissions,
-        setInteractionMode,
         setToolSwitches,
         skillsOf,
         conversationOf,
@@ -2740,10 +2729,6 @@ export class PiHarness extends Context.Service<
           pi
             .setPermissions(choice)
             .pipe(Effect.mapError(failedWith(choice.threadId, "permissions"))),
-        setInteractionMode: (choice) =>
-          pi
-            .setInteractionMode(choice)
-            .pipe(Effect.mapError(failedWith(choice.threadId, "interaction"))),
         setToolSwitches: (choice) =>
           pi
             .setToolSwitches(choice)

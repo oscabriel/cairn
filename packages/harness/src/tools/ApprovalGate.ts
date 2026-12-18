@@ -1,5 +1,4 @@
 import { ApprovalId, ThreadId } from "@cairn/domain/Ids";
-import { PROPOSE_PLAN_TOOL } from "@cairn/domain/PlanTools";
 import type {
   ApprovalSignalOutcome,
   ApprovalSignalRequest,
@@ -43,12 +42,7 @@ import { piTaskId } from "../pi/PiIds.ts";
 import { readThreadBinding, ThreadDoc } from "../pi/ThreadDoc.ts";
 import { CodingTools, errorResult } from "./CodingTools.ts";
 import { jsonSchemaOf } from "./SchemaParams.ts";
-import {
-  gateOutcome,
-  PLAN_REFUSED_TOOLS,
-  planModeRefuses,
-  ToolAction,
-} from "./ToolAction.ts";
+import { gateOutcome, ToolAction } from "./ToolAction.ts";
 import type { GatedToolSpec } from "./ToolAction.ts";
 
 export const APPROVAL_GATE_EXTENSION = "cairn.approval-gate";
@@ -214,17 +208,6 @@ export const CANCELLED_TEXT = (summary: string) =>
 export const UNBOUND_TEXT = (toolName: string) =>
   `${toolName} needs an approval, but this conversation has no thread to ask, so it did not run.`;
 
-const planModeScope = (role: Option.Option<ThreadRole>): string =>
-  Option.contains(role, "project")
-    ? "In plan mode a project thread plans from what it already holds, the conversation, settlement notes and the status tools, and starts nothing: no subagents, workflows or scheduled tasks. It has no tool that reads the project's files, so name in the plan what a subagent should read or check first."
-    : "In plan mode you read and think but change nothing: no file edits, no commands, no subagents, workflows or scheduled tasks.";
-
-export const PLAN_MODE_TEXT = (
-  summary: string,
-  role: Option.Option<ThreadRole>
-) =>
-  `This thread is in plan mode, so ${summary} did not run. ${planModeScope(role)} Finish your turn by calling ${PROPOSE_PLAN_TOOL} with your plan, which shows it to the user with Implement. They press Implement, or switch plan mode off, when they want it carried out.`;
-
 const READ_ONLY_WAY_ON: Readonly<Record<ThreadRole, string>> = {
   project: `Its subagents start read only too. When the work must change the project, ask the user with ${ASK_USER_TOOL} to widen this thread's mode.`,
   scratch:
@@ -285,33 +268,25 @@ const summaryText = (spec: GatedToolSpec, args: unknown): string =>
 
 const READ_ONLY_DECISION = "read_only";
 
-const PLAN_DECISION = "plan";
+const RETIRED_PLAN_DECISION = "plan";
+
+const REFUSING_DECISIONS: ReadonlySet<string> = new Set([
+  READ_ONLY_DECISION,
+  RETIRED_PLAN_DECISION,
+]);
 
 const ALLOWED_DECISION = "allowed";
 
 const ASK_DECISION = "ask";
 
-const gateDecisionOf = (planned: boolean, asks: boolean) => {
-  if (planned) {
-    return PLAN_DECISION;
-  }
-
-  return asks ? ASK_DECISION : ALLOWED_DECISION;
-};
-
 const decidedBlock = (
   gate: string,
   summary: string,
   role: Option.Option<ThreadRole>
-): GateResult => {
-  if (gate === READ_ONLY_DECISION) {
-    return { block: READ_ONLY_TEXT(summary, role) };
-  }
-
-  return gate === PLAN_DECISION
-    ? { block: PLAN_MODE_TEXT(summary, role) }
+): GateResult =>
+  REFUSING_DECISIONS.has(gate)
+    ? { block: READ_ONLY_TEXT(summary, role) }
     : undefined;
-};
 
 const gateUngated = async (
   call: ToolHookCall,
@@ -326,19 +301,11 @@ const gateUngated = async (
     return { block: READ_ONLY_TEXT(call.name, binding.role) };
   }
 
-  if (!PLAN_REFUSED_TOOLS.includes(call.name)) {
-    return undefined;
-  }
+  const decided = await api.memo<string>(GATE_DECISION_MEMO, context);
 
-  const gate = await api.memo(
-    GATE_DECISION_MEMO,
-    planModeRefuses(binding.interaction, call.name, Option.none())
-      ? PLAN_DECISION
-      : ALLOWED_DECISION,
-    context
-  );
-
-  return decidedBlock(gate, call.name, binding.role);
+  return decided === undefined
+    ? undefined
+    : decidedBlock(decided, call.name, binding.role);
 };
 
 const acceptedModeCheck = async (
@@ -414,14 +381,9 @@ const gateCall = async (
     return { block: READ_ONLY_TEXT(summary, binding.role) };
   }
 
-  const planned = planModeRefuses(
-    binding.interaction,
-    call.name,
-    Option.some(spec.value.action)
-  );
   const gate = await api.memo(
     GATE_DECISION_MEMO,
-    gateDecisionOf(planned, outcome === "ask"),
+    outcome === "ask" ? ASK_DECISION : ALLOWED_DECISION,
     context
   );
 

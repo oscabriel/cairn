@@ -1,16 +1,11 @@
-import type { InteractionMode } from "@cairn/domain/aggregates/Thread";
 import { HTML_PREVIEW_TOOL, HTML_RENDER_TOOL } from "@cairn/domain/HtmlRender";
 import { PROPOSE_PLAN_TOOL, TODO_WRITE_TOOL } from "@cairn/domain/PlanTools";
 import {
   ASK_PARENT_TOOL,
   ASK_USER_TOOL,
-  DELETE_SCHEDULED_TASK_TOOL,
-  GOAL_CHECK_TOOL,
   LIST_SCHEDULED_TASKS_TOOL,
   MODELS_TOOL,
   REPORT_TOOL,
-  RUN_SCHEDULED_TASK_NOW_TOOL,
-  SCHEDULE_TASK_TOOL,
   SUBAGENT_QUEUE_TOOL,
   SUBAGENT_REPLY_TOOL,
   SUBAGENT_SEND_TOOL,
@@ -18,8 +13,6 @@ import {
   SUBAGENT_STATUS_TOOL,
   SUBAGENT_STOP_TOOL,
   SUBMIT_RESULT_TOOL,
-  UPDATE_SCHEDULED_TASK_TOOL,
-  WORKFLOW_PLAN_TOOL,
   WORKFLOW_STATUS_TOOL,
 } from "@cairn/domain/SubagentTools";
 import { THREAD_READ_TOOLS } from "@cairn/domain/ThreadReadTools";
@@ -27,7 +20,6 @@ import type { PermissionMode, Permissions } from "@cairn/domain/Types";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import { Option, Schema } from "effect";
 
-import { NODE_AGENT, NODE_VERIFY } from "../codemode/Prelude.ts";
 import { GLOB, GREP, READ_FILE } from "./CodingTools.ts";
 
 export const ToolAction = Schema.Literals(["read", "edit", "execute"]);
@@ -108,28 +100,4 @@ export const gateOutcome = (
         ? "allowed"
         : outcome;
     },
-  });
-
-export const PLAN_REFUSED_TOOLS: ReadonlyArray<string> = [
-  SUBAGENT_SPAWN_TOOL,
-  SUBAGENT_SEND_TOOL,
-  WORKFLOW_PLAN_TOOL,
-  NODE_AGENT,
-  NODE_VERIFY,
-  SCHEDULE_TASK_TOOL,
-  UPDATE_SCHEDULED_TASK_TOOL,
-  DELETE_SCHEDULED_TASK_TOOL,
-  RUN_SCHEDULED_TASK_NOW_TOOL,
-  GOAL_CHECK_TOOL,
-];
-
-export const planModeRefuses = (
-  interaction: InteractionMode,
-  toolName: string,
-  action: Option.Option<ToolAction>
-): boolean =>
-  interaction === "plan" &&
-  Option.match(action, {
-    onNone: () => PLAN_REFUSED_TOOLS.includes(toolName),
-    onSome: (found) => found !== "read",
   });

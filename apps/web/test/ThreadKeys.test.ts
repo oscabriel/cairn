@@ -13,6 +13,7 @@ import { Locator } from "effect/ui/testing";
 import { overlayAfterScratchKey } from "../src/App.ts";
 import { DEFAULT_SETTINGS } from "../src/domain/ClientSettings.ts";
 import { formatRoute, Route } from "../src/domain/Route.ts";
+import { PICKABLE_MODES } from "../src/features/Describe.ts";
 import {
   ModelPickerMessage,
   ModelPickerNoDeps,
@@ -350,7 +351,7 @@ describe("opening the composer's pickers from the keyboard", () => {
             threadId: THREAD,
             model: Option.some(SONNET),
             permissions: { mode: "full-access", allow: [] },
-            modeCeiling: "full-access",
+            modes: PICKABLE_MODES,
             working: false,
             stopRequested: false,
           }),

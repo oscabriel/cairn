@@ -14,6 +14,7 @@ import { Dismissal } from "effect/ui/kit";
 import { Locator, Scene } from "effect/ui/testing";
 
 import { PutInComposer } from "../src/domain/ComposerInbox.ts";
+import { PICKABLE_MODES } from "../src/features/Describe.ts";
 import { ModelPickerNoDeps } from "../src/features/models/ModelPicker.ts";
 import {
   ProjectThreadsEvents,
@@ -156,7 +157,7 @@ const targetOf = (working: boolean) =>
     threadId: THREAD,
     model: Option.some(SONNET),
     permissions: { mode: "auto", allow: [] },
-    modeCeiling: "full-access",
+    modes: PICKABLE_MODES,
     working,
     stopRequested: false,
   });

@@ -1,8 +1,19 @@
 import * as Domain from "@alchemy.run/domain";
-import { DateTime, Effect, Equal, Option, Schema } from "effect";
+import {
+  DateTime,
+  Effect,
+  Equal,
+  Option,
+  Schema,
+  SchemaTransformation,
+} from "effect";
 
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
-import { commandThreadFrom, originForLaunch } from "../CommandAccess.ts";
+import {
+  commandThreadAsOrigin,
+  commandThreadFrom,
+  originForLaunch,
+} from "../CommandAccess.ts";
 import { ProjectId, RunId, ThreadId } from "../Ids.ts";
 import {
   addSpend,
@@ -98,11 +109,7 @@ export const ForkPoint = Schema.Struct({
 
 export type ForkPoint = typeof ForkPoint.Type;
 
-export const InteractionMode = Schema.Literals(["default", "plan"]);
-
-export type InteractionMode = typeof InteractionMode.Type;
-
-export const DEFAULT_INTERACTION_MODE: InteractionMode = "default";
+const RetiredInteractionMode = Schema.Literals(["default", "plan"]);
 
 export const SKILL_NAME_MAX_LENGTH = 128;
 
@@ -156,7 +163,7 @@ export const LimitResume = Schema.Struct({
 
 export type LimitResume = typeof LimitResume.Type;
 
-export const ThreadRecord = Schema.TaggedStruct("Thread", {
+const CurrentThreadRecord = Schema.TaggedStruct("Thread", {
   projectId: ProjectId,
   lineage: Schema.OptionFromNullOr(ThreadLineage),
   title: Schema.OptionFromNullOr(Title),
@@ -181,16 +188,67 @@ export const ThreadRecord = Schema.TaggedStruct("Thread", {
   autoWakes: OptionFromAbsentOrNull(AutoWakeWindow),
   stop: OptionFromAbsentOrNull(AttributedStop),
   forkFrom: OptionFromAbsentOrNull(ForkPoint),
-  interaction: InteractionMode.pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_INTERACTION_MODE))
-  ),
+  heldByPlanMode: OptionFromAbsentOrNull(Permissions),
   limitResume: OptionFromAbsentOrNull(LimitResume),
   toolSwitches: ToolSwitches.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(ALL_TOOLS_ON))
   ),
 });
 
-export type ThreadRecord = typeof ThreadRecord.Type;
+export type ThreadRecord = typeof CurrentThreadRecord.Type;
+
+const heldReadOnly = (thread: ThreadRecord): ThreadRecord =>
+  Option.isSome(thread.heldByPlanMode)
+    ? thread
+    : {
+        ...thread,
+        permissions: { ...thread.permissions, mode: READ_ONLY_MODE },
+        heldByPlanMode: Option.some(thread.permissions),
+      };
+
+const releasedFromPlanMode = (thread: ThreadRecord): ThreadRecord =>
+  Option.match(thread.heldByPlanMode, {
+    onNone: () => thread,
+    onSome: (permissions) => ({
+      ...thread,
+      permissions,
+      heldByPlanMode: Option.none(),
+    }),
+  });
+
+const withPermissions = (
+  thread: ThreadRecord,
+  permissions: Permissions
+): ThreadRecord =>
+  Option.isSome(thread.heldByPlanMode)
+    ? {
+        ...thread,
+        permissions: { ...permissions, mode: READ_ONLY_MODE },
+        heldByPlanMode: Option.some(permissions),
+      }
+    : { ...thread, permissions };
+
+const StoredThreadRecord = Schema.Struct({
+  ...CurrentThreadRecord.fields,
+  interaction: Schema.optionalKey(RetiredInteractionMode),
+}).annotate({
+  description:
+    "A thread as stored or sent by any brain: a record kept while threads had a plan mode carries an interaction. Plan reads as read only, with the permissions it held kept beside it; default, or none, leaves the permissions as they are. The field is never written.",
+});
+
+export const ThreadRecord = StoredThreadRecord.pipe(
+  Schema.decodeTo(
+    Schema.toType(CurrentThreadRecord),
+    SchemaTransformation.transform<
+      ThreadRecord,
+      typeof StoredThreadRecord.Type
+    >({
+      decode: ({ interaction, ...thread }) =>
+        interaction === "plan" ? heldReadOnly(thread) : thread,
+      encode: (thread) => thread,
+    })
+  )
+);
 
 export const ThreadState = Schema.Union([
   Schema.TaggedStruct("Absent", {}),
@@ -273,7 +331,7 @@ export class PermissionsChanged extends Domain.Event("PermissionsChanged", {
 
 export class InteractionModeChanged extends Domain.Event(
   "InteractionModeChanged",
-  { interaction: InteractionMode }
+  { interaction: RetiredInteractionMode }
 ) {}
 
 export class ToolSwitchesChanged extends Domain.Event("ToolSwitchesChanged", {
@@ -522,16 +580,23 @@ export class SetModel extends Domain.Command("SetModel", {
 export class SetPermissions extends Domain.Command("SetPermissions", {
   middleware: [AuthMiddleware],
   input: { threadId: ThreadId, permissions: Permissions },
-  events: [PermissionsChanged],
+  events: [PermissionsChanged, InteractionModeChanged],
   rejects: [ThreadNotFound, ThreadArchivedError, InvalidModeCeiling, Forbidden],
 }) {}
 
-export class SetInteractionMode extends Domain.Command("SetInteractionMode", {
-  middleware: [AuthMiddleware],
-  input: { threadId: ThreadId, interaction: InteractionMode },
-  events: [InteractionModeChanged],
-  rejects: [ThreadNotFound, ThreadArchivedError, ThreadNotLaunched, Forbidden],
-}) {}
+export class SetInteractionMode extends Domain.Command(
+  "SetInteractionMode",
+  {
+    middleware: [AuthMiddleware],
+    input: { threadId: ThreadId, interaction: RetiredInteractionMode },
+    events: [PermissionsChanged],
+    rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
+  },
+  {
+    description:
+      "Retired: kept only for a linked peer brain on an older version, which still sends a plan mode change for a thread it placed here. Plan makes the thread read only, even while it is still preparing; default is accepted and changes nothing, so it never widens a thread. Refused to every caller but the peer brain the thread came from. Nothing in Cairn sends it: use SetPermissions to change a thread's mode.",
+  }
+) {}
 
 export class SetToolSwitches extends Domain.Command("SetToolSwitches", {
   middleware: [AuthMiddleware],
@@ -1037,6 +1102,17 @@ const settledRun = (thread: ThreadRecord, event: RunSettled): ThreadRecord => {
   });
 };
 
+const permissionEvents = (
+  thread: ThreadRecord,
+  permissions: Permissions
+): ReadonlyArray<InteractionModeChanged | PermissionsChanged> => {
+  const changed = new PermissionsChanged({ permissions });
+
+  return Option.isSome(thread.heldByPlanMode)
+    ? [changed, new InteractionModeChanged({ interaction: "default" })]
+    : [changed];
+};
+
 export const stillIdleAfter = (state: ThreadState, runId: RunId): boolean =>
   state._tag === "Thread" &&
   !state.archived &&
@@ -1266,7 +1342,7 @@ export class Thread extends Domain.Aggregate(
 
           return Option.isSome(problem)
             ? yield* problem.value
-            : [new PermissionsChanged({ permissions: command.permissions })];
+            : permissionEvents(live, command.permissions);
         }
       ),
       SetInteractionMode: Effect.fn("Thread.SetInteractionMode")(
@@ -1277,19 +1353,16 @@ export class Thread extends Domain.Aggregate(
             return yield* live;
           }
 
-          yield* commandThreadFrom(live.origin);
+          yield* commandThreadAsOrigin(live.origin);
 
-          if (!live.launched) {
-            return yield* new ThreadNotLaunched({ threadId: command.threadId });
-          }
-
-          return live.interaction === command.interaction
-            ? []
-            : [
-                new InteractionModeChanged({
-                  interaction: command.interaction,
+          return command.interaction === "plan" &&
+            !isReadOnlyMode(live.permissions.mode)
+            ? [
+                new PermissionsChanged({
+                  permissions: { ...live.permissions, mode: READ_ONLY_MODE },
                 }),
-              ];
+              ]
+            : [];
         }
       ),
       SetToolSwitches: Effect.fn("Thread.SetToolSwitches")(
@@ -1479,7 +1552,7 @@ export class Thread extends Domain.Aggregate(
               autoWakes: Option.none(),
               stop: Option.none(),
               forkFrom: event.forkFrom,
-              interaction: DEFAULT_INTERACTION_MODE,
+              heldByPlanMode: Option.none(),
               limitResume: Option.none(),
               toolSwitches: ALL_TOOLS_ON,
             },
@@ -1512,12 +1585,17 @@ export class Thread extends Domain.Aggregate(
         thread._tag === "Thread" ? { ...thread, model: event.model } : thread,
       PermissionsChanged: (thread, event) =>
         thread._tag === "Thread"
-          ? { ...thread, permissions: event.permissions }
+          ? withPermissions(thread, event.permissions)
           : thread,
-      InteractionModeChanged: (thread, event) =>
-        thread._tag === "Thread"
-          ? { ...thread, interaction: event.interaction }
-          : thread,
+      InteractionModeChanged: (thread, event) => {
+        if (thread._tag !== "Thread") {
+          return thread;
+        }
+
+        return event.interaction === "plan"
+          ? heldReadOnly(thread)
+          : releasedFromPlanMode(thread);
+      },
       ToolSwitchesChanged: (thread, event) =>
         thread._tag === "Thread"
           ? { ...thread, toolSwitches: event.toolSwitches }

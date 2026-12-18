@@ -22,6 +22,7 @@ import {
   keyboardAtMount,
   watchViewport,
 } from "../src/domain/SoftwareKeyboard.ts";
+import { modesOffered, PICKABLE_MODES } from "../src/features/Describe.ts";
 import {
   ComposerEvents,
   ComposerMessage,
@@ -43,6 +44,7 @@ import {
   RECEIPT,
   SONNET,
   THREAD,
+  threadRecord,
   viewOf,
 } from "./Fixtures.ts";
 
@@ -103,13 +105,13 @@ const keysFor = (
 const targetOf = (
   mode: PermissionMode,
   working: boolean,
-  ceiling: PermissionMode = "full-access"
+  modes: ReadonlyArray<PermissionMode> = PICKABLE_MODES
 ) =>
   ComposerTarget.Thread({
     threadId: THREAD,
     model: Option.some(SONNET),
     permissions: { mode, allow: [] },
-    modeCeiling: ceiling,
+    modes,
     working,
     stopRequested: false,
   });
@@ -455,7 +457,13 @@ describe("the permission menu", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(
         ComposerNoDeps,
-        composerProps(targetOf("auto", false, "auto"))
+        composerProps(
+          targetOf("auto", false, [
+            "read-only",
+            "approval-required",
+            "auto-accept-edits",
+          ])
+        )
       );
       s.loaded("settings", viewOf(brainSettings()));
 
@@ -532,7 +540,7 @@ describe("the permission menu", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(
         ComposerNoDeps,
-        composerProps(targetOf("read-only", false, "read-only"))
+        composerProps(targetOf("read-only", false, ["read-only"]))
       );
       s.loaded("settings", viewOf(brainSettings()));
 
@@ -553,6 +561,48 @@ describe("the permission menu", () => {
         );
     })
   );
+});
+
+const offeredTo = (fields: Parameters<typeof threadRecord>[0]) =>
+  modesOffered(threadRecord({ modeCeiling: "full-access", ...fields }));
+
+describe("the modes the menu offers", () => {
+  it("offers a scratch thread only Read only and Full access, and its subagent every mode", () => {
+    const workspace = { _tag: "ScratchDir", path: Option.none() } as const;
+
+    assert.deepStrictEqual(
+      {
+        scratch: offeredTo({ workspace }),
+        subagent: offeredTo({
+          workspace,
+          lineage: Option.some({
+            parentThreadId: THREAD,
+            rootThreadId: THREAD,
+            relation: "subagent",
+          }),
+        }),
+      },
+      {
+        scratch: ["read-only", "full-access"],
+        subagent: PICKABLE_MODES,
+      }
+    );
+  });
+
+  it("offers a project thread each mode up to its ceiling", () => {
+    assert.deepStrictEqual(
+      [
+        offeredTo({}),
+        offeredTo({ modeCeiling: "auto-accept-edits" }),
+        offeredTo({ modeCeiling: "read-only" }),
+      ],
+      [
+        PICKABLE_MODES,
+        ["read-only", "approval-required", "auto-accept-edits"],
+        ["read-only"],
+      ]
+    );
+  });
 });
 
 describe("send settings", () => {

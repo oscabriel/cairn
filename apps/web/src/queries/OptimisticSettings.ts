@@ -41,7 +41,7 @@ const remodelled =
 
 const repermitted =
   (permissions: Permissions): RecordChange =>
-  (thread) => ({ ...thread, permissions });
+  (thread) => ({ ...thread, permissions, heldByPlanMode: Option.none() });
 
 const changedDetail = (
   detail: ThreadDetail,
@@ -113,14 +113,6 @@ export const OptimisticSettings = {
   SetPermissions: {
     optimistic: ({ input }, queries) => [
       detailPatch(queries, input.threadId, repermitted(input.permissions)),
-    ],
-  },
-  SetInteractionMode: {
-    optimistic: ({ input }, queries) => [
-      detailPatch(queries, input.threadId, (thread) => ({
-        ...thread,
-        interaction: input.interaction,
-      })),
     ],
   },
   SetToolSwitches: {

@@ -34,6 +34,16 @@ export const commandThreadFrom = Effect.fn("CommandAccess.commandThreadFrom")(
   }
 );
 
+export const commandThreadAsOrigin = Effect.fn(
+  "CommandAccess.commandThreadAsOrigin"
+)(function* (origin: PeerOrigin) {
+  const actor = yield* CurrentActor;
+
+  return actor._tag === "PeerBrain"
+    ? yield* commandThreadFrom(origin)
+    : yield* new Forbidden({ reason: "peer_scope" });
+});
+
 export const deciderFor = Effect.fn("CommandAccess.deciderFor")(function* (
   claimed: Option.Option<Decider>
 ) {

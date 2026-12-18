@@ -1491,6 +1491,7 @@ describe(PiHarness, () => {
         role: "scratch",
         origin: Option.none(),
         projectTitle: Option.none(),
+        heldByPlanMode: false,
       });
       const rebound = subagentToolsOffered(yield* offeredTools(pi, other));
 
@@ -1512,6 +1513,7 @@ describe(PiHarness, () => {
           role: "subagent",
           origin: Option.some(BrainId.make("brain_peer")),
           projectTitle: Option.some(Title.make("Garden")),
+          heldByPlanMode: false,
         } as const;
 
         yield* pi.createConversation({
@@ -1590,6 +1592,7 @@ describe(PiHarness, () => {
           role: "subagent",
           origin: Option.none(),
           projectTitle: Option.none(),
+          heldByPlanMode: false,
         });
 
         release.resolve(undefined);
@@ -1686,6 +1689,7 @@ describe(PiHarness, () => {
           role: "project",
           origin: Option.none(),
           projectTitle: Option.none(),
+          heldByPlanMode: false,
         })
       );
 

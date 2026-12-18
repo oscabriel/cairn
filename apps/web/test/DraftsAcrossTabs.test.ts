@@ -17,6 +17,7 @@ import {
   StoredChanges,
 } from "../src/domain/DraftStore.ts";
 import type { HeldDraft, StoredChange } from "../src/domain/DraftStore.ts";
+import { PICKABLE_MODES } from "../src/features/Describe.ts";
 import {
   AttachmentQueue,
   ReleaseAttachments,
@@ -72,7 +73,7 @@ const THREAD_TARGET = ComposerTarget.Thread({
   threadId: THREAD,
   model: Option.some(SONNET),
   permissions: { mode: "auto", allow: [] },
-  modeCeiling: "full-access",
+  modes: PICKABLE_MODES,
   working: false,
   stopRequested: false,
 });

@@ -1,12 +1,9 @@
-import {
-  DEFAULT_INTERACTION_MODE,
-  InteractionMode,
-  SkillName,
-} from "@cairn/domain/aggregates/Thread";
+import { SkillName } from "@cairn/domain/aggregates/Thread";
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import type { ConversationSpec } from "@cairn/domain/Ports";
 import {
   DEFAULT_PERMISSIONS,
+  isReadOnlyMode,
   PermissionMode,
   READ_ONLY_MODE,
   ThreadRole,
@@ -36,6 +33,10 @@ export type ThreadDocState = JsonObject & {
 
 export const THREAD_DOC_VERSION = 4;
 
+export const NOT_IN_PLAN_MODE = "default";
+
+const HELD_BY_PLAN_MODE = "plan";
+
 const StoredPermissions = Schema.Struct({
   mode: PermissionMode,
   allow: Schema.Array(ToolName),
@@ -50,8 +51,6 @@ const decodeRole = Schema.decodeUnknownOption(ThreadRole);
 const decodeOrigin = Schema.decodeUnknownOption(BrainId);
 
 const decodeTitle = Schema.decodeUnknownOption(Title);
-
-const decodeInteraction = Schema.decodeUnknownOption(InteractionMode);
 
 const decodeDisabledSkills = Schema.decodeUnknownOption(
   Schema.Array(SkillName)
@@ -77,7 +76,7 @@ export const threadStateOf = (spec: ThreadDocSpec): ThreadDocState => ({
   role: spec.role,
   origin: Option.getOrNull(spec.origin),
   projectTitle: Option.getOrNull(spec.projectTitle),
-  interaction: DEFAULT_INTERACTION_MODE,
+  interaction: NOT_IN_PLAN_MODE,
   disabledSkills: [],
 });
 
@@ -88,7 +87,6 @@ export interface ThreadBinding {
   readonly roleInvalid: boolean;
   readonly origin: Option.Option<BrainId>;
   readonly projectTitle: Option.Option<Title>;
-  readonly interaction: InteractionMode;
   readonly disabledSkills: ReadonlyArray<string>;
 }
 
@@ -96,8 +94,6 @@ export const FAIL_CLOSED_PERMISSIONS: Permissions = {
   mode: READ_ONLY_MODE,
   allow: [],
 };
-
-export const FAIL_CLOSED_INTERACTION: InteractionMode = "plan";
 
 const storedString = (value: JsonValue | undefined): string | null =>
   Predicate.isString(value) ? value : null;
@@ -118,12 +114,9 @@ export const migrateThreadDoc = (
   origin: fromVersion >= 2 ? storedString(value.origin) : null,
   projectTitle: fromVersion >= 2 ? storedString(value.projectTitle) : null,
   interaction:
-    fromVersion >= 3
-      ? Option.getOrElse(
-          decodeInteraction(value.interaction),
-          () => FAIL_CLOSED_INTERACTION
-        )
-      : DEFAULT_INTERACTION_MODE,
+    fromVersion < 3 || value.interaction === NOT_IN_PLAN_MODE
+      ? NOT_IN_PLAN_MODE
+      : HELD_BY_PLAN_MODE,
   disabledSkills:
     fromVersion >= 4 ? disabledSkillsOf(value.disabledSkills) : [],
 });
@@ -145,12 +138,35 @@ export const ThreadDoc = defineDoc<ThreadDocState>({
     role: null,
     origin: null,
     projectTitle: null,
-    interaction: DEFAULT_INTERACTION_MODE,
+    interaction: NOT_IN_PLAN_MODE,
     disabledSkills: [],
   }),
   migrate: migrateThreadDoc,
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 32,
 });
+
+const permissionsOf = (state: Readonly<ThreadDocState>): Permissions => {
+  const stored = Option.getOrElse(
+    decodePermissions(state.permissions),
+    () => FAIL_CLOSED_PERMISSIONS
+  );
+
+  return state.interaction === NOT_IN_PLAN_MODE
+    ? stored
+    : { ...stored, mode: READ_ONLY_MODE };
+};
+
+export const narrowToReadOnly = (state: ThreadDocState): boolean => {
+  const bound = permissionsOf(state);
+
+  if (isReadOnlyMode(bound.mode)) {
+    return false;
+  }
+
+  state.permissions = { mode: READ_ONLY_MODE, allow: [...bound.allow] };
+
+  return true;
+};
 
 export const bindingOf = (
   state: Readonly<ThreadDocState> | undefined
@@ -171,20 +187,7 @@ export const bindingOf = (
   projectTitle: Option.flatMap(Option.fromUndefinedOr(state), (found) =>
     decodeTitle(found.projectTitle)
   ),
-  permissions:
-    state === undefined
-      ? DEFAULT_PERMISSIONS
-      : Option.getOrElse(
-          decodePermissions(state.permissions),
-          () => FAIL_CLOSED_PERMISSIONS
-        ),
-  interaction:
-    state === undefined
-      ? DEFAULT_INTERACTION_MODE
-      : Option.getOrElse(
-          decodeInteraction(state.interaction),
-          () => FAIL_CLOSED_INTERACTION
-        ),
+  permissions: state === undefined ? DEFAULT_PERMISSIONS : permissionsOf(state),
   disabledSkills:
     state === undefined ? [] : disabledSkillsOf(state.disabledSkills),
 });

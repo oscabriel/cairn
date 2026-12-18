@@ -187,7 +187,7 @@ const DETAIL: ThreadDetail = {
     autoWakes: Option.none(),
     stop: Option.none(),
     forkFrom: Option.none(),
-    interaction: "default",
+    heldByPlanMode: Option.none(),
     limitResume: Option.none(),
     toolSwitches: { disabledSkills: [] },
   },

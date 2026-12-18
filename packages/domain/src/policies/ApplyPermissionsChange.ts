@@ -1,11 +1,10 @@
 import * as Domain from "@alchemy.run/domain";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 
 import { PermissionsChanged, Thread } from "../aggregates/Thread.ts";
 import { PeerDelegationPort, PiHarnessPort } from "../Ports.ts";
-import { isReadOnlyMode } from "../Types.ts";
+import { carryPermissions } from "./CarryPermissions.ts";
 import { policyRetry } from "./PolicyRetry.ts";
-import { restrictOnPeer } from "./RestrictOnPeer.ts";
 
 export class ApplyPermissionsChange extends Domain.Policy(
   "ApplyPermissionsChange",
@@ -21,7 +20,7 @@ export const ApplyPermissionsChangeLive = ApplyPermissionsChange.toLayer(
     const harness = yield* PiHarnessPort;
     const peers = yield* PeerDelegationPort;
     const threads = yield* Thread;
-    const restrict = restrictOnPeer(
+    const carry = carryPermissions(
       threads,
       peers,
       harness,
@@ -31,45 +30,9 @@ export const ApplyPermissionsChangeLive = ApplyPermissionsChange.toLayer(
     return Effect.fn("ApplyPermissionsChange.handle")(function* ({ source }) {
       const thread = yield* threads.get(source).pipe(Effect.orDie);
 
-      if (thread._tag !== "Thread") {
-        return;
+      if (thread._tag === "Thread") {
+        yield* carry(source.id, thread);
       }
-
-      const placement = yield* peers.placementOf(source.id).pipe(Effect.orDie);
-
-      if (Option.isSome(placement)) {
-        if (isReadOnlyMode(thread.permissions.mode)) {
-          yield* restrict({ threadId: source.id, brainId: placement.value });
-          return;
-        }
-
-        yield* Effect.logDebug("a peer brain runs this thread").pipe(
-          Effect.annotateLogs({ threadId: source.id })
-        );
-        return;
-      }
-
-      yield* harness
-        .setPermissions({
-          threadId: source.id,
-          permissions: thread.permissions,
-        })
-        .pipe(
-          Effect.catchIf(
-            (error) => !error.retryable,
-            () =>
-              Effect.logDebug(
-                "the thread has no conversation yet; its launch carries its permissions"
-              ).pipe(
-                Effect.annotateLogs({
-                  event: "permissions_left_to_launch",
-                  threadId: source.id,
-                  launched: thread.launched,
-                })
-              )
-          ),
-          Effect.orDie
-        );
     });
   }),
   { retry: policyRetry }

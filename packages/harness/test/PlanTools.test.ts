@@ -1,4 +1,3 @@
-import type { ThreadId } from "@cairn/domain/Ids";
 import { PROPOSE_PLAN_TOOL, TODO_WRITE_TOOL } from "@cairn/domain/PlanTools";
 import type { ThreadRole } from "@cairn/domain/Types";
 import { getCurrentTools } from "@earendil-works/pi-ai";
@@ -6,7 +5,8 @@ import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 
-import { BASH } from "../src/tools/CodingTools.ts";
+import { durable } from "../src/pi/Durable.ts";
+import { readThreadBinding } from "../src/pi/ThreadDoc.ts";
 import {
   PROPOSE_PLAN_REFUSED_TEXT,
   PROPOSED_PLAN_TEXT,
@@ -34,22 +34,18 @@ const PLAN = {
 const open = Effect.fnUntraced(function* (
   kit: Kit,
   id: string,
-  role: ThreadRole = "project"
+  role: ThreadRole = "project",
+  mode: "full-access" | "read-only" = "full-access"
 ) {
   const { pi } = yield* kit.current;
   const threadId = thread(id);
 
   yield* pi.createConversation(
-    specOf(threadId, kit.dir, permissionsOf("full-access"), role)
+    specOf(threadId, kit.dir, permissionsOf(mode), role)
   );
 
   return { pi, threadId };
 });
-
-const planning = (kit: Kit, threadId: ThreadId) =>
-  Effect.flatMap(kit.current, ({ port }) =>
-    port.setInteractionMode({ threadId, interaction: "plan" })
-  );
 
 describe("the plan tools", () => {
   it.effect(
@@ -129,50 +125,48 @@ describe("the plan tools", () => {
     PLAN_LIMIT
   );
 
-  it.effect(
-    "runs propose_plan in plan mode and ends the turn without another model request",
-    () =>
-      Effect.gen(function* () {
-        const kit = yield* startKit();
-        const { pi, threadId } = yield* open(kit, "thr_proposing");
+  for (const mode of ["full-access", "read-only"] as const) {
+    it.effect(
+      `shows a plan from a ${mode} thread, ends the turn without another model request, and leaves the mode as it was`,
+      () =>
+        Effect.gen(function* () {
+          const kit = yield* startKit();
+          const { pi, threadId } = yield* open(
+            kit,
+            `thr_proposing_${mode}`,
+            "project",
+            mode
+          );
 
-        yield* planning(kit, threadId);
-        kit.faux.setResponses([
-          toolTurn([[PROPOSE_PLAN_TOOL, PLAN]]),
-          textTurn("never asked"),
-        ]);
+          kit.faux.setResponses([
+            toolTurn([[PROPOSE_PLAN_TOOL, PLAN]]),
+            textTurn("never asked"),
+          ]);
 
-        const entries = yield* runTurn(pi, threadId, "req_plan", "plan it");
+          const entries = yield* runTurn(pi, threadId, "req_plan", "plan it");
+          const conversationId = yield* pi.conversationOf(threadId);
+          const binding = yield* durable(
+            "read-binding",
+            async (context) =>
+              await readThreadBinding(pi.harness, conversationId, context)
+          );
 
-        assert.deepStrictEqual(toolResultTexts(entries), [
-          PROPOSED_PLAN_TEXT(PLAN.title),
-        ]);
-        assert.strictEqual(kit.faux.state.callCount, 1);
-      }).pipe(Effect.scoped),
-    PLAN_LIMIT
-  );
-
-  it.effect(
-    "names propose_plan in the plan mode refusal",
-    () =>
-      Effect.gen(function* () {
-        const kit = yield* startKit();
-        const { pi, threadId } = yield* open(kit, "thr_refused", "scratch");
-
-        yield* planning(kit, threadId);
-        kit.faux.setResponses([
-          toolTurn([[BASH, { command: "echo hi" }]]),
-          textTurn("ok"),
-        ]);
-
-        const texts = toolResultTexts(
-          yield* runTurn(pi, threadId, "req_refused", "do it")
-        );
-
-        assert.include(texts[0], `calling ${PROPOSE_PLAN_TOOL}`);
-      }).pipe(Effect.scoped),
-    PLAN_LIMIT
-  );
+          assert.deepStrictEqual(
+            {
+              shown: toolResultTexts(entries),
+              requests: kit.faux.state.callCount,
+              mode: binding.permissions.mode,
+            },
+            {
+              shown: [PROPOSED_PLAN_TEXT(PLAN.title)],
+              requests: 1,
+              mode,
+            }
+          );
+        }).pipe(Effect.scoped),
+      PLAN_LIMIT
+    );
+  }
 
   for (const role of ["subagent", "workflow_node", "judge"] as const) {
     it.effect(

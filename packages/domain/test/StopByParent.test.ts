@@ -371,7 +371,7 @@ describe("data kept before a stop named who asked for it", () => {
       autoWakes: Option.none(),
       stop: Option.some({ requestedBy: T1, reason: Option.none() }),
       forkFrom: Option.none(),
-      interaction: "default",
+      heldByPlanMode: Option.none(),
       limitResume: Option.none(),
       toolSwitches: { disabledSkills: [] },
     };

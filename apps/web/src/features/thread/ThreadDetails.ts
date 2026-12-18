@@ -21,7 +21,6 @@ import type { ContextUsage } from "../../queries/TranscriptState.ts";
 import {
   modeWord,
   moneyOf,
-  PLAN_WORD,
   relationWord,
   titleOr,
   tokensOf,
@@ -232,8 +231,7 @@ const modelSection = (
               .children(ProviderMark(h, shown.spec, "small"), shown.shortName),
         }),
       ]),
-      row(h, "Permissions", [modeWord(thread.permissions.mode)]),
-      thread.interaction === "plan" && row(h, "Mode", [PLAN_WORD])
+      row(h, "Permissions", [modeWord(thread.permissions.mode)])
     ),
   ]);
 };

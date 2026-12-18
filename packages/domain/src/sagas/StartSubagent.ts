@@ -1,5 +1,5 @@
 import * as Domain from "@alchemy.run/domain";
-import { Effect, Option, Schema } from "effect";
+import { Cause, Effect, Option, Result, Schema } from "effect";
 import { Activity } from "effect/workflow";
 import type { WorkflowEngine } from "effect/workflow";
 
@@ -8,6 +8,7 @@ import { Project, projectTitleOf } from "../aggregates/Project.ts";
 import { LaunchRequested, MarkLaunched, Thread } from "../aggregates/Thread.ts";
 import { ProjectId, ThreadId } from "../Ids.ts";
 import type { BrainId } from "../Ids.ts";
+import { restrictOnPeer } from "../policies/RestrictOnPeer.ts";
 import {
   HarnessFailed,
   ModelAvailability,
@@ -26,6 +27,7 @@ import {
   BriefText,
   Budget,
   DoneWhenCommand,
+  isReadOnlyMode,
   ModelSpec,
   OptionFromAbsentOrNull,
   PeerOrigin,
@@ -39,11 +41,14 @@ import type { RunFailureClass } from "../Types.ts";
 import {
   harnessLaunchFailure,
   launchStillWanted,
+  readOnlyWorktreeFailure,
+  ReadOnlyWorktreeRefused,
   recordLaunchFailure,
   recordLaunchStopped,
   workspaceLaunchFailure,
 } from "./LaunchFailure.ts";
 import type { LaunchFailure } from "./LaunchFailure.ts";
+import { launchPermissions } from "./LaunchPermissions.ts";
 
 export const subagentLineage = (
   lineage: Option.Option<ThreadLineage>
@@ -77,7 +82,7 @@ export class StartSubagent extends Domain.Saga(
   { key: ThreadId, input: StartSubagentInput },
   {
     description:
-      "Start a subagent, approved or spawned: check its model, then prepare its workspace and open its conversation here, or delegate it to the peer brain that runs its model with its brief, marking it launched before its brief is sent as its first input; a launch with no brief text continues its empty conversation. A stop or archive that lands first wins: the start frees its slot and workspace and records a stopped run. On failure it frees its slot and records the failed run, with the end of a failed worktree setup's output or why its workspace could not be prepared as its detail, and the run's settlement tells the parent.",
+      "Start a subagent, approved or spawned: check its model, then prepare its workspace and open its conversation here, or delegate it to the peer brain that runs its model with its brief, marking it launched before its brief is sent as its first input; a launch with no brief text continues its empty conversation. It opens or delegates with the permissions the subagent has at that moment, not the ones its spawn named, so a mode the user chose while it prepared holds from its first call; here it checks them against the subagent once more before the brief is sent. Once its delegation has gone out, whether or not that brain took it, a subagent that is read only by then gets read only from that brain, or is stopped with a note to its parent when that brain does not take it, a stop already asked being sent to that brain again, unless it was spawned read only, as every delegation of it then carried read only. A subagent spawned into a worktree that is read only by the time its workspace would be prepared, or by the time its delegation would first go out, fails to start without either, as a read-only spawn into a worktree is refused, so the project's worktree setup script never runs for it. A stop or archive that lands first wins: the start frees its slot and workspace and records a stopped run. On failure it frees its slot and records the failed run, with the end of a failed worktree setup's output or why its workspace could not be prepared as its detail, and the run's settlement tells the parent.",
   }
 ) {}
 
@@ -92,6 +97,12 @@ const peerTarget = (
     ? Option.some(availability.brainId)
     : Option.none();
 
+const readOnlyWorktree = (
+  payload: StartSubagentPayload,
+  chosen: Permissions
+): boolean =>
+  isReadOnlyMode(chosen.mode) && payload.workspace._tag === "GitWorktree";
+
 export const StartSubagentLive = StartSubagent.toLayer(
   Effect.gen(function* () {
     const workspaces = yield* WorkspacePort;
@@ -103,6 +114,8 @@ export const StartSubagentLive = StartSubagent.toLayer(
     const capacity = yield* Capacity;
     const recordFailure = recordLaunchFailure(threads);
     const recordStopped = recordLaunchStopped(threads);
+    const permissions = launchPermissions(threads, harness);
+    const restrict = restrictOnPeer(threads, peers, harness, "StartSubagent");
 
     const markLaunched = (threadId: ThreadId, workspace: Workspace) =>
       Activity.make({
@@ -155,18 +168,26 @@ export const StartSubagentLive = StartSubagent.toLayer(
         }),
       });
 
-    const launchOnPeer = (payload: StartSubagentPayload, brainId: BrainId) =>
-      Effect.gen(function* () {
-        if (!(yield* launchStillWanted(threads, payload.key, "delegate"))) {
-          yield* abandon(payload.key);
-          return;
-        }
+    const delegateToPeer = (payload: StartSubagentPayload, brainId: BrainId) =>
+      Activity.make({
+        name: "delegate-to-peer",
+        error: Schema.Union([PeerDelegationFailed, ReadOnlyWorktreeRefused]),
+        execute: Effect.gen(function* () {
+          const placed = yield* peers
+            .placementOf(payload.key)
+            .pipe(Effect.orDie);
+          const now = yield* permissions.current(
+            payload.key,
+            payload.permissions
+          );
 
-        yield* markLaunched(payload.key, payload.workspace);
-        yield* Activity.make({
-          name: "delegate-to-peer",
-          error: PeerDelegationFailed,
-          execute: peers.launch({
+          if (Option.isNone(placed) && readOnlyWorktree(payload, now)) {
+            return yield* new ReadOnlyWorktreeRefused({
+              threadId: payload.key,
+            });
+          }
+
+          return yield* peers.launch({
             brainId,
             threadId: payload.key,
             projectId: payload.projectId,
@@ -174,13 +195,68 @@ export const StartSubagentLive = StartSubagent.toLayer(
             title: payload.title,
             model: payload.model,
             workspace: payload.workspace,
-            permissions: payload.permissions,
+            permissions: now,
             budget: payload.budget,
             initialPrompt: payload.initialPrompt,
             doneWhen: payload.doneWhen,
             requestId: payload.requestId,
-          }),
-        });
+          });
+        }),
+      });
+
+    const restrictAfterDelegation = (
+      threadId: ThreadId,
+      delegationFailed: boolean
+    ) =>
+      Activity.make({
+        name: "restrict-on-peer",
+        execute: Effect.gen(function* () {
+          const placed = yield* peers.placementOf(threadId).pipe(Effect.orDie);
+          const thread = yield* threads.get(threadId).pipe(Effect.orDie);
+
+          if (
+            Option.isSome(placed) &&
+            thread._tag === "Thread" &&
+            isReadOnlyMode(thread.permissions.mode) &&
+            !isReadOnlyMode(thread.modeCeiling)
+          ) {
+            yield* restrict({ threadId, brainId: placed.value });
+          }
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => delegationFailed && Cause.hasDies(cause),
+            (cause) =>
+              Effect.logError(
+                "StartSubagent could not finish read only on the peer brain after its delegation failed; the failed launch is still recorded and its slot freed. Check that brain for a run of this thread."
+              ).pipe(
+                Effect.annotateLogs({
+                  event: "peer_read_only_after_failed_delegation_died",
+                  threadId,
+                  cause: Cause.pretty(cause),
+                })
+              )
+          )
+        ),
+      });
+
+    const launchOnPeer = (payload: StartSubagentPayload, brainId: BrainId) =>
+      Effect.gen(function* () {
+        if (!(yield* launchStillWanted(threads, payload.key, "delegate"))) {
+          return yield* abandon(payload.key);
+        }
+
+        yield* markLaunched(payload.key, payload.workspace);
+
+        const delegated = yield* Effect.result(
+          delegateToPeer(payload, brainId)
+        );
+
+        yield* restrictAfterDelegation(
+          payload.key,
+          Result.isFailure(delegated)
+        );
+
+        return yield* Effect.fromResult(delegated);
       });
 
     const launchHere = (payload: StartSubagentPayload) =>
@@ -188,11 +264,24 @@ export const StartSubagentLive = StartSubagent.toLayer(
         const workspace = yield* Activity.make({
           name: "prepare-workspace",
           success: Workspace,
-          error: WorkspaceFailed,
-          execute: workspaces.prepare({
-            threadId: payload.key,
-            projectId: payload.projectId,
-            workspace: payload.workspace,
+          error: Schema.Union([WorkspaceFailed, ReadOnlyWorktreeRefused]),
+          execute: Effect.gen(function* () {
+            const now = yield* permissions.current(
+              payload.key,
+              payload.permissions
+            );
+
+            if (readOnlyWorktree(payload, now)) {
+              return yield* new ReadOnlyWorktreeRefused({
+                threadId: payload.key,
+              });
+            }
+
+            return yield* workspaces.prepare({
+              threadId: payload.key,
+              projectId: payload.projectId,
+              workspace: payload.workspace,
+            });
           }),
         });
 
@@ -206,6 +295,11 @@ export const StartSubagentLive = StartSubagent.toLayer(
           error: HarnessFailed,
           execute: Effect.gen(function* () {
             const project = yield* projects.get(Project.ref(payload.projectId));
+            const recorded = yield* permissions.current(
+              payload.key,
+              payload.permissions
+            );
+
             yield* harness.open({
               threadId: payload.key,
               projectId: payload.projectId,
@@ -215,8 +309,9 @@ export const StartSubagentLive = StartSubagent.toLayer(
               projectTitle: projectTitleOf(project),
               model: payload.model,
               workspace,
-              permissions: payload.permissions,
+              permissions: recorded,
             });
+            yield* permissions.reconcile(payload.key, recorded);
           }),
         });
         yield* markLaunched(payload.key, workspace);
@@ -269,7 +364,10 @@ export const StartSubagentLive = StartSubagent.toLayer(
 
       const launch: Effect.Effect<
         void,
-        WorkspaceFailed | HarnessFailed | PeerDelegationFailed,
+        | WorkspaceFailed
+        | HarnessFailed
+        | PeerDelegationFailed
+        | ReadOnlyWorktreeRefused,
         WorkflowEngine.WorkflowEngine | WorkflowEngine.WorkflowInstance
       > = Option.isSome(target)
         ? launchOnPeer(payload, target.value)
@@ -281,6 +379,8 @@ export const StartSubagentLive = StartSubagent.toLayer(
             compensate(threadId, workspaceLaunchFailure(error)),
           HarnessFailed: (error) =>
             compensate(threadId, harnessLaunchFailure(error)),
+          ReadOnlyWorktreeRefused: () =>
+            compensate(threadId, readOnlyWorktreeFailure),
           PeerDelegationFailed: () =>
             compensateWith(
               threadId,

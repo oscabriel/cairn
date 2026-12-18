@@ -36,7 +36,12 @@ const answered = (
 ): ApprovalSignal => ({
   _tag: "Answered",
   kind: "tool_gate",
-  answer: { _tag: "tool_gate", decision, note: Option.none() },
+  answer: {
+    _tag: "tool_gate",
+    decision,
+    note: Option.none(),
+    refusedReadOnly: false,
+  },
 });
 
 const questionAnswer = (

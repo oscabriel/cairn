@@ -82,6 +82,7 @@ export const isBaseModelSpec = (spec: string): spec is ModelSpec =>
   isValidModelSpec(spec) && !THINKING_SUFFIX_PATTERN.test(spec);
 
 export const PermissionMode = Schema.Literals([
+  "read-only",
   "approval-required",
   "auto-accept-edits",
   "auto",
@@ -92,12 +93,18 @@ export type PermissionMode = typeof PermissionMode.Type;
 
 export const DEFAULT_PERMISSION_MODE: PermissionMode = "full-access";
 
+export const READ_ONLY_MODE = "read-only" satisfies PermissionMode;
+
 const MODE_RANK: Readonly<Record<PermissionMode, number>> = {
-  "approval-required": 0,
-  "auto-accept-edits": 1,
-  auto: 2,
-  "full-access": 3,
+  "read-only": 0,
+  "approval-required": 1,
+  "auto-accept-edits": 2,
+  auto: 3,
+  "full-access": 4,
 };
+
+export const isReadOnlyMode = (mode: PermissionMode): boolean =>
+  mode === READ_ONLY_MODE;
 
 export const isModeWithin = (
   mode: PermissionMode,
@@ -142,14 +149,6 @@ export const withAllowedTools = (
     ? permissions
     : { ...permissions, allow: [...permissions.allow, ...added] };
 };
-
-export const clampPermissions = (
-  permissions: Permissions,
-  ceiling: PermissionMode
-): Permissions => ({
-  ...permissions,
-  mode: clampMode(permissions.mode, ceiling),
-});
 
 export const Budget = Schema.Struct({
   maxListMicros: Schema.OptionFromNullOr(NonNegativeInt),
@@ -734,6 +733,9 @@ export type AcceptDecision = typeof AcceptDecision.Type;
 export const ToolGateAnswer = Schema.TaggedStruct("tool_gate", {
   decision: ToolGateDecision,
   note: Note,
+  refusedReadOnly: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false))
+  ),
 });
 
 export const SubagentBriefAnswer = Schema.TaggedStruct("subagent_brief", {

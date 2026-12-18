@@ -6,7 +6,8 @@ import { DisplayText } from "@cairn/domain/Types";
 import type { Permissions } from "@cairn/domain/Types";
 import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
 import { sanitizedEnvironment } from "@cairn/harness/tools/CodingTools";
-import { modeAutoRuns } from "@cairn/harness/tools/ToolAction";
+import { modeOutcome } from "@cairn/harness/tools/ToolAction";
+import type { GateOutcome } from "@cairn/harness/tools/ToolAction";
 import { Context, Duration, Effect, Layer, Option, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -39,22 +40,29 @@ export const tailOf = (text: string): Option.Option<DisplayText> => {
     : Option.some(DisplayText.make(trimmed.slice(-DONE_WHEN_DETAIL_CHARS)));
 };
 
+const HELD_TEXT: Readonly<Record<GateOutcome, Option.Option<string>>> = {
+  allowed: Option.none(),
+  ask: Option.some(
+    "The subagent's permission mode asks before a command runs, so Cairn did not run the check."
+  ),
+  refused: Option.some(
+    "The subagent is read only and runs no commands, so Cairn did not run the check."
+  ),
+};
+
 export const heldByMode = (
   thread: Option.Option<{ readonly permissions: Permissions }>
 ): Option.Option<DoneWhenCheck> =>
-  Option.exists(
-    thread,
-    (found) => !modeAutoRuns(found.permissions.mode, "execute")
-  )
-    ? Option.some({
-        status: "not_run",
-        detail: Option.some(
-          DisplayText.make(
-            "The subagent's permission mode asks before a command runs, so Cairn did not run the check."
-          )
-        ),
-      })
-    : Option.none();
+  Option.map(
+    Option.flatMap(
+      thread,
+      (found) => HELD_TEXT[modeOutcome(found.permissions.mode, "execute")]
+    ),
+    (text): DoneWhenCheck => ({
+      status: "not_run",
+      detail: Option.some(DisplayText.make(text)),
+    })
+  );
 
 export const DoneWhenPortLive = Layer.effect(
   DoneWhenPort,

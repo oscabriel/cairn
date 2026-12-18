@@ -10,6 +10,7 @@ import {
   SUBAGENT_TOOLS,
   WORKFLOW_STATUS_TOOL,
 } from "@cairn/domain/SubagentTools";
+import { THREAD_READ_TOOLS } from "@cairn/domain/ThreadReadTools";
 import type { ThreadRole } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
@@ -36,7 +37,6 @@ import {
   WRITE_FILE,
 } from "./CodingTools.ts";
 import { REQUEST_SECRET_TOOL } from "./SecretTools.ts";
-import { THREAD_READ_TOOLS } from "./ThreadReadTools.ts";
 
 export const ROLE_GATE_EXTENSION = "cairn.role-gate";
 

@@ -13,11 +13,14 @@ import {
   CannotSpawnSubagent,
   InvalidBudget,
   InvalidModeCeiling,
+  InvalidReadOnlySpawn,
   LaunchRequested,
   launchRequested,
   liveThread,
   ModelRequired,
+  readOnlySpawnProblem,
   SubagentAlreadySpawned,
+  subagentModes,
   Thread,
   ThreadArchivedError,
   ThreadExists,
@@ -60,6 +63,7 @@ export class SpawnSubagent extends Domain.Command(
       SubagentAlreadySpawned,
       CannotSpawnSubagent,
       InvalidModeCeiling,
+      InvalidReadOnlySpawn,
       InvalidBudget,
       ModelRequired,
       CapacityFull,
@@ -68,7 +72,7 @@ export class SpawnSubagent extends Domain.Command(
   },
   {
     description:
-      "A working top-level thread starts a subagent on its own, with no Go: claim a live slot and launch the child under it with its brief, in one commit. The child runs on the named model, else its parent's, else the last used model, in a mode no wider than its parent's. Refused while the parent is not working or is stopping, from a thread that is itself a child, and when no slot or model is free. The brain sends it on a thread's behalf; no device or peer may.",
+      "A working top-level thread starts a subagent on its own, with no Go: claim a live slot and launch the child under it with its brief, in one commit. The child runs on the named model, else its parent's, else the last used model, in a mode no wider than its parent's. A child started read only, or under a read-only parent, keeps read only as its ceiling, so nobody widens it later; it takes no worktree and no done-when command. Refused while the parent is not working or is stopping, from a thread that is itself a child, and when no slot or model is free. The brain sends it on a thread's behalf; no device or peer may.",
   }
 ) {}
 
@@ -162,6 +166,20 @@ export class SpawnSubagentDecision extends Domain.Decision(SpawnSubagent, {
       return yield* new InvalidBudget({ budget });
     }
 
+    const modes = subagentModes(
+      parent.permissions.mode,
+      Option.getOrElse(command.mode, () => parent.permissions.mode)
+    );
+    const readOnly = readOnlySpawnProblem(
+      modes.mode,
+      command.workspace._tag,
+      command.doneWhen
+    );
+
+    if (Option.isSome(readOnly)) {
+      return yield* readOnly.value;
+    }
+
     const requested = launchRequested({
       projectId: parent.projectId,
       lineage: Option.some({
@@ -173,11 +191,8 @@ export class SpawnSubagentDecision extends Domain.Decision(SpawnSubagent, {
       model,
       workspace: command.workspace,
       origin: Option.none(),
-      modeCeiling: parent.permissions.mode,
-      permissions: {
-        mode: Option.getOrElse(command.mode, () => parent.permissions.mode),
-        allow: [],
-      },
+      modeCeiling: modes.modeCeiling,
+      permissions: { mode: modes.mode, allow: [] },
       budget,
       initialPrompt: Option.some(command.task),
       doneWhen: command.doneWhen,

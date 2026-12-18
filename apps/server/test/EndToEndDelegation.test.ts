@@ -1,6 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 
 import { unsendableFindings } from "@cairn/bridge/ClaudeGuards";
@@ -40,10 +46,13 @@ import {
 import { ModelSpec, NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { PermissionMode, Workspace } from "@cairn/domain/Types";
 import { ThreadDetailView } from "@cairn/domain/views/ThreadDetailView";
-import { ROLE_SECTION } from "@cairn/harness/context/RolePrompt";
+import {
+  READ_ONLY_SECTION,
+  ROLE_SECTION,
+} from "@cairn/harness/context/RolePrompt";
 import { durable } from "@cairn/harness/pi/Durable";
 import { ThreadDoc } from "@cairn/harness/pi/ThreadDoc";
-import { READ_FILE } from "@cairn/harness/tools/CodingTools";
+import { READ_FILE, WRITE_FILE } from "@cairn/harness/tools/CodingTools";
 import {
   BRAIN_INPUT_ENTRY_KIND,
   NOTE_ENTRY_KIND,
@@ -143,6 +152,7 @@ const ROLE_OPENINGS: ReadonlyArray<readonly [SeenRole, string]> = [
 interface Seen {
   readonly role: SeenRole;
   readonly section: Option.Option<string>;
+  readonly readOnly: boolean;
   readonly tools: ReadonlyArray<string>;
   readonly messages: ReadonlyArray<Message>;
   readonly model: string;
@@ -164,14 +174,18 @@ const seenOf = (
   model: string,
   signal: Option.Option<AbortSignal>
 ): Seen => {
-  const section = Option.flatMap(
-    Option.fromUndefinedOr(getCurrentSystemMessage(messages)),
-    (system) => Option.fromNullishOr(system.sections?.[ROLE_SECTION])
+  const system = Option.fromUndefinedOr(getCurrentSystemMessage(messages));
+  const section = Option.flatMap(system, (found) =>
+    Option.fromNullishOr(found.sections?.[ROLE_SECTION])
   );
 
   return {
     role: roleOf(section),
     section,
+    readOnly: Option.exists(
+      system,
+      (found) => found.sections?.[READ_ONLY_SECTION] !== undefined
+    ),
     tools: getCurrentTools(messages).map((tool) => tool.name),
     messages: [...messages],
     model,
@@ -2401,6 +2415,160 @@ describe("delegation through a booted brain", () => {
           spawned: [false],
           model: Option.some(side),
           servedBy: [side],
+          slots: [],
+        });
+      }).pipe(Effect.scoped),
+    DELEGATION_LIMIT
+  );
+
+  it.live(
+    "runs an investigation beside a writable subagent: it reads and reports while its write is refused, the other writes, and each settles once",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempDir("cairn-e2e-delegation-investigation-");
+        const brain = yield* staged({ dataDir: path.join(dir, "brain") });
+        const device = yield* pairDevice(brain, "Investigation laptop");
+        const log: Array<Seen> = [];
+        const root = folder(dir, "project");
+        const parent = {
+          ...projectIds("investigation"),
+          title: "Investigation",
+          root,
+        };
+        const investigate = "Investigate NOTES and report its word.";
+        const write = "Write OUT with the word done.";
+        const finding = "NOTES holds forty-two.";
+        const briefed = (seen: Seen, task: string) =>
+          talkOf(seen).some((message) => textOf(message).includes(task));
+
+        yield* openProject(brain, device.token, parent);
+        yield* drive(brain, log, (seen) => {
+          if (seen.role === "project") {
+            if (wokenBy(seen, SETTLED_NOTE)) {
+              return textTurn(`Noted ${String(notesIn(seen, SETTLED_NOTE))}.`);
+            }
+
+            return answersTool(seen, SUBAGENT_SPAWN_TOOL)
+              ? textTurn("Started both.")
+              : toolTurn([
+                  [
+                    SUBAGENT_SPAWN_TOOL,
+                    { title: "Look", task: investigate, mode: "read-only" },
+                  ],
+                  [SUBAGENT_SPAWN_TOOL, { title: "Write", task: write }],
+                ]);
+          }
+
+          if (seen.role === "subagent" && briefed(seen, investigate)) {
+            if (answersTool(seen, REPORT_TOOL)) {
+              return textTurn("Reported.");
+            }
+
+            if (answersTool(seen, READ_FILE)) {
+              return toolTurn([[REPORT_TOOL, { summary: finding }]]);
+            }
+
+            return answersTool(seen, WRITE_FILE)
+              ? toolTurn([[READ_FILE, { path: "NOTES" }]])
+              : toolTurn([[WRITE_FILE, { path: "SEEN", content: "x" }]]);
+          }
+
+          if (seen.role === "subagent" && briefed(seen, write)) {
+            if (answersTool(seen, REPORT_TOOL)) {
+              return textTurn("Reported.");
+            }
+
+            return answersTool(seen, WRITE_FILE)
+              ? toolTurn([[REPORT_TOOL, { summary: "OUT written." }]])
+              : toolTurn([[WRITE_FILE, { path: "OUT", content: "done" }]]);
+          }
+
+          return textTurn(UNSCRIPTED);
+        });
+        yield* ask(brain, device.token, parent.threadId, "Start both.");
+        yield* eventually(
+          "the parent to have read both settlements",
+          brain.pi.readEntries(parent.threadId),
+          (entries) => settlementsOf(entries).length === 2
+        );
+
+        const children = yield* childrenOf(brain, parent.threadId);
+        const rested = yield* Effect.forEach(children, (child) =>
+          resting(brain, child)
+        );
+
+        yield* resting(brain, parent.threadId);
+
+        const entries = yield* brain.pi.readEntries(parent.threadId);
+        const recordTitled = (title: string) =>
+          rested
+            .flatMap((record) => Option.toArray(record))
+            .find((thread) => Option.contains(thread.title, title));
+        const looked = recordTitled("Look");
+        const wrote = recordTitled("Write");
+        const investigation = requestsBy(
+          log,
+          (seen) => seen.role === "subagent" && briefed(seen, investigate)
+        );
+        const [refusedWrite] = investigation.flatMap((seen) =>
+          resultsOf(seen, WRITE_FILE)
+        );
+        const wakeReads = requestsBy(
+          log,
+          (seen) => seen.role === "project" && wokenBy(seen, SETTLED_NOTE)
+        ).map((seen) => notesIn(seen, SETTLED_NOTE));
+
+        expect({
+          modes: [looked, wrote].map((thread) =>
+            thread === undefined
+              ? undefined
+              : [thread.modeCeiling, thread.permissions.mode]
+          ),
+          firstRequestReadOnly: investigation[0]?.readOnly,
+          everyRequestReadOnly: investigation.every((seen) => seen.readOnly),
+          writerReadOnly: requestsBy(
+            log,
+            (seen) => seen.role === "subagent" && briefed(seen, write)
+          ).some((seen) => seen.readOnly),
+          refusedWrite: {
+            isError: refusedWrite?.isError,
+            readOnly: refusedWrite?.text.includes("This thread is read only"),
+          },
+          seen: existsSync(path.join(root, "SEEN")),
+          out: readFileSync(path.join(root, "OUT"), "utf-8"),
+          settlements: settlementsOf(entries)
+            .map((note) => Option.getOrElse(summaryText(note), () => ""))
+            .toSorted((left, right) => left.localeCompare(right)),
+          perChild: children.map(
+            (child) => settlementsOf(entries, child).length
+          ),
+          wakeReads: {
+            last: wakeReads.at(-1),
+            eachReadsNew: wakeReads.every(
+              (count, index) => count > (wakeReads[index - 1] ?? 0)
+            ),
+          },
+          approvals: Option.map(
+            yield* detailOf(brain, parent.threadId),
+            (detail) =>
+              detail.approvals.length + detail.descendantRequests.length
+          ),
+          slots: yield* freeSlots(brain),
+        }).toStrictEqual({
+          modes: [
+            ["read-only", "read-only"],
+            ["full-access", "full-access"],
+          ],
+          firstRequestReadOnly: true,
+          everyRequestReadOnly: true,
+          writerReadOnly: false,
+          refusedWrite: { isError: true, readOnly: true },
+          seen: false,
+          out: "done",
+          settlements: [finding, "OUT written."],
+          perChild: [1, 1],
+          wakeReads: { last: 2, eachReadsNew: true },
+          approvals: Option.some(0),
           slots: [],
         });
       }).pipe(Effect.scoped),

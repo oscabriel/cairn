@@ -345,6 +345,7 @@ describe("plan mode at the approval gate", () => {
               _tag: "tool_gate",
               decision: "accept_once",
               note: Option.none(),
+              refusedReadOnly: false,
             },
           },
         });

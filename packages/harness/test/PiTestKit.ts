@@ -65,6 +65,8 @@ import {
 import { SlashCommands } from "../src/context/SlashCommands.ts";
 import { HtmlBrowser } from "../src/html/HeadlessChrome.ts";
 import { HtmlRender, HtmlRenderRegistrar } from "../src/html/HtmlRender.ts";
+import { PublicAddress } from "../src/html/PublicProxy.ts";
+import type { AddressOf } from "../src/html/PublicProxy.ts";
 import { cairnExtensions } from "../src/pi/CairnExtensions.ts";
 import type { OrderedExtension } from "../src/pi/ExtensionOrder.ts";
 import { HarnessModels } from "../src/pi/HarnessModels.ts";
@@ -241,6 +243,8 @@ export interface WorkflowFixture {
   readonly binds: Ref.Ref<ReadonlyArray<string>>;
   readonly nodeCalls: Ref.Ref<ReadonlyArray<NodeCall>>;
   readonly agentGate: Latch.Latch;
+  readonly launchAsked: Latch.Latch;
+  readonly launchGate: Latch.Latch;
   readonly layer: Layer.Layer<WorkflowGatePort | WorkflowNodes>;
 }
 
@@ -260,20 +264,29 @@ export const workflowFixture = Effect.gen(function* () {
   const binds = yield* Ref.make<ReadonlyArray<string>>([]);
   const nodeCalls = yield* Ref.make<ReadonlyArray<NodeCall>>([]);
   const agentGate = yield* Latch.make(true);
+  const launchAsked = yield* Latch.make(false);
+  const launchGate = yield* Latch.make(true);
 
   return {
     launches,
     binds,
     nodeCalls,
     agentGate,
+    launchAsked,
+    launchGate,
     layer: Layer.mergeAll(
       Layer.succeed(
         WorkflowGatePort,
         WorkflowGatePort.of({
           approvedLaunch: (threadId) =>
-            Effect.map(Ref.get(launches), (found) =>
-              Option.fromUndefinedOr(found.get(threadId))
-            ),
+            Effect.gen(function* () {
+              yield* launchAsked.open;
+              yield* launchGate.await;
+
+              return Option.fromUndefinedOr(
+                (yield* Ref.get(launches)).get(threadId)
+              );
+            }),
           bind: (workflowId) =>
             Ref.update(binds, (all) => [...all, workflowId]),
           finish: () => Effect.void,
@@ -305,6 +318,7 @@ export interface KitOptions {
   readonly settings?: HarnessSettings;
   readonly attachmentsDirectory?: string;
   readonly htmlRegistrar?: Layer.Layer<HtmlRenderRegistrar>;
+  readonly publicAddress?: AddressOf;
   readonly subagents?: Layer.Layer<SubagentOperations>;
   readonly subagentTools?: Layer.Layer<SubagentTools>;
   readonly proposer?: Layer.Layer<WorkflowProposer>;
@@ -440,7 +454,15 @@ export const kitLayer = (options: KitOptions, sandbox: CodemodeSandbox) => {
   const htmlRender = HtmlRender.layerNoDeps.pipe(
     Layer.provide(
       Layer.mergeAll(
-        HtmlBrowser.layerNoDeps.pipe(Layer.provide(NodeServices.layer)),
+        HtmlBrowser.layerNoDeps.pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.provide(
+            Option.match(Option.fromUndefinedOr(options.publicAddress), {
+              onNone: () => Layer.empty,
+              onSome: (addressOf) => Layer.succeed(PublicAddress, addressOf),
+            })
+          )
+        ),
         options.htmlRegistrar ?? acceptingRegistrar,
         SecureRandom.layerWebCrypto,
         NodeServices.layer,

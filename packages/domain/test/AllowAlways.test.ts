@@ -90,7 +90,12 @@ const answer = (decision: ToolGateDecision) =>
 const answeredAlways = new ApprovalAnswered({
   threadId: T1,
   kind: "tool_gate",
-  answer: { _tag: "tool_gate", decision: "accept_always", note: Option.none() },
+  answer: {
+    _tag: "tool_gate",
+    decision: "accept_always",
+    note: Option.none(),
+    refusedReadOnly: false,
+  },
   decider: { _tag: "User", deviceId: Option.some(DEVICE) },
 });
 
@@ -347,6 +352,7 @@ describe("Always allow", () => {
               _tag: "tool_gate",
               decision: "accept_always",
               note: Option.none(),
+              refusedReadOnly: false,
             },
             decider: Option.none(),
           })

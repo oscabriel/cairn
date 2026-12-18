@@ -18,7 +18,8 @@ import {
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { publicProxy } from "./PublicProxy.ts";
+import { NO_ADDRESS, PublicAddress, publicProxy } from "./PublicProxy.ts";
+import type { AddressOf, PageNetwork } from "./PublicProxy.ts";
 
 export const BrowserFailure = Schema.Literals([
   "unavailable",
@@ -66,12 +67,14 @@ export interface PageToCapture {
   readonly html: string;
   readonly width: number;
   readonly fragment: string;
+  readonly network: PageNetwork;
 }
 
 export interface PageToMeasure {
   readonly html: string;
   readonly widths: ReadonlyArray<number>;
   readonly fragment: string;
+  readonly network: PageNetwork;
 }
 
 export class ChromiumPath extends Context.Reference<Option.Option<string>>(
@@ -269,10 +272,13 @@ const pageBody = (html: string): Uint8Array =>
 
 const SANDBOX_REFUSAL = /sandbox/iu;
 
+const NO_NAME_RESOLUTION = "--host-resolver-rules=MAP * ~NOTFOUND";
+
 const argumentsOf = (
   proxyPort: number,
   sandboxed: boolean,
-  profile: string
+  profile: string,
+  network: PageNetwork
 ): ReadonlyArray<string> => [
   "--headless=new",
   "--remote-debugging-pipe",
@@ -289,6 +295,7 @@ const argumentsOf = (
   `--proxy-server=socks5://127.0.0.1:${String(proxyPort)}`,
   "--proxy-bypass-list=<-loopback>",
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+  ...(network === "public" ? [] : [NO_NAME_RESOLUTION]),
   ...(sandboxed ? [] : ["--no-sandbox"]),
   `--user-data-dir=${profile}`,
   "about:blank",
@@ -310,10 +317,14 @@ interface Pending {
 const launchBrowser = Effect.fnUntraced(function* (
   executable: string,
   sandboxed: boolean,
-  profile: string
+  profile: string,
+  network: PageNetwork,
+  publicAddress: AddressOf
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const proxyPort = yield* publicProxy.pipe(
+  const proxyPort = yield* publicProxy(
+    network === "public" ? publicAddress : NO_ADDRESS
+  ).pipe(
     Effect.mapError((cause) => browserError("launch", cause.message, cause))
   );
   const outgoing = yield* Queue.unbounded<Uint8Array>();
@@ -321,7 +332,7 @@ const launchBrowser = Effect.fnUntraced(function* (
     .spawn(
       ChildProcess.make(
         executable,
-        argumentsOf(proxyPort, sandboxed, profile),
+        argumentsOf(proxyPort, sandboxed, profile, network),
         {
           stdin: "ignore",
           stdout: "ignore",
@@ -405,6 +416,7 @@ const launchBrowser = Effect.fnUntraced(function* (
         }
 
         const otherSiteFrame =
+          network === "public" &&
           paused.resourceType === "Document" &&
           paused.frameId !== page.mainFrameId &&
           !url.startsWith(`${PAGE_ORIGIN}/`);
@@ -781,6 +793,7 @@ export class HtmlBrowser extends Context.Service<
       const fs = yield* FileSystem.FileSystem;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const configured = yield* ChromiumPath;
+      const publicAddress = yield* PublicAddress;
       const permits = yield* Semaphore.make(MAX_CONCURRENT_BROWSERS);
       const running = yield* FiberSet.make();
       const sandboxRefused = yield* Ref.make(false);
@@ -817,6 +830,7 @@ export class HtmlBrowser extends Context.Service<
       );
 
       const withBrowser = <A>(
+        network: PageNetwork,
         use: (browser: Browser) => Effect.Effect<A, HtmlBrowserError>
       ): Effect.Effect<A, HtmlBrowserError> =>
         Effect.gen(function* () {
@@ -833,7 +847,9 @@ export class HtmlBrowser extends Context.Service<
                 const browser = yield* launchBrowser(
                   found.value,
                   sandboxed,
-                  path.join(directory, "profile")
+                  path.join(directory, "profile"),
+                  network,
+                  publicAddress
                 );
 
                 return yield* use(browser);
@@ -883,7 +899,7 @@ export class HtmlBrowser extends Context.Service<
         page: PageToCapture
       ) {
         return yield* tracked(
-          withBrowser((browser) =>
+          withBrowser(page.network, (browser) =>
             Effect.gen(function* () {
               const opened = yield* browser.openPage(page.width);
               const contentHeight = yield* opened.load(
@@ -924,7 +940,7 @@ export class HtmlBrowser extends Context.Service<
         const body = pageBody(page.html);
 
         return yield* tracked(
-          withBrowser((browser) =>
+          withBrowser(page.network, (browser) =>
             Effect.forEach(
               page.widths,
               (width) =>

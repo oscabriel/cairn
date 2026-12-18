@@ -1,5 +1,5 @@
 import type { ThreadId } from "@cairn/domain/Ids";
-import type { ThreadRole } from "@cairn/domain/Types";
+import type { PermissionMode, ThreadRole } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type {
   ConversationId,
@@ -17,6 +17,7 @@ export interface ToolCallScope {
   readonly threadId: Option.Option<ThreadId>;
   readonly role: Option.Option<ThreadRole>;
   readonly roleInvalid: boolean;
+  readonly mode: PermissionMode;
   readonly conversationId: ConversationId;
   readonly callId: string;
 }
@@ -79,6 +80,7 @@ export const toolScopeOf = async (
     threadId: binding.threadId,
     role: binding.role,
     roleInvalid: binding.roleInvalid,
+    mode: binding.permissions.mode,
     conversationId: api.conversationId,
     callId: api.callId,
   }));

@@ -70,12 +70,14 @@ import type {
   PeerSettlement,
   PreparedWorkspace,
   PushDelivery,
+  RequestId,
   RunOutcomeSummary,
   TitleRequest,
   TurnRequest,
 } from "../src/Ports.ts";
 import type {
   ModelSpec,
+  Permissions,
   RunFailureClass,
   SubagentStopPolicy,
   Title,
@@ -128,6 +130,11 @@ export type PortCall =
       readonly brainId: BrainId;
       readonly choice: InteractionChoice;
     }
+  | {
+      readonly _tag: "PeerPermissions";
+      readonly brainId: BrainId;
+      readonly choice: PermissionsChoice;
+    }
   | { readonly _tag: "PeerSettle"; readonly settlement: PeerSettlement }
   | { readonly _tag: "BridgeStop"; readonly threadId: ThreadId }
   | { readonly _tag: "Push"; readonly delivery: PushDelivery }
@@ -155,6 +162,8 @@ export interface PortScript {
   readonly signalOutcomes: ReadonlyArray<ApprovalSignalOutcome>;
   readonly doneWhen: Option.Option<DoneWhenCheck>;
   readonly failingPeerLaunches: ReadonlyArray<ThreadId>;
+  readonly failingPeerPermissions: ReadonlyArray<readonly [ThreadId, boolean]>;
+  readonly notesFailingOnce: ReadonlyArray<RequestId>;
   readonly outcomes: ReadonlyArray<readonly [ThreadId, RunOutcomeSummary]>;
   readonly repositories: ReadonlyArray<ThreadId>;
   readonly failingCheckpoints: ReadonlyArray<ThreadId>;
@@ -175,6 +184,8 @@ export const calmPorts: PortScript = {
   signalOutcomes: [],
   doneWhen: Option.none(),
   failingPeerLaunches: [],
+  failingPeerPermissions: [],
+  notesFailingOnce: [],
   outcomes: [],
   repositories: [],
   failingCheckpoints: [],
@@ -203,9 +214,32 @@ export interface TestPorts {
     tag: Tag
   ) => ReadonlyArray<PortCallOf<Tag>>;
   readonly duringPrepare: (hook: PrepareHook) => void;
+  readonly duringCall: <Tag extends PortCallTag>(
+    tag: Tag,
+    hook: (call: PortCallOf<Tag>) => Effect.Effect<void>
+  ) => void;
+  readonly conversationPermissions: (
+    threadId: ThreadId
+  ) => Option.Option<Permissions>;
+  readonly turnsUnder: (
+    threadId: ThreadId
+  ) => ReadonlyArray<Option.Option<Permissions>>;
 }
 
 export type PrepareHook = (threadId: ThreadId) => Effect.Effect<void>;
+
+type CallHook = (call: PortCall) => Effect.Effect<void>;
+
+const keptPermissions = (
+  current: Permissions,
+  next: Permissions
+): Permissions => ({
+  mode: next.mode,
+  allow: [
+    ...next.allow,
+    ...current.allow.filter((tool) => !next.allow.includes(tool)),
+  ],
+});
 
 const isCallOf =
   <Tag extends PortCallTag>(tag: Tag) =>
@@ -283,14 +317,55 @@ const fakeCheckpointOf = (
   };
 };
 
+const unopened = (threadId: ThreadId) =>
+  new HarnessFailed({
+    threadId,
+    operation: "permissions",
+    failureClass: "unknown",
+    retryable: false,
+  });
+
 export const makeTestPorts = (script: PortScript): TestPorts => {
   const log: Array<PortCall> = [];
   const signals = { sent: 0 };
   const hooks: { prepare: PrepareHook } = { prepare: () => Effect.void };
+  const callHooks = new Map<PortCallTag, CallHook>();
+  const conversations = new Map<ThreadId, Permissions>();
+  const placements = new Map<ThreadId, BrainId>(script.placements);
+  const notesFailed = new Set<RequestId>();
+  const turns: Array<{
+    readonly threadId: ThreadId;
+    readonly permissions: Option.Option<Permissions>;
+  }> = [];
 
   const record = (call: PortCall) =>
     Effect.sync(() => {
       log.push(call);
+    }).pipe(
+      Effect.andThen(
+        Effect.suspend(() => callHooks.get(call._tag)?.(call) ?? Effect.void)
+      )
+    );
+
+  const opened = (spec: ConversationSpec) =>
+    Effect.sync(() => {
+      conversations.set(spec.threadId, spec.permissions);
+    });
+
+  const applyPermissions = (choice: PermissionsChoice) =>
+    Effect.suspend(() => {
+      const current = conversations.get(choice.threadId);
+
+      if (current === undefined) {
+        return Effect.fail(unopened(choice.threadId));
+      }
+
+      conversations.set(
+        choice.threadId,
+        keptPermissions(current, choice.permissions)
+      );
+
+      return Effect.void;
     });
 
   const nextSignalOutcome = Effect.sync(() => {
@@ -303,6 +378,9 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
   const services = Effect.sync(() => {
     log.length = 0;
     signals.sent = 0;
+    conversations.clear();
+    turns.length = 0;
+    notesFailed.clear();
 
     return Context.make(
       WorkspacePort,
@@ -333,7 +411,7 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
             record({ _tag: "Open", spec }).pipe(
               Effect.andThen(
                 Option.match(lookup(script.failingOpens, spec.threadId), {
-                  onNone: () => Effect.void,
+                  onNone: () => opened(spec),
                   onSome: (failureClass) =>
                     Effect.fail(
                       new HarnessFailed({
@@ -358,18 +436,32 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
                         retryable: true,
                       })
                     )
-                  : Effect.void
+                  : opened(spec)
               )
             ),
           setModel: (choice) => record({ _tag: "SetModel", choice }),
           setPermissions: (choice) =>
-            record({ _tag: "SetPermissions", choice }),
+            record({ _tag: "SetPermissions", choice }).pipe(
+              Effect.andThen(applyPermissions(choice))
+            ),
           setInteractionMode: (choice) =>
             record({ _tag: "SetInteraction", choice }),
           setToolSwitches: (choice) =>
             record({ _tag: "SetToolSwitches", choice }),
           rebindRole: (rebind) => record({ _tag: "RebindRole", rebind }),
-          submitTurn: (request) => record({ _tag: "Submit", request }),
+          submitTurn: (request) =>
+            record({ _tag: "Submit", request }).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  turns.push({
+                    threadId: request.threadId,
+                    permissions: Option.fromUndefinedOr(
+                      conversations.get(request.threadId)
+                    ),
+                  });
+                })
+              )
+            ),
           signalApproval: (request) =>
             Effect.gen(function* () {
               const outcome = yield* nextSignalOutcome;
@@ -379,7 +471,30 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
             }),
           abort: (threadId, scope) =>
             record({ _tag: "Abort", threadId, scope }),
-          deliverNote: (delivery) => record({ _tag: "Note", delivery }),
+          deliverNote: (delivery) =>
+            record({ _tag: "Note", delivery }).pipe(
+              Effect.andThen(
+                Effect.suspend(() => {
+                  if (
+                    !script.notesFailingOnce.includes(delivery.requestId) ||
+                    notesFailed.has(delivery.requestId)
+                  ) {
+                    return Effect.void;
+                  }
+
+                  notesFailed.add(delivery.requestId);
+
+                  return Effect.fail(
+                    new HarnessFailed({
+                      threadId: delivery.threadId,
+                      operation: "note",
+                      failureClass: "unknown",
+                      retryable: true,
+                    })
+                  );
+                })
+              )
+            ),
           readOutcome: (threadId, runId) =>
             record({ _tag: "ReadOutcome", threadId, runId }).pipe(
               Effect.as(
@@ -418,10 +533,17 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
         PeerDelegationPort.of({
           placementOf: (threadId) =>
             record({ _tag: "Placement", threadId }).pipe(
-              Effect.as(lookup(script.placements, threadId))
+              Effect.andThen(
+                Effect.sync(() =>
+                  Option.fromUndefinedOr(placements.get(threadId))
+                )
+              )
             ),
           launch: (request) =>
-            record({ _tag: "PeerLaunch", request }).pipe(
+            Effect.sync(() => {
+              placements.set(request.threadId, request.brainId);
+            }).pipe(
+              Effect.andThen(record({ _tag: "PeerLaunch", request })),
               Effect.andThen(
                 script.failingPeerLaunches.includes(request.threadId)
                   ? Effect.fail(
@@ -439,6 +561,26 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
             record({ _tag: "PeerStop", brainId, threadId, subagents }),
           setInteractionMode: (brainId, choice) =>
             record({ _tag: "PeerInteraction", brainId, choice }),
+          setPermissions: (brainId, choice) =>
+            record({ _tag: "PeerPermissions", brainId, choice }).pipe(
+              Effect.andThen(
+                Option.match(
+                  lookup(script.failingPeerPermissions, choice.threadId),
+                  {
+                    onNone: () => Effect.void,
+                    onSome: (retryable) =>
+                      Effect.fail(
+                        new PeerDelegationFailed({
+                          brainId: Option.some(brainId),
+                          threadId: choice.threadId,
+                          operation: "permissions",
+                          retryable,
+                        })
+                      ),
+                  }
+                )
+              )
+            ),
           settle: (settlement) => record({ _tag: "PeerSettle", settlement }),
         })
       ),
@@ -513,6 +655,17 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
     duringPrepare: (hook) => {
       hooks.prepare = hook;
     },
+    duringCall: (tag, hook) => {
+      callHooks.set(tag, (call) =>
+        isCallOf(tag)(call) ? hook(call) : Effect.void
+      );
+    },
+    conversationPermissions: (threadId) =>
+      Option.fromUndefinedOr(conversations.get(threadId)),
+    turnsUnder: (threadId) =>
+      turns
+        .filter((turn) => turn.threadId === threadId)
+        .map((turn) => turn.permissions),
   };
 };
 

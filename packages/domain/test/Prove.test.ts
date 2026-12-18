@@ -2,7 +2,7 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 
 import * as Prove from "@alchemy.run/domain/Prove";
 import { describe, expect, it } from "@effect/vitest";
-import { Effect, FileSystem, Layer, Path, PlatformError } from "effect";
+import { Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect";
 
 import { Capacity } from "../src/aggregates/Capacity.ts";
 import { Device } from "../src/aggregates/Device.ts";
@@ -10,7 +10,22 @@ import { PeerBrain } from "../src/aggregates/PeerBrain.ts";
 import { Project } from "../src/aggregates/Project.ts";
 import { ProviderAccount } from "../src/aggregates/ProviderAccount.ts";
 import { Settings } from "../src/aggregates/Settings.ts";
-import { Thread } from "../src/aggregates/Thread.ts";
+import {
+  LimitResumeArmed,
+  LimitResumeRequested,
+  Thread,
+} from "../src/aggregates/Thread.ts";
+import type { ThreadRecord, ThreadState } from "../src/aggregates/Thread.ts";
+import {
+  launchSpec,
+  P1,
+  R1,
+  STORY_START,
+  subagentOf,
+  T1,
+  T2,
+  worktree,
+} from "./Fixtures.ts";
 import { testLimit } from "./TestKit.ts";
 
 const PROVE_LIMIT_MILLIS = testLimit(30_000);
@@ -59,7 +74,9 @@ const verdicts = (report: Prove.Report) =>
       Object.fromEntries(
         invariant.commands.map((command) => [
           command.command,
-          command.verdict._tag,
+          command.verdict._tag === "Unknown"
+            ? `Unknown: ${command.verdict.reason}`
+            : command.verdict._tag,
         ])
       ),
     ])
@@ -218,18 +235,19 @@ describe("Prove.report on the aggregates", () => {
           SetModel: "Proved",
           SetPermissions: "Proved",
           SetInteractionMode: "Proved",
-          SetToolSwitches: "Unknown",
+          SetToolSwitches: "Unknown: SetToolSwitches has more than 4096 paths",
           SetBudget: "NotTranslated",
-          RecordRunState: "Unknown",
+          RecordRunState: "Unknown: RecordRunState has more than 4096 paths",
           RequestStop: "Proved",
           RequestSubagentStop: "Proved",
           ArchiveThread: "Proved",
           UnarchiveThread: "Proved",
           DeleteChildThread: "Proved",
           CompactWhenIdle: "Proved",
-          ArmLimitResume: "Proved",
+          ArmLimitResume: "Unknown: ArmLimitResume has more than 4096 paths",
           DisarmLimitResume: "Proved",
-          RecordLimitResume: "Proved",
+          RecordLimitResume:
+            "Unknown: RecordLimitResume has more than 4096 paths",
           ResumeAfterLimit: "Proved",
           CountAutoWake: "Proved",
         };
@@ -241,11 +259,85 @@ describe("Prove.report on the aggregates", () => {
           broken: [],
           verdicts: {
             ModeWithinCeiling: kept,
-            ScratchRootHasFullAccess: kept,
+            ScratchRootIsFullAccessOrReadOnly: kept,
             SpendIsNonNegative: kept,
           },
         });
       }),
     PROVE_LIMIT_MILLIS
   );
+});
+
+const investigation: ThreadRecord = {
+  _tag: "Thread",
+  projectId: P1,
+  lineage: Option.some(subagentOf(T1)),
+  title: Option.none(),
+  titleSource: Option.none(),
+  model: Option.none(),
+  workspace: worktree,
+  origin: Option.none(),
+  modeCeiling: "read-only",
+  permissions: { mode: "read-only", allow: [] },
+  budget: launchSpec().budget,
+  spent: { tokens: 120, listMicros: 30, unpricedTokens: 4 },
+  run: {
+    activity: "idle",
+    runId: Option.some(R1),
+    errorClass: Option.none(),
+    errorDetail: Option.none(),
+    startedAt: Option.none(),
+    endedAt: Option.none(),
+  },
+  launched: true,
+  stopRequested: false,
+  wakeHeld: false,
+  archived: false,
+  deleted: false,
+  requestedAt: STORY_START,
+  doneWhen: Option.none(),
+  autoWakes: Option.none(),
+  stop: Option.none(),
+  forkFrom: Option.none(),
+  interaction: "default",
+  limitResume: Option.none(),
+  toolSwitches: { disabledSkills: [] },
+};
+const envelope = {
+  id: T2,
+  stream: `Thread/${T2}`,
+  seq: 2,
+  at: STORY_START,
+  commandId: "c-1",
+  correlationId: "c-1",
+};
+const frameOf = (state: ThreadState) =>
+  state._tag === "Thread"
+    ? {
+        permissions: state.permissions,
+        modeCeiling: state.modeCeiling,
+        lineage: state.lineage,
+        workspace: state.workspace,
+        spent: state.spent,
+      }
+    : state;
+
+describe("the limit resume events the prover reads as Unknown", () => {
+  it("leaves a thread's permissions, ceiling, lineage, workspace and spend as they were", () => {
+    const requested = Thread.definition.evolve.LimitResumeRequested(
+      investigation,
+      new LimitResumeRequested({ runId: R1 }),
+      envelope
+    );
+    const armed = Thread.definition.evolve.LimitResumeArmed(
+      investigation,
+      new LimitResumeArmed({ runId: R1, at: STORY_START }),
+      envelope
+    );
+
+    expect([frameOf(requested), frameOf(armed)]).toStrictEqual([
+      frameOf(investigation),
+      frameOf(investigation),
+    ]);
+  });
 });

@@ -65,18 +65,25 @@ const accepted = (text: string): AnswerWords => ({
   outcome: "accepted",
 });
 
+const readOnlyRefusal: AnswerWords = {
+  text: "Refused because the thread was read only",
+  outcome: "declined",
+};
+
 const answerWords = (answer: ApprovalAnswer): AnswerWords =>
   Match.valueTags(answer, {
-    tool_gate: ({ decision }) =>
-      Match.value(decision).pipe(
-        Match.when("accept_once", () => accepted("Allowed once")),
-        Match.when("accept_for_thread", () =>
-          accepted("Allowed for this thread")
-        ),
-        Match.when("accept_always", () => accepted("Always allowed")),
-        Match.when("decline", () => declined),
-        Match.exhaustive
-      ),
+    tool_gate: ({ decision, refusedReadOnly }) =>
+      refusedReadOnly
+        ? readOnlyRefusal
+        : Match.value(decision).pipe(
+            Match.when("accept_once", () => accepted("Allowed once")),
+            Match.when("accept_for_thread", () =>
+              accepted("Allowed for this thread")
+            ),
+            Match.when("accept_always", () => accepted("Always allowed")),
+            Match.when("decline", () => declined),
+            Match.exhaustive
+          ),
     subagent_brief: ({ decision }) =>
       Match.value(decision).pipe(
         Match.when("go", () => accepted("Go")),

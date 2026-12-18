@@ -1,6 +1,10 @@
 import type { WorkflowEnd } from "@cairn/domain/aggregates/Workflow";
 import { ApprovalId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
-import { ScriptHash, TrimmedNonEmptyString } from "@cairn/domain/Types";
+import {
+  isReadOnlyMode,
+  ScriptHash,
+  TrimmedNonEmptyString,
+} from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import type { CodemodeSandboxBase } from "@earendil-works/pi-codemode/portable";
@@ -49,6 +53,7 @@ import {
   approvalIdOf,
   GATE_REQUESTED_MEMO,
   PLAN_MODE_TEXT,
+  READ_ONLY_TEXT,
 } from "../tools/ApprovalGate.ts";
 import {
   jsonSchemaOf,
@@ -604,6 +609,11 @@ const gateWorkflow = async (
   }
 
   const binding = await readThreadBinding(api, api.conversationId, context);
+
+  if (isReadOnlyMode(binding.permissions.mode)) {
+    return { block: READ_ONLY_TEXT("this workflow", binding.role) };
+  }
+
   const planned = await api.memo(
     PLAN_GATE_MEMO,
     binding.interaction === "plan",

@@ -25,7 +25,11 @@ import type {
   TurnRequest,
   TypedResult,
 } from "@cairn/domain/Ports";
-import { REPORT_TOOL, reportOfDetails } from "@cairn/domain/SubagentTools";
+import {
+  REPORT_TOOL,
+  reportOfDetails,
+  SUBAGENT_SPAWN_TOOL,
+} from "@cairn/domain/SubagentTools";
 import type { ReportDetails } from "@cairn/domain/SubagentTools";
 import {
   AttachmentRef,
@@ -285,6 +289,11 @@ type SettlementNote = Extract<HarnessNote, { readonly _tag: "Settlement" }>;
 
 type QuestionNote = Extract<HarnessNote, { readonly _tag: "Question" }>;
 
+type ReadOnlyNotAppliedNote = Extract<
+  HarnessNote,
+  { readonly _tag: "ReadOnlyNotApplied" }
+>;
+
 const subagentLine = (
   title: Option.Option<string>,
   childThreadId: ThreadId
@@ -463,6 +472,9 @@ const questionAnsweredText = (note: QuestionAnsweredNote): string =>
       : [note.text === "" ? "They gave no reason." : `Reason: ${note.text}`]),
   ].join("\n\n");
 
+const readOnlyNotAppliedText = (note: ReadOnlyNotAppliedNote): string =>
+  `Cairn note: subagent ${note.childThreadId} was made read only, but brain ${note.brainId}, which runs it, did not take the change. Cairn asked that brain to stop it rather than let it go on in its earlier mode, and cannot confirm from here that it stopped: if that brain was out of reach, it may still be running there in its earlier mode. Tell the user so they can check that brain. What it did before the stop stays. For read-only work, start an investigation with ${SUBAGENT_SPAWN_TOOL} and mode "read-only".`;
+
 export const noteText = (note: HarnessNote): string => {
   if (note._tag === "QuestionAnswered") {
     return questionAnsweredText(note);
@@ -482,6 +494,10 @@ export const noteText = (note: HarnessNote): string => {
 
   if (note._tag === "Verdict") {
     return verdictNoteText(note);
+  }
+
+  if (note._tag === "ReadOnlyNotApplied") {
+    return readOnlyNotAppliedText(note);
   }
 
   return `Cairn note: ${JSON.stringify(encodeNote(note))}`;
@@ -2412,6 +2428,8 @@ export class PiHarness extends Context.Service<
           const existing = yield* lookup(spec.threadId);
 
           if (Option.isSome(existing)) {
+            yield* rebind(existing.value, spec);
+
             return existing.value;
           }
 

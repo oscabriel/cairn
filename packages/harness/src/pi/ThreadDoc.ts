@@ -8,6 +8,7 @@ import type { ConversationSpec } from "@cairn/domain/Ports";
 import {
   DEFAULT_PERMISSIONS,
   PermissionMode,
+  READ_ONLY_MODE,
   ThreadRole,
   Title,
   ToolName,
@@ -92,7 +93,7 @@ export interface ThreadBinding {
 }
 
 export const FAIL_CLOSED_PERMISSIONS: Permissions = {
-  mode: "approval-required",
+  mode: READ_ONLY_MODE,
   allow: [],
 };
 

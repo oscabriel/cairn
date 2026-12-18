@@ -41,7 +41,7 @@ import {
   toolArgumentsDecoder,
   toolParameters,
 } from "./SchemaParams.ts";
-import { modeAutoRuns } from "./ToolAction.ts";
+import { modeOutcome } from "./ToolAction.ts";
 
 export const GOAL_TOOLS_EXTENSION = "cairn.goal-tools";
 
@@ -648,7 +648,8 @@ const outcomeOf = (answer: Option.Option<ApprovalAnswered>): GoalOutcome =>
           return "expired";
         }
         case "cancelled":
-        case "answer": {
+        case "answer":
+        case "read_only": {
           return "cancelled";
         }
         default: {
@@ -869,7 +870,8 @@ export const goalCheckTool = (
         threadId: caller.success,
         taskId: Number(api.taskId),
         criteria: decoded.success.criteria ?? [],
-        commandsRun: modeAutoRuns(binding.permissions.mode, "execute"),
+        commandsRun:
+          modeOutcome(binding.permissions.mode, "execute") === "allowed",
       },
       context
     );

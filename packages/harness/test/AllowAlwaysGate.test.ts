@@ -61,6 +61,7 @@ describe("ApprovalGate and Always allow", () => {
               _tag: "tool_gate",
               decision: "accept_always",
               note: Option.none(),
+              refusedReadOnly: false,
             },
           },
         });

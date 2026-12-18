@@ -3,7 +3,11 @@ import { BlockList, connect, createServer, isIP } from "node:net";
 import type { Server, Socket } from "node:net";
 import { networkInterfaces } from "node:os";
 
-import { Effect, FiberSet, Option, Schema } from "effect";
+import { Context, Effect, FiberSet, Option, Schema } from "effect";
+
+export const PageNetwork = Schema.Literals(["public", "none"]);
+
+export type PageNetwork = typeof PageNetwork.Type;
 
 export class PublicProxyError extends Schema.TaggedError<PublicProxyError>()(
   "PublicProxyError",
@@ -153,6 +157,15 @@ export const publicAddressOf = (
     );
   });
 
+export type AddressOf = (host: string) => Effect.Effect<Option.Option<string>>;
+
+export class PublicAddress extends Context.Reference<AddressOf>(
+  "cairn/harness/html/PublicProxy/PublicAddress",
+  { defaultValue: () => publicAddressOf }
+) {}
+
+export const NO_ADDRESS: AddressOf = () => Effect.succeedNone;
+
 const SOCKS_VERSION = 5;
 
 const NO_AUTH = 0;
@@ -273,7 +286,8 @@ const relay = (
 const serveClient = (
   client: Socket,
   track: (socket: Socket) => Socket,
-  fork: Fork
+  fork: Fork,
+  addressOf: AddressOf
 ) => {
   let data = Buffer.alloc(0);
   let greeted = false;
@@ -294,7 +308,7 @@ const serveClient = (
 
     client.on("data", holdEarly);
     fork(
-      Effect.map(publicAddressOf(request.host), (address) => {
+      Effect.map(addressOf(request.host), (address) => {
         if (client.destroyed) {
           return;
         }
@@ -374,7 +388,7 @@ const portOf = (server: Server): number => {
   return address !== null && typeof address === "object" ? address.port : 0;
 };
 
-const listen = (fork: Fork) =>
+const listen = (fork: Fork, addressOf: AddressOf) =>
   Effect.callback<Listening, PublicProxyError>((resume) => {
     const sockets = new Set<Socket>();
 
@@ -391,7 +405,7 @@ const listen = (fork: Fork) =>
     };
 
     const server = createServer((client) => {
-      serveClient(track(client), track, fork);
+      serveClient(track(client), track, fork, addressOf);
     });
     let listening = false;
 
@@ -426,10 +440,10 @@ const close = ({ server, sockets }: Listening) =>
     });
   });
 
-export const publicProxy = Effect.gen(function* () {
+export const publicProxy = Effect.fnUntraced(function* (addressOf: AddressOf) {
   const run = yield* FiberSet.makeRuntime();
   const listening = yield* Effect.acquireRelease(
-    listen((effect) => run(effect)),
+    listen((effect) => run(effect), addressOf),
     close
   );
 

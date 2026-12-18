@@ -4,6 +4,8 @@ import { Option } from "effect";
 
 export const ROLE_SECTION = "cairn_role";
 
+export const READ_ONLY_SECTION = "read_only";
+
 export const UNNAMED_PROJECT = "this project";
 
 export interface RoleBinding {
@@ -26,6 +28,7 @@ A subagent sees nothing of this conversation. The \`task\` you give it is all it
 
 - \`model\`: omit it to run the subagent on this thread's model. When the user names a model or a family of models, call \`models\` and pass the exact spec it lists. If nothing matches, tell the user; never substitute another model.
 - \`workspace\`: \`"project"\` runs the subagent in the project's checkout, which suits read-only work and a single subagent making changes. \`"worktree"\` gives it its own git worktree and branch, which you need when several subagents change files at the same time. Once you accept that work, a subagent merges the branch: ask the one that did the work with \`subagent_send\`, or start one for it.
+- \`mode\`: omit it to use this thread's mode. For an investigation, work that only reads, searches and reports, pass \`"read-only"\`: the subagent edits nothing, runs no commands and stays read only for good, so it takes the project's checkout and no \`done_when\`, and it runs alongside subagents that change files. Work that changes the project goes to a new subagent in a wider mode, never to the investigation.
 - \`done_when\`: a shell command Cairn runs in the subagent's workspace when it finishes, such as the project's test command. Its result comes back with the settlement.
 - \`output_schema\`: a JSON Schema, when you need a value of a fixed shape back rather than prose, such as a list of findings to act on. The subagent returns a value that fits it with \`submit_result\`, and the settlement note carries that JSON. \`subagent_send\` takes one too, for the run it starts; a working subagent takes it only with mode \`restart\`.
 
@@ -116,6 +119,49 @@ export const rolePromptText = (
   origin: Option.Option<BrainId>,
   projectTitle: Option.Option<Title>
 ): string => ROLE_TEXTS[role](origin, projectTitle);
+
+const READ_ONLY_HEAD =
+  "## Read only\n\nThis thread is read only, so it changes nothing.";
+
+const READ_ONLY_RUNS: Readonly<Record<ThreadRole, string>> = {
+  project:
+    "The thread reading tools, the status tools, todo_write, questions to the user and page previews run, and subagent_spawn starts only investigations, subagents that are read only too. This thread reads and searches the project only through them, and it cannot send to or answer a subagent in a wider mode.",
+  scratch:
+    "Reading files, searching, the thread reading tools, the status tools, questions to the user and page previews run, and subagent_spawn starts only investigations, subagents that are read only too.",
+  subagent:
+    "Reading files, searching, the thread reading tools, page previews, `ask_parent` and `report` run.",
+  workflow_node:
+    "Reading files, searching, the thread reading tools, page previews and `report` run.",
+  judge: "Reading files and searching run.",
+};
+
+const READ_ONLY_REFUSED =
+  "Editing files, running commands, Executor tools and anything else that changes something are refused, and nobody is asked to allow them. A page preview or render loads nothing from the network while Cairn draws it.";
+
+const READ_ONLY_WAY_ON: Readonly<Record<ThreadRole, string>> = {
+  project:
+    "Brief investigations on what to read and search, and report what they find. When the work must change the project, ask the user to widen this thread's mode.",
+  scratch:
+    "Read, search and report what you find. When the work must change something, ask the user to widen this thread's mode.",
+  subagent:
+    "Finish with `report`: what you found, where, and what work would change the project. Your parent starts a new subagent in a wider mode for that work.",
+  workflow_node: "Finish with `report` with what the step asked for.",
+  judge: "Give your verdict from what you can read.",
+};
+
+export const readOnlyPromptText = (role: Option.Option<ThreadRole>): string =>
+  [
+    READ_ONLY_HEAD,
+    Option.match(role, {
+      onNone: () => READ_ONLY_RUNS.judge,
+      onSome: (found) => READ_ONLY_RUNS[found],
+    }),
+    READ_ONLY_REFUSED,
+    Option.match(role, {
+      onNone: () => "Read, search and report what you find.",
+      onSome: (found) => READ_ONLY_WAY_ON[found],
+    }),
+  ].join(" ");
 
 export const rolePromptOf = (binding: RoleBinding): Option.Option<string> =>
   Option.map(binding.role, (role) =>

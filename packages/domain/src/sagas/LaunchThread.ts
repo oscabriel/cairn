@@ -45,6 +45,7 @@ import {
   workspaceLaunchFailure,
 } from "./LaunchFailure.ts";
 import type { LaunchFailure } from "./LaunchFailure.ts";
+import { launchPermissions } from "./LaunchPermissions.ts";
 import { isSubagentLaunch } from "./StartSubagent.ts";
 
 export const LaunchKey = TrimmedNonEmptyString.pipe(Schema.brand("LaunchKey"));
@@ -83,7 +84,7 @@ export class LaunchThread extends Domain.Saga(
   { key: LaunchKey, input: LaunchThreadInput },
   {
     description:
-      "Launch a thread that is not a subagent, once for its launch and once more for each retry of a launch that failed: prepare its workspace, open its conversation, or fork it from the entry of the thread its launch names (with this brain's standing allows when it has no parent: a judge and a workflow node open with what their launch names), mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run, with the end of a failed worktree setup's output, why its workspace could not be prepared, or that the fork could not be made as its detail; a retry forks again.",
+      "Launch a thread that is not a subagent, once for its launch and once more for each retry of a launch that failed: prepare its workspace, open its conversation, or fork it from the entry of the thread its launch names, with the permissions the thread has when it opens, not the ones its launch named, so a mode chosen while it prepared holds from its first call (with this brain's standing allows added when it has no parent; a judge and a workflow node get none), then check them against the thread once more and mark it launched with its workspace, then send its first turn when it continues another thread. A thread with no lineage has nothing to continue, so its first run starts with its first message. A stop or archive that lands first wins: the launch releases the workspace and records a stopped run instead. On failure it releases the workspace and records the failed run, with the end of a failed worktree setup's output, why its workspace could not be prepared, or that the fork could not be made as its detail; a retry forks again.",
   }
 ) {}
 
@@ -134,6 +135,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
     const settings = yield* Settings;
     const recordFailure = recordLaunchFailure(threads);
     const recordStopped = recordLaunchStopped(threads);
+    const permissions = launchPermissions(threads, harness);
 
     const compensate = (threadId: ThreadId, failure: LaunchFailure) =>
       Activity.make({
@@ -174,22 +176,26 @@ export const LaunchThreadLive = LaunchThread.toLayer(
         const conversationSpec = Effect.gen(function* () {
           const project = yield* projects.get(Project.ref(payload.projectId));
           const standing = yield* settings.get(BRAIN_KEY);
+          const recorded = yield* permissions.current(
+            threadId,
+            payload.permissions
+          );
 
           return {
-            threadId,
-            projectId: payload.projectId,
-            lineage: payload.lineage,
-            role: threadRoleOf(payload.lineage, isScratchProject(project)),
-            origin: payload.origin,
-            projectTitle: projectTitleOf(project),
-            model: payload.model,
-            workspace,
-            permissions: Option.isNone(payload.lineage)
-              ? withAllowedTools(
-                  payload.permissions,
-                  standing.alwaysAllowedTools
-                )
-              : payload.permissions,
+            recorded,
+            spec: {
+              threadId,
+              projectId: payload.projectId,
+              lineage: payload.lineage,
+              role: threadRoleOf(payload.lineage, isScratchProject(project)),
+              origin: payload.origin,
+              projectTitle: projectTitleOf(project),
+              model: payload.model,
+              workspace,
+              permissions: Option.isNone(payload.lineage)
+                ? withAllowedTools(recorded, standing.alwaysAllowedTools)
+                : recorded,
+            },
           };
         });
 
@@ -198,16 +204,22 @@ export const LaunchThreadLive = LaunchThread.toLayer(
             Activity.make({
               name: "open-conversation",
               error: HarnessFailed,
-              execute: Effect.flatMap(conversationSpec, (spec) =>
-                harness.open(spec)
-              ),
+              execute: Effect.gen(function* () {
+                const { recorded, spec } = yield* conversationSpec;
+
+                yield* harness.open(spec);
+                yield* permissions.reconcile(threadId, recorded);
+              }),
             }),
           onSome: (from) =>
             Activity.make({
               name: "fork-conversation",
               error: HarnessFailed,
               execute: Effect.gen(function* () {
-                yield* harness.fork(from, yield* conversationSpec);
+                const { recorded, spec } = yield* conversationSpec;
+
+                yield* harness.fork(from, spec);
+                yield* permissions.reconcile(threadId, recorded);
                 yield* Effect.logInfo("thread forked").pipe(
                   Effect.annotateLogs({
                     event: "thread forked",

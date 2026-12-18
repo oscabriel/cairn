@@ -107,6 +107,7 @@ describe(ApplyPermissionsChange, () => {
                 _tag: "tool_gate",
                 decision: "accept_for_thread",
                 note: Option.none(),
+                refusedReadOnly: false,
               },
               decider: {
                 _tag: "User",

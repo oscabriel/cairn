@@ -2046,6 +2046,7 @@ describe(Approval, () => {
         _tag: "tool_gate",
         decision: "accept_once",
         note: noNote,
+        refusedReadOnly: false,
       };
 
       return Effect.all([
@@ -2088,7 +2089,12 @@ describe(Approval, () => {
       const cases: ReadonlyArray<readonly [ApprovalPayload, ApprovalAnswer]> = [
         [
           toolGate(),
-          { _tag: "tool_gate", decision: "accept_once", note: noNote },
+          {
+            _tag: "tool_gate",
+            decision: "accept_once",
+            note: noNote,
+            refusedReadOnly: false,
+          },
         ],
         [
           brief(),
@@ -2198,7 +2204,12 @@ describe(Approval, () => {
       [
         [
           toolGate(),
-          { _tag: "tool_gate", decision: "accept_for_thread", note: noNote },
+          {
+            _tag: "tool_gate",
+            decision: "accept_for_thread",
+            note: noNote,
+            refusedReadOnly: false,
+          },
         ],
         [
           brief(),
@@ -2471,7 +2482,12 @@ describe(Approval, () => {
         );
       }),
       Story.when(
-        answer({ _tag: "tool_gate", decision: "decline", note: noNote })
+        answer({
+          _tag: "tool_gate",
+          decision: "decline",
+          note: noNote,
+          refusedReadOnly: false,
+        })
       ),
       Story.rejected(
         new AlreadySettled({ approvalId: A1, status: "cancelled" })

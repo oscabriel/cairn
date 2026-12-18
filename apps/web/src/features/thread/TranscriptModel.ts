@@ -853,6 +853,7 @@ const subagentNoteOf = (
     note._tag === "BudgetNotice" ||
     note._tag === "CommandEnded" ||
     note._tag === "QuestionAnswered" ||
+    note._tag === "ReadOnlyNotApplied" ||
     note._tag === "Verdict"
   ) {
     return Option.none();

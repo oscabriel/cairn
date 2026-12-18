@@ -31,4 +31,15 @@ describe("a done_when check and the subagent's permission mode", () => {
       Option.none(),
     ]);
   });
+
+  it("does not run for a read-only subagent, which runs no commands", () => {
+    expect(inMode("read-only")).toStrictEqual(
+      Option.some({
+        status: "not_run",
+        detail: Option.some(
+          "The subagent is read only and runs no commands, so Cairn did not run the check."
+        ),
+      })
+    );
+  });
 });

@@ -12,6 +12,7 @@ import {
   DisplayText,
   DoneWhenCommand,
   isModeWithin,
+  isReadOnlyMode,
   isValidBudget,
   ModelSpec,
   NonNegativeInt,
@@ -20,6 +21,7 @@ import {
   PeerOrigin,
   PositiveInt,
   PermissionMode,
+  READ_ONLY_MODE,
   Permissions,
   RunActivity,
   RunFailureClass,
@@ -32,6 +34,7 @@ import {
   TrimmedNonEmptyString,
   Workspace,
 } from "../Types.ts";
+import type { WorkspaceKind } from "../Types.ts";
 
 export const RunState = Schema.Struct({
   activity: RunActivity,
@@ -373,6 +376,16 @@ export class InvalidModeCeiling extends Domain.Rejection(
   { httpApiStatus: 400 }
 ) {}
 
+export const ReadOnlySpawnReason = Schema.Literals(["worktree", "done_when"]);
+
+export type ReadOnlySpawnReason = typeof ReadOnlySpawnReason.Type;
+
+export class InvalidReadOnlySpawn extends Domain.Rejection(
+  "InvalidReadOnlySpawn",
+  { reason: ReadOnlySpawnReason },
+  { httpApiStatus: 400 }
+) {}
+
 export class ModelRequired extends Domain.Rejection(
   "ModelRequired",
   { threadId: ThreadId },
@@ -653,6 +666,9 @@ const isScratchRoot = (
   workspace: Workspace
 ): boolean => Option.isNone(lineage) && workspace._tag === "ScratchDir";
 
+const scratchRootMode = (mode: PermissionMode): boolean =>
+  mode === "full-access" || isReadOnlyMode(mode);
+
 export const modeProblem = (
   mode: PermissionMode,
   ceiling: PermissionMode,
@@ -665,10 +681,41 @@ export const modeProblem = (
     );
   }
 
-  return isScratchRoot(lineage, workspace) && mode !== "full-access"
+  return isScratchRoot(lineage, workspace) && !scratchRootMode(mode)
     ? Option.some(
         new InvalidModeCeiling({ reason: "scratch_full_access", mode, ceiling })
       )
+    : Option.none();
+};
+
+export interface SubagentModes {
+  readonly modeCeiling: PermissionMode;
+  readonly mode: PermissionMode;
+}
+
+export const subagentModes = (
+  parentMode: PermissionMode,
+  requested: PermissionMode
+): SubagentModes => ({
+  modeCeiling: isReadOnlyMode(requested) ? READ_ONLY_MODE : parentMode,
+  mode: requested,
+});
+
+export const readOnlySpawnProblem = (
+  mode: PermissionMode,
+  workspace: WorkspaceKind,
+  doneWhen: Option.Option<DoneWhenCommand>
+): Option.Option<InvalidReadOnlySpawn> => {
+  if (!isReadOnlyMode(mode)) {
+    return Option.none();
+  }
+
+  if (workspace === "GitWorktree") {
+    return Option.some(new InvalidReadOnlySpawn({ reason: "worktree" }));
+  }
+
+  return Option.isSome(doneWhen)
+    ? Option.some(new InvalidReadOnlySpawn({ reason: "done_when" }))
     : Option.none();
 };
 
@@ -1036,10 +1083,11 @@ export class Thread extends Domain.Aggregate(
       ModeWithinCeiling: (thread) =>
         thread._tag !== "Thread" ||
         isModeWithin(thread.permissions.mode, thread.modeCeiling),
-      ScratchRootHasFullAccess: (thread) =>
+      ScratchRootIsFullAccessOrReadOnly: (thread) =>
         thread._tag !== "Thread" ||
         !isScratchRoot(thread.lineage, thread.workspace) ||
-        thread.permissions.mode === "full-access",
+        thread.permissions.mode === "full-access" ||
+        thread.permissions.mode === "read-only",
       SpendIsNonNegative: (thread) =>
         thread._tag !== "Thread" ||
         (thread.spent.tokens >= 0 &&

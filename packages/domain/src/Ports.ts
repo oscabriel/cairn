@@ -354,6 +354,10 @@ export const HarnessNote = Schema.Union([
     tail: DisplayText,
     truncated: Schema.Boolean,
   }),
+  Schema.TaggedStruct("ReadOnlyNotApplied", {
+    childThreadId: ThreadId,
+    brainId: BrainId,
+  }),
   Schema.TaggedStruct("Verdict", {
     judgeRunId: JudgeRunId,
     criterionId: CriterionId,
@@ -443,6 +447,7 @@ export const PeerOperation = Schema.Literals([
   "launch",
   "stop",
   "interaction",
+  "permissions",
   "settle",
 ]);
 
@@ -496,6 +501,10 @@ export class PeerDelegationPort extends Context.Service<
     setInteractionMode(
       brainId: BrainId,
       choice: InteractionChoice
+    ): Effect.Effect<void, PeerDelegationFailed>;
+    setPermissions(
+      brainId: BrainId,
+      choice: PermissionsChoice
     ): Effect.Effect<void, PeerDelegationFailed>;
     settle(
       settlement: PeerSettlement

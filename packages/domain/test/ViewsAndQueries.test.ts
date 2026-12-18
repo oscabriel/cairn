@@ -347,6 +347,7 @@ describe(ShellSidebarView, () => {
               _tag: "tool_gate",
               decision: "accept_once",
               note: Option.none(),
+              refusedReadOnly: false,
             },
             decider: userDecider,
           })

@@ -21,6 +21,7 @@ import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
+import { answeredSummaryOf } from "../src/features/thread/AnsweredRequest.ts";
 import {
   ApprovalCardEvents,
   ApprovalCardNoDeps,
@@ -575,6 +576,28 @@ const answeredRows = (rows: ReadonlyArray<TimelineRow>) =>
       : []
   );
 
+const allowWords = (refusedReadOnly: boolean) =>
+  (["accept_once", "accept_for_thread", "accept_always"] as const).map(
+    (decision) => {
+      const summary = answeredSummaryOf(
+        toolGate(`tool.${decision}`, {
+          threadId: THREAD,
+          status: "answered",
+          answer: Option.some({
+            _tag: "tool_gate",
+            decision,
+            note: Option.none(),
+            refusedReadOnly,
+          }),
+          decider: Option.some({ _tag: "User", deviceId: Option.none() }),
+          requestedAt: askedAt(STARTED + 62_000),
+        }).approval
+      );
+
+      return [summary.answer, summary.outcome];
+    }
+  );
+
 describe("an answered request in the transcript", () => {
   const tomatoes = question("approval-tomatoes", {
     threadId: THREAD,
@@ -636,6 +659,7 @@ describe("an answered request in the transcript", () => {
         _tag: "tool_gate",
         decision: "decline",
         note: Option.some("Not that file"),
+        refusedReadOnly: false,
       }),
       decider: Option.some({ _tag: "User", deviceId: Option.none() }),
       requestedAt: askedAt(STARTED + 62_000),
@@ -668,6 +692,22 @@ describe("an answered request in the transcript", () => {
         by: Option.none(),
       },
     ]);
+  });
+
+  it("shows an allow given while the thread was read only as refused, not allowed", () => {
+    const refused = ["Refused because the thread was read only", "declined"];
+
+    assert.deepStrictEqual(
+      { readOnly: allowWords(true), writable: allowWords(false) },
+      {
+        readOnly: [refused, refused, refused],
+        writable: [
+          ["Allowed once", "accepted"],
+          ["Allowed for this thread", "accepted"],
+          ["Always allowed", "accepted"],
+        ],
+      }
+    );
   });
 
   it("leaves out a request older than every turn the transcript holds", () => {
@@ -810,6 +850,7 @@ describe("a gated tool call waiting for its approval", () => {
               _tag: "tool_gate",
               decision: "accept_once",
               note: Option.none(),
+              refusedReadOnly: false,
             }),
             decider: Option.some({ _tag: "User", deviceId: Option.none() }),
           }),

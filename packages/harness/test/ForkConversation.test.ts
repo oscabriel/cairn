@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+
 import { ConversationEntryId } from "@cairn/domain/aggregates/Thread";
 import type { ThreadId } from "@cairn/domain/Ids";
 import type { FauxResponseStep, Message } from "@earendil-works/pi-ai";
@@ -8,6 +11,8 @@ import { Effect, Option, Predicate } from "effect";
 import { durable } from "../src/pi/Durable.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import { readThreadBinding } from "../src/pi/ThreadDoc.ts";
+import { READ_ONLY_REFUSAL } from "../src/tools/ApprovalGate.ts";
+import { WRITE_FILE } from "../src/tools/CodingTools.ts";
 import {
   permissionsOf,
   runTurn,
@@ -15,6 +20,8 @@ import {
   startKit,
   textTurn,
   thread,
+  toolResultTexts,
+  toolTurn,
 } from "./PiTestKit.ts";
 import { testLimit } from "./TestKit.ts";
 
@@ -186,6 +193,73 @@ describe("a conversation forked through the harness port", () => {
             .map((entry) => entry.kind)
             .filter((kind) => kind !== "pi.system"),
           ["cairn.user", "pi.assistant"]
+        );
+      }).pipe(Effect.scoped),
+    FORK_LIMIT
+  );
+
+  it.effect.each([
+    {
+      name: "narrowed to read only",
+      forked: "full-access",
+      asked: "read-only",
+      written: false,
+    },
+    {
+      name: "widened from read only",
+      forked: "read-only",
+      asked: "full-access",
+      written: true,
+    },
+  ] as const)(
+    "runs a fork asked again after a restart under the permissions asked the second time, $name",
+    ({ forked, asked, written }) =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi, port } = yield* kit.current;
+        const parent = thread("thr_fork_mode_source");
+        const child = thread("thr_fork_mode_refresh");
+
+        yield* port.open(specOf(parent, kit.dir));
+        kit.faux.setResponses([textTurn("one")]);
+
+        const firstTurn = yield* runTurn(pi, parent, "req_1", "first");
+        const from = {
+          threadId: parent,
+          entryId: entryIdOf(lastEntryOf(firstTurn)),
+        };
+
+        yield* port.fork(
+          from,
+          specOf(child, kit.dir, permissionsOf(forked), "subagent")
+        );
+
+        const reopened = yield* kit.crashAndReopen;
+
+        yield* reopened.port.fork(
+          from,
+          specOf(child, kit.dir, permissionsOf(asked), "subagent")
+        );
+        kit.faux.setResponses([
+          toolTurn([[WRITE_FILE, { path: "forked.txt", content: "f" }]]),
+          textTurn("done"),
+        ]);
+
+        const entries = yield* runTurn(reopened.pi, child, "req_2", "write");
+
+        assert.deepStrictEqual(
+          {
+            permissions: yield* permissionsOfThread(reopened.pi, child),
+            refused: toolResultTexts(entries).map((text) =>
+              text.includes(READ_ONLY_REFUSAL)
+            ),
+            written: existsSync(path.join(kit.dir, "forked.txt")),
+          },
+          {
+            permissions: permissionsOf(asked),
+            refused: [!written],
+            written,
+          }
         );
       }).pipe(Effect.scoped),
     FORK_LIMIT

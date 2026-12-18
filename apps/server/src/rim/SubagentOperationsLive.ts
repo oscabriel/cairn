@@ -19,9 +19,12 @@ import {
 import type { ProjectState } from "@cairn/domain/aggregates/Project";
 import { Settings } from "@cairn/domain/aggregates/Settings";
 import {
+  InvalidModeCeiling,
+  readOnlySpawnProblem,
   RequestSubagentStop,
   SetModel,
   StopReason,
+  subagentModes,
   Thread,
   ThreadArchivedError,
   ThreadExists,
@@ -53,7 +56,13 @@ import type {
   SubagentStopDetails,
   SpawnStatus,
 } from "@cairn/domain/SubagentTools";
-import { BranchName, threadRoleOf } from "@cairn/domain/Types";
+import {
+  BranchName,
+  isModeWithin,
+  isReadOnlyMode,
+  READ_ONLY_MODE,
+  threadRoleOf,
+} from "@cairn/domain/Types";
 import type {
   ApprovalRoute,
   BudgetRequest,
@@ -94,6 +103,7 @@ import {
   NoParentThread,
   NotAQuestion,
   NotYourSubagent,
+  ReadOnlyCallerRefused,
   QuestionNotFound,
   QuestionNotYours,
   QuestionSettled,
@@ -445,6 +455,37 @@ export const SubagentOperationsLive = Layer.effect(
       return child.value;
     });
 
+    const readOnlyReach = Effect.fn("SubagentOperations.readOnlyReach")(
+      function* (
+        operation: SubagentOperation,
+        callerThreadId: ThreadId,
+        target: ThreadRecord,
+        targetId: ThreadId
+      ) {
+        const caller = recordOf(yield* threadState(callerThreadId));
+
+        if (Option.isNone(caller)) {
+          return yield* unavailable(
+            operation,
+            false
+          )(new ThreadNotFound({ threadId: callerThreadId }));
+        }
+
+        if (
+          isReadOnlyMode(caller.value.permissions.mode) &&
+          !isModeWithin(target.permissions.mode, READ_ONLY_MODE)
+        ) {
+          return yield* new ReadOnlyCallerRefused({
+            callerThreadId,
+            threadId: targetId,
+            mode: target.permissions.mode,
+          });
+        }
+
+        return target;
+      }
+    );
+
     const worktreeBase = (
       parentThreadId: ThreadId,
       root: Option.Option<string>
@@ -609,6 +650,29 @@ export const SubagentOperationsLive = Layer.effect(
           )
             ? yield* spawnDetails(request, "already_started")
             : yield* new ThreadExists({ threadId: request.childThreadId });
+        }
+
+        const modes = subagentModes(
+          parent.value.permissions.mode,
+          Option.getOrElse(request.mode, () => parent.value.permissions.mode)
+        );
+
+        if (!isModeWithin(modes.mode, modes.modeCeiling)) {
+          return yield* new InvalidModeCeiling({
+            reason: "above_ceiling",
+            mode: modes.mode,
+            ceiling: modes.modeCeiling,
+          });
+        }
+
+        const readOnly = readOnlySpawnProblem(
+          modes.mode,
+          request.workspace === "worktree" ? "GitWorktree" : "ProjectCheckout",
+          request.doneWhen
+        );
+
+        if (Option.isSome(readOnly)) {
+          return yield* readOnly.value;
         }
 
         if (Option.isSome(request.model)) {
@@ -850,6 +914,13 @@ export const SubagentOperationsLive = Layer.effect(
       if (child.archived) {
         return yield* new SubagentArchived({ threadId: request.childThreadId });
       }
+
+      yield* readOnlyReach(
+        "send",
+        request.callerThreadId,
+        child,
+        request.childThreadId
+      );
 
       const sent = (delivery: SubagentSendDetails["delivery"]) =>
         ({
@@ -1375,6 +1446,15 @@ export const SubagentOperationsLive = Layer.effect(
           return resultOf("read", before, target);
         }
 
+        if (command._tag === "Edit" || command._tag === "Promote") {
+          yield* readOnlyReach(
+            "queue",
+            request.callerThreadId,
+            child,
+            childThreadId
+          );
+        }
+
         const changed =
           target.value.owner === "parent"
             ? yield* changeQueued(child, childThreadId, target.value, command)
@@ -1435,9 +1515,8 @@ export const SubagentOperationsLive = Layer.effect(
         const asker = recordOf(yield* threadState(approval.threadId));
 
         if (
-          !Option.exists(asker, (thread) =>
-            Option.contains(parentOf(thread), callerThreadId)
-          )
+          Option.isNone(asker) ||
+          !Option.contains(parentOf(asker.value), callerThreadId)
         ) {
           return yield* new QuestionNotYours({
             approvalId,
@@ -1445,6 +1524,13 @@ export const SubagentOperationsLive = Layer.effect(
             callerThreadId,
           });
         }
+
+        yield* readOnlyReach(
+          "reply",
+          callerThreadId,
+          asker.value,
+          approval.threadId
+        );
 
         if (approval.status !== "pending") {
           return yield* new QuestionSettled({

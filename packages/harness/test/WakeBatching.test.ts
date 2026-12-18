@@ -1,4 +1,12 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  openSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import path from "node:path";
 
 import { RunId } from "@cairn/domain/Ids";
@@ -118,6 +126,38 @@ const EVIDENCE = "read-evidence";
 const writeEvidence = (dir: string) =>
   Effect.sync(() => {
     writeFileSync(path.join(dir, "evidence.txt"), EVIDENCE);
+  });
+
+const PIPE = "pipe.txt";
+
+const pipeIn = (dir: string) =>
+  Effect.sync(() => {
+    const fifo = path.join(dir, PIPE);
+
+    execFileSync("mkfifo", [fifo]);
+
+    return fifo;
+  });
+
+class NoReaderYet extends Schema.TaggedError<NoReaderYet>()(
+  "NoReaderYet",
+  {}
+) {}
+
+const WRITE_WITHOUT_WAITING = constants.O_WRONLY + constants.O_NONBLOCK;
+
+const writerOf = (fifo: string) =>
+  Effect.option(
+    Effect.try({
+      try: () => openSync(fifo, WRITE_WITHOUT_WAITING),
+      catch: () => new NoReaderYet(),
+    })
+  );
+
+const writeAndClose = (descriptor: number, text: string) =>
+  Effect.sync(() => {
+    writeSync(descriptor, text);
+    closeSync(descriptor);
   });
 
 interface HeldModel {
@@ -581,6 +621,73 @@ describe("settlement wakes", () => {
             requests: 3,
             answers: ["Hello back.", "Both read."],
             notesSeen: [[], [], children],
+            wakeCopies: [1, 1],
+          }
+        );
+      }).pipe(Effect.scoped),
+    WAKE_LIMIT
+  );
+
+  it.effect(
+    "stay out of every request of a read-only thread's turn, before its read and during it, then wake it once with each investigation's settlement",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit();
+        const { pi } = yield* kit.current;
+        const parent = thread("thr_batch_read_only");
+        const before = thread("thr_look_before");
+        const during = thread("thr_look_during");
+        const fifo = yield* pipeIn(kit.dir);
+        const model = heldModel(toolTurn([[READ_FILE, { path: PIPE }]]), [
+          textTurn("Hello back."),
+          textTurn("Both read."),
+        ]);
+
+        yield* pi.createConversation(
+          specOf(parent, kit.dir, permissionsOf("read-only"), "scratch")
+        );
+        kit.faux.setResponses(model.steps);
+
+        const turn = yield* submitUserTurn(
+          pi,
+          parent,
+          "req_user_read_only",
+          "hello"
+        );
+
+        yield* requestCount(model, 1);
+
+        const early = yield* pi.deliverNote(wakeOf(parent, before, "run_1"));
+
+        model.release();
+
+        const writer = yield* settle(writerOf(fifo), Option.isSome);
+        const late = yield* pi.deliverNote(wakeOf(parent, during, "run_1"));
+
+        yield* writeAndClose(Option.getOrThrow(writer), EVIDENCE);
+        yield* pi.awaitSubmission(Option.getOrThrow(turn.submissionId));
+        yield* Effect.forEach([early, late], (id) => pi.awaitSubmission(id));
+        yield* pi.waitForIdle(parent);
+
+        const entries = yield* pi.readEntries(parent);
+
+        assert.deepStrictEqual(
+          {
+            readResult: toolResultTexts(entries).some((text) =>
+              text.includes(EVIDENCE)
+            ),
+            requests: model.requests.length,
+            answers: answersOf(entries),
+            notesSeen: seenIn(model.requests, [before, during]),
+            wakeCopies: [before, during].map((child) =>
+              messagesNaming(model.requests[2] ?? [], child)
+            ),
+          },
+          {
+            readResult: true,
+            requests: 3,
+            answers: ["Hello back.", "Both read."],
+            notesSeen: [[], [], [before, during]],
             wakeCopies: [1, 1],
           }
         );

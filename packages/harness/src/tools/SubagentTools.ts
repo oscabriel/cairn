@@ -6,7 +6,9 @@ import type {
   CannotSpawnSubagent,
   InvalidBudget,
   InvalidModeCeiling,
+  InvalidReadOnlySpawn,
   ModelRequired,
+  ReadOnlySpawnReason,
   ThreadArchivedError,
   ThreadExists,
   ThreadNotFound,
@@ -460,6 +462,11 @@ export class QuestionWithUser extends Schema.TaggedError<QuestionWithUser>()(
   { approvalId: ApprovalId }
 ) {}
 
+export class ReadOnlyCallerRefused extends Schema.TaggedError<ReadOnlyCallerRefused>()(
+  "ReadOnlyCallerRefused",
+  { callerThreadId: ThreadId, threadId: ThreadId, mode: PermissionMode }
+) {}
+
 export class NoParentThread extends Schema.TaggedError<NoParentThread>()(
   "NoParentThread",
   { threadId: ThreadId }
@@ -495,6 +502,7 @@ export type SpawnSubagentError =
   | SlotAlreadyReserved
   | CannotSpawnSubagent
   | InvalidModeCeiling
+  | InvalidReadOnlySpawn
   | InvalidBudget
   | ModelRequired
   | CapacityFull
@@ -514,6 +522,7 @@ export type SendToSubagentError =
   | SubagentModelOnPeer
   | SubagentLevelUnsupported
   | CapacityFull
+  | ReadOnlyCallerRefused
   | SubagentsUnavailable;
 
 export type InspectSubagentError =
@@ -532,6 +541,7 @@ export type ReplyToQuestionError =
   | QuestionNotYours
   | QuestionSettled
   | QuestionWithUser
+  | ReadOnlyCallerRefused
   | SubagentsUnavailable;
 
 export type AskParentError = NoParentThread | SubagentsUnavailable;
@@ -541,6 +551,7 @@ export type QueueSubagentError =
   | NotYourSubagent
   | SubagentArchived
   | CapacityFull
+  | ReadOnlyCallerRefused
   | SubagentsUnavailable;
 
 export class SubagentOperations extends Context.Service<
@@ -721,7 +732,7 @@ export const SpawnArgs = Schema.Struct({
   mode: Schema.optionalKey(
     PermissionMode.annotate({
       description:
-        "Optional. The subagent's permission mode, no wider than this thread's. Omit it to use this thread's mode.",
+        'Optional. The subagent\'s permission mode, no wider than this thread\'s. Omit it to use this thread\'s mode. Pass "read-only" to start an investigation, which reads, searches and reports, edits nothing, runs no commands and stays read only for good; it takes workspace "project" and no done_when. Every subagent of a read-only thread is an investigation.',
     })
   ),
   done_when: Schema.optionalKey(
@@ -1120,6 +1131,19 @@ const WORKTREE_TEXT: Readonly<
     'A worktree starts from the commit the project\'s checkout is on, and the checkout has no commit yet. No subagent was started; use workspace "project", or ask the user.',
 };
 
+const READ_ONLY_SPAWN_TEXT: Readonly<Record<ReadOnlySpawnReason, string>> = {
+  worktree:
+    "An investigation, a subagent started read only or under a read-only thread, works in the project's checkout, because preparing a worktree runs the project's setup script. No subagent was started; omit workspace, or pass \"project\".",
+  done_when:
+    "An investigation, a subagent started read only or under a read-only thread, takes no done_when, because the check is a shell command. No subagent was started; omit done_when, and leave the check to a subagent in a wider mode.",
+};
+
+export const readOnlyCallerText = (
+  error: ReadOnlyCallerRefused,
+  outcome: string
+): string =>
+  `This thread is read only, so it cannot direct subagent ${error.threadId}, which runs in mode ${json(error.mode)} and could change the project. ${outcome} This thread can still list, read, stop and withdraw from it; ask the user to widen this thread's mode for work that changes the project.`;
+
 const OPERATION_WORDS: Readonly<Record<SubagentOperation, string>> = {
   spawn: "start the subagent",
   send: "send the message",
@@ -1323,7 +1347,8 @@ const askStatusOf = (answer: ApprovalAnswered): AskParentStatus => {
     }
     case "cancelled":
     case "accept_once":
-    case "accept_for_thread": {
+    case "accept_for_thread":
+    case "read_only": {
       return "cancelled";
     }
     default: {
@@ -1709,6 +1734,8 @@ export class SubagentTools extends Context.Service<
                     ),
                   SubagentWorktreeUnavailable: (error) =>
                     refuse(WORKTREE_TEXT[error.reason]),
+                  InvalidReadOnlySpawn: (error) =>
+                    refuse(READ_ONLY_SPAWN_TEXT[error.reason]),
                   SubagentsUnavailable: (error) =>
                     refuse(unavailableText(error)),
                 })
@@ -1808,6 +1835,8 @@ export class SubagentTools extends Context.Service<
                     ),
                   SubagentLevelUnsupported: (error) =>
                     refuse(sendLevelText(error)),
+                  ReadOnlyCallerRefused: (error) =>
+                    refuse(readOnlyCallerText(error, "Nothing was sent.")),
                   CapacityFull: (error) =>
                     refuse(
                       capacityText(
@@ -2008,6 +2037,8 @@ export class SubagentTools extends Context.Service<
                     refuse(
                       `Question ${error.approvalId} comes from ${error.threadId}, which is not one of this thread's subagents. Nothing was answered.`
                     ),
+                  ReadOnlyCallerRefused: (error) =>
+                    refuse(readOnlyCallerText(error, "Nothing was answered.")),
                   QuestionSettled: (error) =>
                     refuse(
                       error.status === "answered"
@@ -2091,6 +2122,13 @@ export class SubagentTools extends Context.Service<
                       capacityText(
                         error,
                         "the edited message was not sent and the old one stays queued"
+                      )
+                    ),
+                  ReadOnlyCallerRefused: (error) =>
+                    refuse(
+                      readOnlyCallerText(
+                        error,
+                        "The queued message was not changed."
                       )
                     ),
                   SubagentsUnavailable: (error) =>

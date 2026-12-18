@@ -235,7 +235,7 @@ describe("the composer footer at phone width", () => {
         .expect(Locator.attr("data-slot", "more-model"))
         .toHaveText("Sonnet 4.6")
         .expect(Locator.attr("data-slot", "mode-description"))
-        .toHaveCount(3)
+        .toHaveCount(4)
         .expect(Locator.attr("data-slot", "more-workspace"))
         .toHaveText("Project checkout");
     })

@@ -5,11 +5,9 @@ import { RequestLaunch, Thread } from "@cairn/domain/aggregates/Thread";
 import type { LaunchSpec, ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { asSystem } from "@cairn/domain/AsSystem";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { THREAD_LIST_TOOL } from "@cairn/domain/ThreadReadTools";
 import { BriefText, NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
-import {
-  THREAD_LIST_TOOL,
-  ThreadReader,
-} from "@cairn/harness/tools/ThreadReadTools";
+import { ThreadReader } from "@cairn/harness/tools/ThreadReadTools";
 import type { ThreadReadRequest } from "@cairn/harness/tools/ThreadReadTools";
 import { THREAD_READ_BUDGET } from "@cairn/harness/transcript/ThreadPages";
 import type { PageRequest } from "@cairn/harness/transcript/ThreadPages";

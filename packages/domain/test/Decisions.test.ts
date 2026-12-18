@@ -1199,6 +1199,7 @@ const gateAnswer = (decision: ToolGateDecision): ApprovalAnswer => ({
   _tag: "tool_gate",
   decision,
   note: noNote,
+  refusedReadOnly: false,
 });
 
 const autoLaunch = requestLaunch(

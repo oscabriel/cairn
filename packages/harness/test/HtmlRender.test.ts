@@ -9,7 +9,7 @@ import {
   htmlRenderOfDetails,
 } from "@cairn/domain/HtmlRender";
 import { ThreadId } from "@cairn/domain/Ids";
-import type { AttachmentRef } from "@cairn/domain/Types";
+import type { AttachmentRef, PermissionMode } from "@cairn/domain/Types";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { NodeServices } from "@effect/platform-node";
 import { assert, describe, it } from "@effect/vitest";
@@ -32,6 +32,7 @@ import {
 } from "../src/html/HtmlPage.ts";
 import { HtmlRender, HtmlRenderRegistrar } from "../src/html/HtmlRender.ts";
 import { isLocalAddress, publicAddressOf } from "../src/html/PublicProxy.ts";
+import type { AddressOf } from "../src/html/PublicProxy.ts";
 import {
   permissionsOf,
   runTurn,
@@ -381,6 +382,7 @@ describe.runIf(hasChromium)("headless render", () => {
           const capture = yield* render.preview({
             html: `<!doctype html><html><head></head><body><div style="height:300px;background:var(--chart-1)"></div><img src="http://127.0.0.1:${String(server.port)}/health.png" onerror="console.log('loopback blocked')" onload="console.log('loopback reached')"><script>console.warn('hello from the page'); window.addEventListener('load', () => { throw new Error('boom'); });</script></body></html>`,
             imageFolder: Option.some(cwd),
+            network: "public",
             width: Option.some(400),
             appearance: Option.some("light"),
           });
@@ -419,6 +421,7 @@ describe.runIf(hasChromium)("headless render", () => {
               6
             )}</div>`,
             imageFolder: Option.some(cwd),
+            network: "public",
             title: "  Grid  ",
             height: 5000,
             threadId: ThreadId.make("thr_render"),
@@ -506,5 +509,75 @@ describe("html tools", () => {
         assert.include(texts[1], "100vh");
       }).pipe(Effect.scoped),
     testLimit(40_000)
+  );
+});
+
+const STAND_IN_HOST = "public-host.example";
+
+const standInPublicHost: AddressOf = (host) =>
+  host === STAND_IN_HOST ? Effect.succeedSome("127.0.0.1") : Effect.succeedNone;
+
+describe.runIf(hasChromium)("page network by permission mode", () => {
+  it.effect(
+    "gives a read-only thread's previews and renders no network, while a writable thread's page reaches a public host",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* loopbackServer;
+        const kit = yield* startKit({
+          publicAddress: standInPublicHost,
+        });
+        const { pi } = yield* kit.current;
+        const origin = `http://${STAND_IN_HOST}:${String(host.port)}`;
+        const page = (who: string) =>
+          `<img src="${origin}/${who}/image"><iframe src="${origin}/${who}/frame"></iframe><script>fetch("${origin}/${who}/fetch").catch(() => {});</script>`;
+        const hitsBy = (who: string) =>
+          host.hits.filter((hit) => hit.startsWith(`/${who}/`)).toSorted();
+        const showPages = (who: string, mode: PermissionMode) =>
+          Effect.gen(function* () {
+            const threadId = thread(`thr_page_${who}`);
+
+            yield* pi.createConversation(
+              specOf(threadId, kit.dir, permissionsOf(mode), "scratch")
+            );
+            kit.faux.setResponses([
+              toolTurn([[HTML_PREVIEW_TOOL, { html: page(`${who}-preview`) }]]),
+              toolTurn([
+                [
+                  HTML_RENDER_TOOL,
+                  { html: page(`${who}-render`), title: "Page", height: 200 },
+                ],
+              ]),
+              textTurn("done"),
+            ]);
+
+            return toolResultTexts(
+              yield* runTurn(pi, threadId, `req_${who}`, "show me")
+            );
+          });
+
+        const readOnly = yield* showPages("readonly", "read-only");
+        const writable = yield* showPages("writable", "full-access");
+
+        assert.include(readOnly[0], "Rendered at");
+        assert.include(readOnly[1], "Shown to the reader");
+        assert.include(writable[0], "Rendered at");
+        assert.deepStrictEqual(
+          {
+            readOnlyPreview: hitsBy("readonly-preview"),
+            readOnlyRender: hitsBy("readonly-render"),
+            writablePreview: hitsBy("writable-preview"),
+          },
+          {
+            readOnlyPreview: [],
+            readOnlyRender: [],
+            writablePreview: [
+              "/writable-preview/fetch",
+              "/writable-preview/frame",
+              "/writable-preview/image",
+            ],
+          }
+        );
+      }).pipe(Effect.scoped),
+    testLimit(60_000)
   );
 });

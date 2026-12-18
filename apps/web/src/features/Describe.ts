@@ -322,6 +322,7 @@ export const spentText = (spent: Spent): string =>
     : `${moneyOf(spent.listMicros)} · ${tokensOf(spent.tokens)}`;
 
 const MODE_WORD: Readonly<Record<PermissionMode, string>> = {
+  "read-only": "Read only",
   "approval-required": "Ask first",
   "auto-accept-edits": "Accept edits",
   auto: "Auto",
@@ -331,6 +332,7 @@ const MODE_WORD: Readonly<Record<PermissionMode, string>> = {
 export const modeWord = (mode: PermissionMode): string => MODE_WORD[mode];
 
 export const PERMISSION_MODES: ReadonlyArray<PermissionMode> = [
+  "read-only",
   "approval-required",
   "auto-accept-edits",
   "auto",
@@ -341,6 +343,8 @@ export const PICKABLE_MODES: ReadonlyArray<PermissionMode> =
   PERMISSION_MODES.filter((mode) => mode !== "auto");
 
 const MODE_DESCRIPTION: Readonly<Record<PermissionMode, string>> = {
+  "read-only":
+    "Reads and searches run; edits, commands and other tools are refused, never asked.",
   "approval-required": "Reads run; edits, commands and other tools ask first.",
   "auto-accept-edits":
     "Reads and edits run; commands and other tools ask first.",

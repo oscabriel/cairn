@@ -30,6 +30,7 @@ const accepted = (
     _tag: "tool_gate",
     decision,
     note: Option.none(),
+    refusedReadOnly: false,
   },
 });
 

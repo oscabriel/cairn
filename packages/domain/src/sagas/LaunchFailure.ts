@@ -7,7 +7,7 @@ import {
   RecordRunState,
 } from "../aggregates/Thread.ts";
 import type { RunReport, Thread } from "../aggregates/Thread.ts";
-import type { ThreadId } from "../Ids.ts";
+import { ThreadId } from "../Ids.ts";
 import type { HarnessFailed, WorkspaceFailed } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
 import { DisplayText } from "../Types.ts";
@@ -25,7 +25,8 @@ export type LaunchFailureReason =
   | WorkspaceFailed["reason"]
   | HarnessFailed["operation"]
   | "model_unavailable"
-  | "peer_delegation_failed";
+  | "peer_delegation_failed"
+  | "read_only_worktree";
 
 export interface LaunchFailure {
   readonly reason: LaunchFailureReason;
@@ -60,6 +61,21 @@ export const workspaceLaunchFailure = (
     Option.some(WORKSPACE_FAILURE_TEXT[error.reason])
   ),
 });
+
+export class ReadOnlyWorktreeRefused extends Schema.TaggedError<ReadOnlyWorktreeRefused>()(
+  "ReadOnlyWorktreeRefused",
+  { threadId: ThreadId }
+) {}
+
+export const readOnlyWorktreeFailure: LaunchFailure = {
+  reason: "read_only_worktree",
+  errorClass: "unknown",
+  errorDetail: Option.some(
+    DisplayText.make(
+      "This subagent was made read only while it prepared, and a read-only subagent takes no worktree, because preparing one runs the project's setup script. No worktree was prepared. Start it again in the project's checkout, or in a wider mode for work that needs a worktree."
+    )
+  ),
+};
 
 export const harnessLaunchFailure = (error: HarnessFailed): LaunchFailure => ({
   reason: error.operation,

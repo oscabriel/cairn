@@ -415,12 +415,12 @@ describe("the permission menu", () => {
       })
         .expectDefaultPrevented()
         .expect(modeItems)
-        .toHaveCount(3)
+        .toHaveCount(4)
         .expect(descriptions)
-        .toHaveCount(3)
+        .toHaveCount(4)
         .expect(Locator.attr("data-slot", "permission-menu"))
         .toHaveText(
-          "Ask firstReads run; edits, commands and other tools ask first.Accept editsReads and edits run; commands and other tools ask first.Full accessEvery tool runs without asking."
+          "Read onlyReads and searches run; edits, commands and other tools are refused, never asked.Ask firstReads run; edits, commands and other tools ask first.Accept editsReads and edits run; commands and other tools ask first.Full accessEvery tool runs without asking."
         )
         .expect(Locator.attr("data-menu-item", "auto"))
         .toBeAbsent();
@@ -468,13 +468,89 @@ describe("the permission menu", () => {
           shift: true,
         })
         .expect(modeItems)
-        .toHaveCount(3)
+        .toHaveCount(4)
         .expect(Locator.attr("data-slot", "permission-menu"))
-        .toHaveText(/^AutoRuns as Accept edits.*Ask first.*Accept edits/u)
+        .toHaveText(
+          /^AutoRuns as Accept edits.*Read only.*Ask first.*Accept edits/u
+        )
         .expect(Locator.attr("data-menu-item", "auto"))
         .toHaveAttributes({ "aria-disabled": "true" })
         .expect(Locator.attr("data-menu-item", "full-access"))
         .toBeAbsent();
+    })
+  );
+
+  it.effect("makes a thread read only from the menu, and widens it again", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        ComposerNoDeps,
+        composerProps(targetOf("approval-required", false))
+      );
+      s.loaded("settings", viewOf(brainSettings()));
+
+      s.childEmit(
+        KitMenu,
+        `mode:${THREAD}`,
+        MenuEvents.Picked({ value: "read-only" })
+      ).expectExact(CairnUi.SetPermissions);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        input: {
+          threadId: THREAD,
+          permissions: { mode: "read-only", allow: [] },
+        },
+      });
+      s.resolve(CairnUi.SetPermissions, RECEIPT);
+
+      const narrowed = yield* HtmlScene.make(
+        ComposerNoDeps,
+        composerProps(targetOf("read-only", false))
+      );
+      narrowed.loaded("settings", viewOf(brainSettings()));
+
+      narrowed
+        .expect(Locator.attr("data-slot", "permission-mode"))
+        .toHaveAttributes({ "aria-label": "Permission mode: Read only" })
+        .childEmit(
+          KitMenu,
+          `mode:${THREAD}`,
+          MenuEvents.Picked({ value: "full-access" })
+        )
+        .expectExact(CairnUi.SetPermissions);
+
+      assert.deepStrictEqual(narrowed.pending[0]?.command.args, {
+        input: {
+          threadId: THREAD,
+          permissions: { mode: "full-access", allow: [] },
+        },
+      });
+      narrowed.resolve(CairnUi.SetPermissions, RECEIPT);
+    })
+  );
+
+  it.effect("offers an investigation only Read only", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(
+        ComposerNoDeps,
+        composerProps(targetOf("read-only", false, "read-only"))
+      );
+      s.loaded("settings", viewOf(brainSettings()));
+
+      s.expect(Locator.attr("data-slot", "permission-mode"))
+        .toHaveAttributes({ "aria-label": "Permission mode: Read only" })
+        .fireDocument("keydown", {
+          key: "A",
+          code: "KeyA",
+          ctrl: true,
+          shift: true,
+          editable: true,
+        })
+        .expect(modeItems)
+        .toHaveCount(1)
+        .expect(Locator.attr("data-slot", "permission-menu"))
+        .toHaveText(
+          "Read onlyReads and searches run; edits, commands and other tools are refused, never asked."
+        );
     })
   );
 });

@@ -45,6 +45,7 @@ import {
   pageTheme,
   viewportHeightUnitOf,
 } from "./HtmlPage.ts";
+import type { PageNetwork } from "./PublicProxy.ts";
 
 export class HtmlRenderError extends Schema.TaggedError<HtmlRenderError>()(
   "HtmlRenderError",
@@ -66,17 +67,21 @@ export interface PageSource {
   readonly imageFolder: Option.Option<string>;
 }
 
+export interface PageToShow extends PageSource {
+  readonly network: PageNetwork;
+}
+
 const outsideText = (source: PageSource): string =>
   Option.isSome(source.imageFolder)
     ? "which lies outside the thread's folder and the brain's attachments. Copy it into the thread's folder first."
     : "which is not one of the brain's attachments. A project thread's pages show only attached images; ask a subagent to build a page that needs a file from the project.";
 
-export interface PreviewRequest extends PageSource {
+export interface PreviewRequest extends PageToShow {
   readonly width: Option.Option<number>;
   readonly appearance: Option.Option<HtmlRenderAppearance>;
 }
 
-export interface RenderRequest extends PageSource {
+export interface RenderRequest extends PageToShow {
   readonly title: string;
   readonly height: number;
   readonly threadId: ThreadId;
@@ -273,18 +278,20 @@ export class HtmlRender extends Context.Service<
             fragment: measureFragment(
               Option.getOrElse(request.appearance, () => "dark" as const)
             ),
+            network: request.network,
           })
           .pipe(Effect.mapError(browserFailure));
 
         return { ...capture, width };
       });
 
-      const measured = (html: string) =>
+      const measured = (html: string, network: PageNetwork) =>
         browser
           .measure({
             html,
             widths: HTML_RENDER_MEASURE_WIDTHS,
             fragment: measureFragment("dark"),
+            network,
           })
           .pipe(
             Effect.map(
@@ -324,7 +331,10 @@ export class HtmlRender extends Context.Service<
         const id = AttachmentId.make(
           `att-${hexOf(yield* random.randomBytes(12))}`
         );
-        const [heights, measureFailure] = yield* measured(html);
+        const [heights, measureFailure] = yield* measured(
+          html,
+          request.network
+        );
         const stored = yield* store
           .receive(id, bytes.byteLength, Stream.make(bytes))
           .pipe(

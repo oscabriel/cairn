@@ -1,5 +1,10 @@
 import { ThreadId } from "@cairn/domain/Ids";
 import type { ProjectId } from "@cairn/domain/Ids";
+import {
+  THREAD_LIST_TOOL,
+  THREAD_READ_TOOL,
+  THREAD_SEARCH_TOOL,
+} from "@cairn/domain/ThreadReadTools";
 import { NonNegativeInt, PositiveInt } from "@cairn/domain/Types";
 import type {
   ModelSpec,
@@ -57,18 +62,6 @@ import {
 import { NO_ROLE_TEXT, UNBOUND_TEXT } from "./SubagentTools.ts";
 
 export const THREAD_READ_TOOLS_EXTENSION = "cairn.thread-read-tools";
-
-export const THREAD_LIST_TOOL = "thread_list";
-
-export const THREAD_READ_TOOL = "thread_read";
-
-export const THREAD_SEARCH_TOOL = "thread_search";
-
-export const THREAD_READ_TOOLS: ReadonlyArray<string> = [
-  THREAD_LIST_TOOL,
-  THREAD_READ_TOOL,
-  THREAD_SEARCH_TOOL,
-];
 
 export const THREAD_LIST_DEFAULT_LIMIT = 10;
 

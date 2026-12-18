@@ -9,6 +9,7 @@ import {
   HTML_RENDER_TOOL,
   HtmlRenderAppearance,
 } from "@cairn/domain/HtmlRender";
+import { isReadOnlyMode } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type {
   Extension,
@@ -31,6 +32,7 @@ import {
 import { LAYOUT_GUIDE, PAGE_RULES, THEME_GUIDE } from "../html/HtmlPage.ts";
 import { HtmlRender } from "../html/HtmlRender.ts";
 import type { HtmlRenderError } from "../html/HtmlRender.ts";
+import type { PageNetwork } from "../html/PublicProxy.ts";
 import { durableRunner } from "../pi/Durable.ts";
 import type { DurableRunner } from "../pi/Durable.ts";
 import { errorResult, toolScopeOf } from "./CodingTools.ts";
@@ -113,6 +115,9 @@ export const RENDER_DESCRIPTION = [
 
 const imageFolderOf = (scope: ToolCallScope): Option.Option<string> =>
   confinedToProject(scope) ? Option.none() : Option.some(scope.cwd);
+
+export const pageNetworkOf = (scope: ToolCallScope): PageNetwork =>
+  isReadOnlyMode(scope.mode) ? "none" : "public";
 
 const json = JSON.stringify;
 
@@ -221,6 +226,7 @@ export class HtmlRenderTools extends Context.Service<
             html.preview({
               html: args.html,
               imageFolder: imageFolderOf(scope),
+              network: pageNetworkOf(scope),
               width: Option.fromUndefinedOr(args.width),
               appearance: Option.fromUndefinedOr(args.appearance),
             }),
@@ -250,6 +256,7 @@ export class HtmlRenderTools extends Context.Service<
             const published = yield* html.publish({
               html: args.html,
               imageFolder: imageFolderOf(scope),
+              network: pageNetworkOf(scope),
               title: args.title,
               height: args.height,
               threadId: scope.threadId.value,

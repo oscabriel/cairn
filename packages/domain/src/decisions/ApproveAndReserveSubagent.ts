@@ -20,10 +20,13 @@ import {
 import { Settings } from "../aggregates/Settings.ts";
 import {
   InvalidModeCeiling,
+  InvalidReadOnlySpawn,
   LaunchRequested,
   launchRequested,
   liveThread,
   ModelRequired,
+  readOnlySpawnProblem,
+  subagentModes,
   Thread,
   ThreadArchivedError,
   ThreadExists,
@@ -31,13 +34,7 @@ import {
 } from "../aggregates/Thread.ts";
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { ApprovalId, BRAIN_KEY, ThreadId } from "../Ids.ts";
-import {
-  briefTextOf,
-  Budget,
-  clampPermissions,
-  Decider,
-  Note,
-} from "../Types.ts";
+import { briefTextOf, Budget, clampMode, Decider, Note } from "../Types.ts";
 
 export class ApproveAndReserveSubagent extends Domain.Command(
   "ApproveAndReserveSubagent",
@@ -62,13 +59,14 @@ export class ApproveAndReserveSubagent extends Domain.Command(
       CapacityFull,
       SlotAlreadyReserved,
       InvalidModeCeiling,
+      InvalidReadOnlySpawn,
       ModelRequired,
       Forbidden,
     ],
   },
   {
     description:
-      "Go on a subagent's brief: accept it, claim a live slot and launch the child under its parent with the brief's task as its first input, in one commit. The child runs on the brief's model, else its parent's, else the last used model, and is refused when there is none. The decider is the actor who answers.",
+      "Go on a subagent's brief: accept it, claim a live slot and launch the child under its parent with the brief's task as its first input, in one commit. The child runs on the brief's model, else its parent's, else the last used model, and is refused when there is none. A brief in read only, or under a read-only parent, starts a child whose ceiling is read only, and is refused with a worktree. The decider is the actor who answers.",
   }
 ) {}
 
@@ -166,6 +164,20 @@ export class ApproveAndReserveSubagentDecision extends Domain.Decision(
         return yield* slot;
       }
 
+      const modes = subagentModes(
+        parent.permissions.mode,
+        clampMode(brief.mode, parent.permissions.mode)
+      );
+      const readOnly = readOnlySpawnProblem(
+        modes.mode,
+        brief.workspace._tag,
+        Option.none()
+      );
+
+      if (Option.isSome(readOnly)) {
+        return yield* readOnly.value;
+      }
+
       const requested = launchRequested({
         projectId: parent.projectId,
         lineage: Option.some({
@@ -180,11 +192,8 @@ export class ApproveAndReserveSubagentDecision extends Domain.Decision(
         model,
         workspace: brief.workspace,
         origin: Option.none(),
-        modeCeiling: parent.permissions.mode,
-        permissions: clampPermissions(
-          { mode: brief.mode, allow: [] },
-          parent.permissions.mode
-        ),
+        modeCeiling: modes.modeCeiling,
+        permissions: { mode: modes.mode, allow: [] },
         budget: Option.getOrElse(command.budget, () => brief.budget),
         initialPrompt: briefTextOf(brief.task),
         doneWhen: Option.none(),

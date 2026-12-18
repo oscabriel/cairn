@@ -2620,6 +2620,7 @@ export const modeChoicesOf = (
       ];
 
 const MODE_ICON: Readonly<Record<PermissionMode, IconName>> = {
+  "read-only": "Eye",
   "approval-required": "Lock",
   "auto-accept-edits": "PenLine",
   auto: "ShieldCheck",

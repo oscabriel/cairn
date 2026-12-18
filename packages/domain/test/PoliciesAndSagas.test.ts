@@ -848,7 +848,12 @@ describe(SettleSubagent, () => {
 const answeredGate = new ApprovalAnswered({
   threadId: T1,
   kind: "tool_gate",
-  answer: { _tag: "tool_gate", decision: "decline", note: Option.none() },
+  answer: {
+    _tag: "tool_gate",
+    decision: "decline",
+    note: Option.none(),
+    refusedReadOnly: false,
+  },
   decider: userDecider,
 });
 

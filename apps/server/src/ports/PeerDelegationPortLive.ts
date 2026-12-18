@@ -10,14 +10,18 @@ import type {
   DoneWhenCheck,
   InteractionChoice,
   PeerLaunch,
+  PermissionsChoice,
 } from "@cairn/domain/Ports";
 import type { SubagentStopPolicy } from "@cairn/domain/Types";
 import {
+  Cause,
   Context,
   Effect,
   FileSystem,
+  Latch,
   Layer,
   Option,
+  Predicate,
   Ref,
   Schema,
 } from "effect";
@@ -152,6 +156,11 @@ const fromLink =
   (error: PeerLinkError) =>
     failedOn(Option.some(brainId), threadId, operation)(error.retryable);
 
+const peerMayTakeItLater = (cause: Cause.Cause<unknown>): boolean =>
+  Option.exists(Cause.findErrorOption(cause), (failure) =>
+    Predicate.isTagged(failure, "RpcClientError")
+  );
+
 const withPeerApi = <A, E>(
   target: PeerTarget,
   use: (
@@ -170,10 +179,14 @@ export const PeerDelegationPortLive = Layer.effect(
     const link = yield* PeerLink;
     const placements = yield* PeerPlacements;
 
+    const launching = yield* Ref.make<ReadonlyMap<ThreadId, Latch.Latch>>(
+      new Map()
+    );
+
     const placementOf = (threadId: ThreadId) =>
       placements.placementOf(threadId);
 
-    const launch = Effect.fn("PeerDelegationPort.launch")(function* (
+    const delegate = Effect.fn("PeerDelegationPort.delegate")(function* (
       request: PeerLaunch
     ) {
       const failed = failedOn(
@@ -227,6 +240,43 @@ export const PeerDelegationPortLive = Layer.effect(
       );
     });
 
+    const launch = Effect.fn("PeerDelegationPort.launch")(function* (
+      request: PeerLaunch
+    ) {
+      return yield* Effect.acquireUseRelease(
+        Latch.make(false).pipe(
+          Effect.tap((settled) =>
+            Ref.update(
+              launching,
+              (current) => new Map([...current, [request.threadId, settled]])
+            )
+          )
+        ),
+        () => delegate(request),
+        (settled) =>
+          Ref.update(
+            launching,
+            (current) =>
+              new Map(
+                [...current].filter(
+                  ([threadId, found]) =>
+                    threadId !== request.threadId || found !== settled
+                )
+              )
+          ).pipe(Effect.andThen(settled.open))
+      );
+    });
+
+    const launchSettled = Effect.fn("PeerDelegationPort.launchSettled")(
+      function* (threadId: ThreadId) {
+        const inFlight = (yield* Ref.get(launching)).get(threadId);
+
+        if (inFlight !== undefined) {
+          yield* inFlight.await;
+        }
+      }
+    );
+
     const stop = Effect.fn("PeerDelegationPort.stop")(function* (
       brainId: BrainId,
       threadId: ThreadId,
@@ -279,6 +329,36 @@ export const PeerDelegationPortLive = Layer.effect(
       );
     });
 
+    const setPermissions = Effect.fn("PeerDelegationPort.setPermissions")(
+      function* (brainId: BrainId, choice: PermissionsChoice) {
+        yield* launchSettled(choice.threadId);
+
+        const target = yield* link
+          .target(brainId)
+          .pipe(
+            Effect.mapError(fromLink(brainId, choice.threadId, "permissions"))
+          );
+
+        yield* withPeerApi(target, (api) =>
+          Effect.asVoid(api.SetPermissions(choice))
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("peer permissions change failed", cause).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  failedOn(
+                    Option.some(brainId),
+                    choice.threadId,
+                    "permissions"
+                  )(peerMayTakeItLater(cause))
+                )
+              )
+            )
+          )
+        );
+      }
+    );
+
     const settle = Effect.fn("PeerDelegationPort.settle")(function* (
       settlement: PeerSettlement
     ) {
@@ -317,6 +397,7 @@ export const PeerDelegationPortLive = Layer.effect(
       launch,
       stop,
       setInteractionMode,
+      setPermissions,
       settle,
     });
   })

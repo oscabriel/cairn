@@ -2,6 +2,12 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import {
+  THREAD_LIST_TOOL,
+  THREAD_READ_TOOL,
+  THREAD_READ_TOOLS,
+  THREAD_SEARCH_TOOL,
+} from "@cairn/domain/ThreadReadTools";
 import { ModelSpec, Title } from "@cairn/domain/Types";
 import type { ThreadRole } from "@cairn/domain/Types";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -32,11 +38,7 @@ import { hiddenToolsOf } from "../src/tools/RoleGate.ts";
 import {
   pageRequestOf,
   readingText,
-  THREAD_LIST_TOOL,
   THREAD_READ_REFUSED_TEXT,
-  THREAD_READ_TOOL,
-  THREAD_READ_TOOLS,
-  THREAD_SEARCH_TOOL,
   ThreadReadArgs,
   ThreadReader,
   ThreadReadTools,

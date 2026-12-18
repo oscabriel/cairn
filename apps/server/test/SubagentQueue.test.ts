@@ -6,6 +6,7 @@ import {
   RecordRunState,
   RequestLaunch,
   RequestStop,
+  SetPermissions,
   Thread,
 } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
@@ -15,7 +16,7 @@ import { RequestId } from "@cairn/domain/Ports";
 import type { TurnInputKind } from "@cairn/domain/Ports";
 import type { SubagentSendMode } from "@cairn/domain/SubagentTools";
 import { BriefText, NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
-import type { Workspace } from "@cairn/domain/Types";
+import type { PermissionMode, Workspace } from "@cairn/domain/Types";
 import { PiDurableError } from "@cairn/harness/pi/Durable";
 import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
@@ -342,7 +343,8 @@ const childText = (world: World) =>
     .pipe(Effect.map((entries) => JSON.stringify(entries)));
 
 const workingChildWorld = Effect.fnUntraced(function* (
-  wrap: HarnessWrap = (pi) => pi
+  wrap: HarnessWrap = (pi) => pi,
+  mode: Option.Option<PermissionMode> = Option.none()
 ) {
   const world = yield* boot(wrap);
   const held = gate();
@@ -359,7 +361,7 @@ const workingChildWorld = Effect.fnUntraced(function* (
     task: BriefText.make(BRIEF),
     model: Option.none(),
     workspace: "project",
-    mode: Option.none(),
+    mode,
     budget: Option.none(),
     doneWhen: Option.none(),
   });
@@ -380,6 +382,31 @@ const workingChildWorld = Effect.fnUntraced(function* (
 
   return { world, held };
 });
+
+const makeParentReadOnly = (world: World) =>
+  world.access.run(
+    Effect.gen(function* () {
+      const threads = yield* Thread;
+
+      yield* threads
+        .send(
+          new SetPermissions({
+            threadId: PARENT,
+            permissions: { mode: "read-only", allow: [] },
+          })
+        )
+        .pipe(asSystem("test"));
+    })
+  );
+
+const failedTags = <A, E extends { readonly _tag: string }>(
+  exit: Exit.Exit<A, E>
+): ReadonlyArray<string> =>
+  Exit.isFailure(exit)
+    ? exit.cause.reasons.flatMap((reason) =>
+        reason._tag === "Fail" ? [reason.error._tag] : []
+      )
+    : [];
 
 describe("SubagentOperationsLive.queue", () => {
   it.live(
@@ -769,4 +796,90 @@ describe("SubagentOperationsLive.queue", () => {
       queuedOwnerOf({ ...row, from: "user" }, Option.some("subagent-send:k")),
     ]).toStrictEqual(["note", "brain", "parent", "user"]);
   });
+
+  it.live(
+    "refuses a read-only parent's edit or promotion of a wider child's message, and still lets it read or withdraw one",
+    () =>
+      Effect.gen(function* () {
+        const { world, held } = yield* workingChildWorld();
+
+        yield* sendAsParent(world, "a", "Check the parser too.");
+        yield* sendAsParent(world, "b", "Then check the tests.");
+
+        const listed = yield* queueAs(world, { _tag: "List" });
+        const first = itemOf(listed.queue, "Check the parser too.");
+        const second = itemOf(listed.queue, "Then check the tests.");
+
+        yield* makeParentReadOnly(world);
+
+        const edit = yield* Effect.exit(
+          queueAs(world, {
+            _tag: "Edit",
+            item: second,
+            text: BriefText.make("Rewrite the parser."),
+            requestId: RequestId.make("subagent-send:edit-read-only"),
+          })
+        );
+        const promote = yield* Effect.exit(
+          queueAs(world, { _tag: "Promote", item: second })
+        );
+        const read = yield* queueAs(world, { _tag: "Read", item: second });
+        const withdrawn = yield* queueAs(world, {
+          _tag: "Withdraw",
+          item: first,
+        });
+
+        yield* held.release;
+
+        expect({
+          edit: failedTags(edit),
+          promote: failedTags(promote),
+          read: read.outcome,
+          withdrawn: [withdrawn.outcome, shown(withdrawn.queue)],
+        }).toStrictEqual({
+          edit: ["ReadOnlyCallerRefused"],
+          promote: ["ReadOnlyCallerRefused"],
+          read: "read",
+          withdrawn: ["withdrawn", ["parent/followUp: Then check the tests."]],
+        });
+      }).pipe(Effect.scoped),
+    QUEUE_LIMIT
+  );
+
+  it.live(
+    "lets a read-only parent edit and promote a message queued for its investigation",
+    () =>
+      Effect.gen(function* () {
+        const { world, held } = yield* workingChildWorld(
+          (pi) => pi,
+          Option.some("read-only")
+        );
+
+        yield* sendAsParent(world, "a", "Check the parser too.");
+        yield* makeParentReadOnly(world);
+
+        const listed = yield* queueAs(world, { _tag: "List" });
+        const edited = yield* queueAs(world, {
+          _tag: "Edit",
+          item: itemOf(listed.queue, "Check the parser too."),
+          text: BriefText.make("Check the lexer instead."),
+          requestId: RequestId.make("subagent-send:edit-investigation"),
+        });
+        const promoted = yield* queueAs(world, {
+          _tag: "Promote",
+          item: Option.getOrThrow(edited.newItem),
+        });
+
+        yield* held.release;
+
+        expect({
+          edited: [edited.outcome, shown(edited.queue)],
+          promoted: [promoted.outcome, shown(promoted.queue)],
+        }).toStrictEqual({
+          edited: ["edited", ["parent/followUp: Check the lexer instead."]],
+          promoted: ["promoted", ["parent/steer: Check the lexer instead."]],
+        });
+      }).pipe(Effect.scoped),
+    QUEUE_LIMIT
+  );
 });

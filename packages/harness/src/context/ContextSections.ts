@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { isReadOnlyMode } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { Extension, PromptInput } from "@earendil-works/pi-durable";
 import { defineExtension, LiveDoc, section } from "@earendil-works/pi-durable";
@@ -15,7 +16,12 @@ import {
   PROJECT_CONFIG_DIR,
 } from "./PiResources.ts";
 import { refusedPhrases } from "./PromptSafety.ts";
-import { ROLE_SECTION, rolePromptOf } from "./RolePrompt.ts";
+import {
+  READ_ONLY_SECTION,
+  readOnlyPromptText,
+  ROLE_SECTION,
+  rolePromptOf,
+} from "./RolePrompt.ts";
 
 export const CONTEXT_EXTENSION = "cairn.context";
 
@@ -418,6 +424,21 @@ const roleTextOf = async (
     )
   );
 
+const readOnlyTextOf = async (
+  input: PromptInput,
+  context: ChordContext
+): Promise<string | undefined> => {
+  const binding = await readThreadBinding(
+    input.read,
+    input.conversationId,
+    context
+  );
+
+  return isReadOnlyMode(binding.permissions.mode)
+    ? readOnlyPromptText(binding.role)
+    : undefined;
+};
+
 const runKeyOf = async (
   input: PromptInput,
   context: ChordContext
@@ -552,6 +573,7 @@ export const contextExtension: Effect.Effect<
     sections: [
       sectionOf(PREAMBLE_SECTION, (context) => context.preamble, false),
       section(ROLE_SECTION, roleTextOf),
+      section(READ_ONLY_SECTION, readOnlyTextOf),
       sectionOf(ADDENDUM_SECTION, (context) => context.addendum),
       sectionOf(PROJECT_CONTEXT_SECTION, (context) => context.projectContext),
       section(

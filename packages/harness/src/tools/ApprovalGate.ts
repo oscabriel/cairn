@@ -4,8 +4,10 @@ import type {
   ApprovalSignalOutcome,
   ApprovalSignalRequest,
 } from "@cairn/domain/Ports";
+import { ASK_USER_TOOL, REPORT_TOOL } from "@cairn/domain/SubagentTools";
 import {
   DisplayText,
+  isReadOnlyMode,
   LaunchDecision,
   RichQuestions,
   SecretLabel,
@@ -42,7 +44,7 @@ import { readThreadBinding, ThreadDoc } from "../pi/ThreadDoc.ts";
 import { CodingTools, errorResult } from "./CodingTools.ts";
 import { jsonSchemaOf } from "./SchemaParams.ts";
 import {
-  callNeedsApproval,
+  gateOutcome,
   PLAN_REFUSED_TOOLS,
   planModeRefuses,
   ToolAction,
@@ -54,6 +56,8 @@ export const APPROVAL_GATE_EXTENSION = "cairn.approval-gate";
 export const GATE_DECISION_MEMO = "cairn.gate";
 
 export const GATE_REQUESTED_MEMO = "cairn.gate.requested";
+
+export const GATE_ACCEPTED_MODE_MEMO = "cairn.gate.accepted-mode";
 
 export const EFFECT_MEMO = "cairn.effect";
 
@@ -75,9 +79,12 @@ export const GateDecision = Schema.Literals([
 
 export type GateDecision = typeof GateDecision.Type;
 
+export const READ_ONLY_ANSWER = "read_only";
+
 export const AnsweredDecision = Schema.Literals([
   ...GateDecision.literals,
   "answer",
+  READ_ONLY_ANSWER,
 ]);
 
 export type AnsweredDecision = typeof AnsweredDecision.Type;
@@ -218,6 +225,29 @@ export const PLAN_MODE_TEXT = (
 ) =>
   `This thread is in plan mode, so ${summary} did not run. ${planModeScope(role)} Finish your turn by calling ${PROPOSE_PLAN_TOOL} with your plan, which shows it to the user with Implement. They press Implement, or switch plan mode off, when they want it carried out.`;
 
+const READ_ONLY_WAY_ON: Readonly<Record<ThreadRole, string>> = {
+  project: `Its subagents start read only too. When the work must change the project, ask the user with ${ASK_USER_TOOL} to widen this thread's mode.`,
+  scratch:
+    "When the work must change something, ask the user to widen this thread's mode.",
+  subagent: `Report what you found with ${REPORT_TOOL}; your parent starts a new subagent in a wider mode for work that changes the project.`,
+  workflow_node: `Report what you found with ${REPORT_TOOL}; the workflow's thread decides what changes the project.`,
+  judge: "Give your verdict from what you can read.",
+};
+
+const readOnlyWayOn = (role: Option.Option<ThreadRole>): string =>
+  Option.match(role, {
+    onNone: () => READ_ONLY_WAY_ON.scratch,
+    onSome: (found) => READ_ONLY_WAY_ON[found],
+  });
+
+export const READ_ONLY_REFUSAL = "This thread is read only";
+
+export const READ_ONLY_TEXT = (
+  summary: string,
+  role: Option.Option<ThreadRole>
+) =>
+  `${READ_ONLY_REFUSAL}, so ${summary} did not run. A read-only thread changes nothing: it edits no files, runs no commands and calls no Executor tools or other tools that act, and nobody is asked to allow them. ${readOnlyWayOn(role)}`;
+
 export const CUT_OFF_TEXT = (toolName: string) =>
   `${toolName} was cut off after it started and is not run again: it may have taken effect. Check the current state with a read before running anything again.`;
 
@@ -233,7 +263,10 @@ type GateResult =
     };
 
 const VERDICTS: Readonly<
-  Record<AnsweredDecision, (summary: string) => Option.Option<string>>
+  Record<
+    AnsweredDecision,
+    (summary: string, role: Option.Option<ThreadRole>) => Option.Option<string>
+  >
 > = {
   accept_once: () => Option.none(),
   accept_for_thread: () => Option.none(),
@@ -241,6 +274,7 @@ const VERDICTS: Readonly<
   expired: (summary) => Option.some(EXPIRED_TEXT(summary)),
   cancelled: (summary) => Option.some(CANCELLED_TEXT(summary)),
   answer: (summary) => Option.some(CANCELLED_TEXT(summary)),
+  read_only: (summary, role) => Option.some(READ_ONLY_TEXT(summary, role)),
 };
 
 const cut = (text: string, max: number): string =>
@@ -249,34 +283,82 @@ const cut = (text: string, max: number): string =>
 const summaryText = (spec: GatedToolSpec, args: unknown): string =>
   cut(spec.summarize(args), 4000);
 
-const gateDecisionOf = (planned: boolean, asks: boolean): string => {
+const READ_ONLY_DECISION = "read_only";
+
+const PLAN_DECISION = "plan";
+
+const ALLOWED_DECISION = "allowed";
+
+const ASK_DECISION = "ask";
+
+const gateDecisionOf = (planned: boolean, asks: boolean) => {
   if (planned) {
-    return "plan";
+    return PLAN_DECISION;
   }
 
-  return asks ? "ask" : "allowed";
+  return asks ? ASK_DECISION : ALLOWED_DECISION;
 };
 
-const gatePlanOnly = async (
+const decidedBlock = (
+  gate: string,
+  summary: string,
+  role: Option.Option<ThreadRole>
+): GateResult => {
+  if (gate === READ_ONLY_DECISION) {
+    return { block: READ_ONLY_TEXT(summary, role) };
+  }
+
+  return gate === PLAN_DECISION
+    ? { block: PLAN_MODE_TEXT(summary, role) }
+    : undefined;
+};
+
+const gateUngated = async (
   call: ToolHookCall,
   api: HookApi,
   context: ChordContext
 ): Promise<GateResult> => {
   const binding = await readThreadBinding(api, api.conversationId, context);
-  const refused = planModeRefuses(
-    binding.interaction,
-    call.name,
-    Option.none()
-  );
+
+  if (
+    gateOutcome(binding.permissions, call.name, Option.none()) === "refused"
+  ) {
+    return { block: READ_ONLY_TEXT(call.name, binding.role) };
+  }
+
+  if (!PLAN_REFUSED_TOOLS.includes(call.name)) {
+    return undefined;
+  }
+
   const gate = await api.memo(
     GATE_DECISION_MEMO,
-    refused ? "plan" : "allowed",
+    planModeRefuses(binding.interaction, call.name, Option.none())
+      ? PLAN_DECISION
+      : ALLOWED_DECISION,
     context
   );
 
-  return gate === "plan"
-    ? { block: PLAN_MODE_TEXT(call.name, binding.role) }
-    : undefined;
+  return decidedBlock(gate, call.name, binding.role);
+};
+
+const acceptedModeCheck = async (
+  summary: string,
+  api: HookApi,
+  context: ChordContext
+): Promise<GateResult> => {
+  const stored = await api.memo<string>(GATE_ACCEPTED_MODE_MEMO, context);
+  const binding = await readThreadBinding(api, api.conversationId, context);
+  const gate =
+    stored ??
+    (await api.memo(
+      GATE_ACCEPTED_MODE_MEMO,
+      isReadOnlyMode(binding.permissions.mode)
+        ? READ_ONLY_DECISION
+        : ALLOWED_DECISION,
+      context
+    ));
+
+  return decidedBlock(gate, summary, binding.role);
 };
 
 const gateCall = async (
@@ -290,9 +372,7 @@ const gateCall = async (
   const spec = resolve(call.name);
 
   if (Option.isNone(spec)) {
-    return PLAN_REFUSED_TOOLS.includes(call.name)
-      ? await gatePlanOnly(call, api, context)
-      : undefined;
+    return await gateUngated(call, api, context);
   }
 
   const summary = summaryText(spec.value, call.arguments);
@@ -308,47 +388,54 @@ const gateCall = async (
       return { block: EXPIRED_TEXT(summary) };
     }
 
-    return Option.match(decodeAnswered(answer.value), {
-      onNone: () => ({ block: CANCELLED_TEXT(summary) }),
-      onSome: (decoded) =>
-        Option.getOrUndefined(
-          Option.map(VERDICTS[decoded.decision](summary), (block) => ({
-            block,
-          }))
-        ),
-    });
+    const decoded = decodeAnswered(answer.value);
+
+    if (Option.isNone(decoded)) {
+      return { block: CANCELLED_TEXT(summary) };
+    }
+
+    const answered = await readThreadBinding(api, api.conversationId, context);
+    const verdict = VERDICTS[decoded.value.decision](summary, answered.role);
+
+    return Option.isSome(verdict)
+      ? { block: verdict.value }
+      : await acceptedModeCheck(summary, api, context);
   }
 
   const binding = await readThreadBinding(api, api.conversationId, context);
+  const outcome = gateOutcome(
+    binding.permissions,
+    call.name,
+    Option.some(spec.value.action)
+  );
+  const requested = await api.memo<string>(GATE_REQUESTED_MEMO, context);
+
+  if (outcome === "refused" && requested === undefined) {
+    return { block: READ_ONLY_TEXT(summary, binding.role) };
+  }
+
   const planned = planModeRefuses(
     binding.interaction,
     call.name,
     Option.some(spec.value.action)
   );
-  const asks = callNeedsApproval(
-    binding.permissions,
-    call.name,
-    spec.value.action
-  );
   const gate = await api.memo(
     GATE_DECISION_MEMO,
-    gateDecisionOf(planned, asks),
+    gateDecisionOf(planned, outcome === "ask"),
     context
   );
 
-  if (gate === "allowed") {
+  if (gate === ALLOWED_DECISION) {
     return undefined;
   }
 
-  if (gate === "plan") {
-    return { block: PLAN_MODE_TEXT(summary, binding.role) };
+  if (gate !== ASK_DECISION) {
+    return decidedBlock(gate, summary, binding.role);
   }
 
   if (Option.isNone(binding.threadId)) {
     return { block: UNBOUND_TEXT(call.name) };
   }
-
-  const requested = await api.memo<string>(GATE_REQUESTED_MEMO, context);
 
   if (requested === undefined) {
     await runner.run(
@@ -471,7 +558,9 @@ export const signalValueOf = (
   switch (signal.answer._tag) {
     case "tool_gate": {
       return Option.some({
-        decision: decisionForThread(signal.answer.decision),
+        decision: signal.answer.refusedReadOnly
+          ? READ_ONLY_ANSWER
+          : decisionForThread(signal.answer.decision),
         note: Option.getOrNull(signal.answer.note),
       });
     }

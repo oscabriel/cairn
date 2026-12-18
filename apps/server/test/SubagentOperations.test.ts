@@ -20,6 +20,7 @@ import {
   RecordRunState,
   RequestLaunch,
   RequestStop,
+  SetPermissions,
   Thread,
   UnarchiveThread,
 } from "@cairn/domain/aggregates/Thread";
@@ -38,6 +39,7 @@ import { SUBAGENT_SPAWN_TOOL } from "@cairn/domain/SubagentTools";
 import {
   BriefText,
   DisplayText,
+  DoneWhenCommand,
   ModelSpec,
   NO_LIMIT_BUDGET,
   Title,
@@ -1577,6 +1579,338 @@ describe("the boot pass over thread roles", () => {
           role: Option.some("project"),
           projectTitle: Option.some(`Project ${PROJECT}`),
           after: { callable: [], offered: [] },
+        });
+      }).pipe(Effect.scoped),
+    OPS_LIMIT
+  );
+});
+
+const INVESTIGATION = ThreadId.make("subagent-ops-investigation");
+
+const setMode = (world: World, threadId: ThreadId, mode: PermissionMode) =>
+  world.access.run(
+    Effect.gen(function* () {
+      const threads = yield* Thread;
+
+      yield* threads
+        .send(
+          new SetPermissions({ threadId, permissions: { mode, allow: [] } })
+        )
+        .pipe(asSystem("test"));
+    })
+  );
+
+const permissionsOf = (world: World, threadId: ThreadId) =>
+  Effect.gen(function* () {
+    const conversationId = yield* world.pi.conversationOf(threadId);
+    const binding = yield* durable(
+      "read-permissions",
+      async (context) =>
+        await readThreadBinding(world.pi.harness, conversationId, context)
+    );
+
+    return binding.permissions;
+  });
+
+const readOnlyPermissions = { mode: "read-only", allow: [] };
+
+const GHOST = ThreadId.make("t-ops-ghost");
+const ORPHAN = ThreadId.make("subagent-ops-orphan");
+
+const launchOrphan = (world: World) =>
+  world.access.run(
+    Effect.gen(function* () {
+      const threads = yield* Thread;
+
+      yield* threads
+        .send(
+          new RequestLaunch({
+            threadId: ORPHAN,
+            projectId: PROJECT,
+            lineage: Option.some({
+              parentThreadId: GHOST,
+              rootThreadId: GHOST,
+              relation: "subagent",
+            }),
+            launch: {
+              title: Option.some(Title.make("Orphan")),
+              model: Option.some(FAUX_MODEL),
+              workspace: projectCheckout,
+              modeCeiling: "full-access",
+              permissions: { mode: "full-access", allow: [] },
+              budget: NO_LIMIT_BUDGET,
+            },
+            initialPrompt: Option.none(),
+            doneWhen: Option.none(),
+          })
+        )
+        .pipe(asSystem("test"));
+    })
+  );
+
+describe("a read-only parent and its investigations", () => {
+  it.live(
+    "refuses an investigation a worktree or a done-when command before looking for a repository, and starts nothing",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* projectWorld();
+
+        yield* respond(world, plenty());
+        yield* markWorking(world, PARENT);
+
+        const worktree = yield* Effect.exit(
+          world.ops.spawn(
+            spawnRequest({
+              mode: Option.some("read-only"),
+              workspace: "worktree",
+            })
+          )
+        );
+        const doneWhen = yield* Effect.exit(
+          world.ops.spawn(
+            spawnRequest({
+              mode: Option.some("read-only"),
+              doneWhen: Option.some(DoneWhenCommand.make("pnpm test")),
+            })
+          )
+        );
+
+        yield* setMode(world, PARENT, "read-only");
+
+        const inherited = yield* Effect.exit(
+          world.ops.spawn(spawnRequest({ workspace: "worktree" }))
+        );
+        const child = yield* threadOf(world, CHILD);
+
+        expect({
+          worktree: errorOf(worktree),
+          doneWhen: errorOf(doneWhen),
+          inherited: errorOf(inherited),
+          child: Option.isSome(child),
+        }).toMatchObject({
+          worktree: { _tag: "InvalidReadOnlySpawn", reason: "worktree" },
+          doneWhen: { _tag: "InvalidReadOnlySpawn", reason: "done_when" },
+          inherited: { _tag: "InvalidReadOnlySpawn", reason: "worktree" },
+          child: false,
+        });
+      }).pipe(Effect.scoped),
+    OPS_LIMIT
+  );
+
+  it.live(
+    "refuses a wider investigation from a read-only parent before looking for a repository",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* projectWorld();
+
+        yield* respond(world, plenty());
+        yield* markWorking(world, PARENT);
+        yield* setMode(world, PARENT, "read-only");
+
+        const wider = yield* Effect.exit(
+          world.ops.spawn(
+            spawnRequest({ mode: Option.some("auto"), workspace: "worktree" })
+          )
+        );
+        const child = yield* threadOf(world, CHILD);
+
+        expect({
+          wider: errorOf(wider),
+          child: Option.isSome(child),
+        }).toMatchObject({
+          wider: {
+            _tag: "InvalidModeCeiling",
+            reason: "above_ceiling",
+            mode: "auto",
+            ceiling: "read-only",
+          },
+          child: false,
+        });
+      }).pipe(Effect.scoped),
+    OPS_LIMIT
+  );
+
+  it.live(
+    "refuses a message from a caller whose thread cannot be found",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* projectWorld();
+
+        yield* respond(world, plenty());
+        yield* launchOrphan(world);
+        yield* opened(world, ORPHAN);
+        yield* resting(world, ORPHAN);
+
+        const sent = yield* Effect.exit(
+          world.ops.send({
+            callerThreadId: GHOST,
+            childThreadId: ORPHAN,
+            requestId: RequestId.make("subagent-send:ghost"),
+            message: BriefText.make("Look at LICENSE too."),
+            mode: "follow_up",
+            freshContext: false,
+            model: Option.none(),
+            outputSchema: Option.none(),
+          })
+        );
+
+        expect(errorOf(sent)).toMatchObject({
+          _tag: "SubagentsUnavailable",
+          operation: "send",
+          retryable: false,
+          cause: { _tag: "ThreadNotFound", threadId: GHOST },
+        });
+      }).pipe(Effect.scoped),
+    OPS_LIMIT
+  );
+
+  it.live(
+    "lets a read-only parent message and answer its investigation, and refuses both for its wider child",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* settledChildWorld();
+
+        yield* respond(world, plenty([textTurn(CHILD_ANSWER)]));
+        yield* markWorking(world, PARENT);
+
+        const spawned = yield* world.ops.spawn(
+          spawnRequest({
+            childThreadId: INVESTIGATION,
+            mode: Option.some("read-only"),
+          })
+        );
+
+        yield* opened(world, INVESTIGATION);
+        yield* resting(world, INVESTIGATION);
+        yield* world.pi.waitForIdle(PARENT);
+        yield* setMode(world, PARENT, "read-only");
+
+        const sendTo = (childThreadId: ThreadId) =>
+          Effect.exit(
+            world.ops.send({
+              callerThreadId: PARENT,
+              childThreadId,
+              requestId: RequestId.make(`subagent-send:ro-${childThreadId}`),
+              message: BriefText.make("Look at LICENSE too."),
+              mode: "follow_up",
+              freshContext: false,
+              model: Option.none(),
+              outputSchema: Option.none(),
+            })
+          );
+        const askFrom = (threadId: ThreadId, approvalId: ApprovalId) =>
+          world.ops.askParent({
+            threadId,
+            approvalId,
+            question: DisplayText.make("Which file?"),
+            options: [],
+            questions: Option.none(),
+          });
+        const replyTo = (approvalId: ApprovalId) =>
+          Effect.exit(
+            world.ops.reply({
+              callerThreadId: PARENT,
+              approvalId,
+              commandId: RequestId.make(`subagent-reply:${approvalId}`),
+              answer: DisplayText.make("README"),
+            })
+          );
+        const wider = ApprovalId.make("tool.ask-wider");
+        const narrow = ApprovalId.make("tool.ask-investigation");
+
+        yield* askFrom(CHILD, wider);
+        yield* askFrom(INVESTIGATION, narrow);
+
+        const sentWider = yield* sendTo(CHILD);
+        const sentNarrow = yield* sendTo(INVESTIGATION);
+        const repliedWider = yield* replyTo(wider);
+        const repliedNarrow = yield* replyTo(narrow);
+        const record = yield* threadOf(world, INVESTIGATION);
+        const bound = yield* permissionsOf(world, INVESTIGATION);
+        const widerStatus = yield* approvalOf(world, wider);
+
+        yield* resting(world, INVESTIGATION);
+
+        expect({
+          spawned: [spawned.mode, spawned.workspaceKind],
+          record: Option.map(record, (found) => [
+            found.modeCeiling,
+            found.permissions,
+          ]),
+          bound,
+          sentWider: errorOf(sentWider),
+          sentNarrow: Exit.isSuccess(sentNarrow),
+          repliedWider: errorOf(repliedWider),
+          repliedNarrow: Exit.isSuccess(repliedNarrow)
+            ? repliedNarrow.value
+            : repliedNarrow,
+          widerStatus:
+            widerStatus._tag === "Requested"
+              ? widerStatus.status
+              : widerStatus._tag,
+        }).toMatchObject({
+          spawned: ["read-only", "ProjectCheckout"],
+          record: Option.some(["read-only", readOnlyPermissions]),
+          bound: readOnlyPermissions,
+          sentWider: {
+            _tag: "ReadOnlyCallerRefused",
+            callerThreadId: PARENT,
+            threadId: CHILD,
+            mode: "full-access",
+          },
+          sentNarrow: true,
+          repliedWider: {
+            _tag: "ReadOnlyCallerRefused",
+            callerThreadId: PARENT,
+            threadId: CHILD,
+            mode: "full-access",
+          },
+          repliedNarrow: { approvalId: narrow, childThreadId: INVESTIGATION },
+          widerStatus: "pending",
+        });
+      }).pipe(Effect.scoped),
+    OPS_LIMIT
+  );
+
+  it.live(
+    "keeps a thread read only when it is unarchived and when the boot pass rebinds its role",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* projectWorld();
+        const send = (command: ArchiveThread | UnarchiveThread) =>
+          world.access.run(
+            Effect.gen(function* () {
+              const threads = yield* Thread;
+
+              yield* threads.send(command);
+            })
+          );
+
+        yield* setMode(world, OTHER, "read-only");
+        yield* eventually(
+          "the read-only mode to reach the conversation",
+          permissionsOf(world, OTHER),
+          (permissions) => permissions.mode === "read-only"
+        );
+        yield* send(new ArchiveThread({ threadId: OTHER }));
+        yield* forgetRole(world, OTHER);
+        yield* send(new UnarchiveThread({ threadId: OTHER }));
+        yield* eventually(
+          "the unarchived thread to get its role",
+          bindingOf(world, OTHER),
+          (binding) => Option.isSome(binding.role)
+        );
+
+        const unarchived = yield* permissionsOf(world, OTHER);
+
+        yield* forgetRole(world, OTHER);
+        yield* rebindThreadRoles.pipe(Effect.provide(world.context));
+
+        const rebound = yield* permissionsOf(world, OTHER);
+
+        expect({ unarchived, rebound }).toStrictEqual({
+          unarchived: readOnlyPermissions,
+          rebound: readOnlyPermissions,
         });
       }).pipe(Effect.scoped),
     OPS_LIMIT

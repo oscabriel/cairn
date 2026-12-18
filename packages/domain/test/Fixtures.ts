@@ -43,6 +43,7 @@ import type {
   ApprovalRoute,
   Budget,
   CriterionSpec,
+  DisplayText,
   PermissionMode,
   RunFailureClass,
   RunOutcome,
@@ -242,13 +243,15 @@ export const NO_SPEND: SpendReceipt = {
 
 export const launchFailed = (
   threadId: ThreadId,
-  errorClass: RunFailureClass
+  errorClass: RunFailureClass,
+  errorDetail: Option.Option<DisplayText> = Option.none()
 ): RunSettled =>
   new RunSettled({
     runId: RunId.make(threadId),
     at: CLOCK_START,
     outcome: "failed",
     errorClass: Option.some(errorClass),
+    errorDetail,
     receipt: NO_SPEND,
     spentAfter: NOTHING_SPENT,
     continuedBy: Option.none(),

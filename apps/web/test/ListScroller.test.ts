@@ -2,8 +2,10 @@ import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 
 import { Message } from "../src/timeline/list/Message.ts";
-import { Place } from "../src/timeline/list/Model.ts";
+import { init, Place } from "../src/timeline/list/Model.ts";
+import type { Model } from "../src/timeline/list/Model.ts";
 import { bindList, ROW_KEY } from "../src/timeline/list/Place.ts";
+import { scrollToRow, update } from "../src/timeline/list/Update.ts";
 
 const ROW_PX = 100;
 
@@ -186,6 +188,72 @@ describe("an anchored list bound to its scroller", () => {
       assert.strictEqual(bound.scroller.scrollTop, bound.scroller.scrollHeight);
     })
   );
+});
+
+const ROWS = Array.from({ length: 6 }, (_, index) => `r${String(index)}`);
+
+const lastReport = (bound: Bound): Message =>
+  bound.messages.findLast((message) => message._tag === "Scrolled") ??
+  Message.SettledScroll();
+
+const showPlace = ({ scroller }: Bound, { jumpSeq, place }: Model) => {
+  scroller.dataset.following = String(place._tag === "End");
+
+  if (place._tag !== "End") {
+    scroller.dataset.placeKey = place.key;
+    scroller.dataset.placeOffset = String(place.offset);
+    scroller.dataset.jumpKey = place.key;
+  }
+
+  scroller.dataset.jumpSeq = String(jumpSeq);
+
+  return settled;
+};
+
+describe("a jump to a row", () => {
+  bindsCleanly();
+
+  it.live("is not undone by the list's report of an earlier scroll", () =>
+    Effect.gen(function* () {
+      const bound = boundList(ROWS, { following: "true" });
+
+      bound.scroller.dispatchEvent(new Event("scroll"));
+
+      const pinned = lastReport(bound);
+      const jumped = scrollToRow(update(init("list"), pinned), "r4");
+      const after = update(jumped, pinned);
+
+      assert.deepStrictEqual(after.place, Place.Row({ key: "r4", offset: 24 }));
+
+      yield* showPlace(bound, after);
+      assert.strictEqual(bound.scroller.scrollTop, 4 * ROW_PX - 24);
+
+      bound.scroller.scrollTop = 150;
+      bound.scroller.dispatchEvent(new Event("scroll"));
+      assert.deepStrictEqual(
+        update(after, lastReport(bound)).place,
+        Place.Row({ key: "r1", offset: -50 })
+      );
+    })
+  );
+
+  it("leaves a list drawn again after it free to scroll", () => {
+    const jumped = scrollToRow(init("list"), "r4");
+    const bound = boundList(ROWS, {
+      following: "false",
+      placeKey: "r4",
+      placeOffset: "24",
+      jumpKey: "r4",
+      jumpSeq: String(jumped.jumpSeq),
+    });
+
+    bound.scroller.scrollTop = 150;
+    bound.scroller.dispatchEvent(new Event("scroll"));
+    assert.deepStrictEqual(
+      update(jumped, lastReport(bound)).place,
+      Place.Row({ key: "r1", offset: -50 })
+    );
+  });
 });
 
 describe("a selection across the list", () => {

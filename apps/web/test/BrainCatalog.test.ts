@@ -1,4 +1,4 @@
-import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { ApprovalId, BrainId, ThreadId } from "@cairn/domain/Ids";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Redacted, Result } from "effect";
 import { KeyValueStore } from "effect/persistence";
@@ -348,8 +348,21 @@ describe("parseRoute and formatRoute", () => {
     Route.Home(),
     Route.Onboarding(),
     Route.BrainHome({ brainId: ATTIC }),
-    Route.Thread({ brainId: ATTIC, threadId: thread }),
-    Route.Thread({ brainId: STUDIO, threadId: ThreadId.make("a:b.c_d-e") }),
+    Route.Thread({
+      brainId: ATTIC,
+      threadId: thread,
+      approvalId: Option.none(),
+    }),
+    Route.Thread({
+      brainId: STUDIO,
+      threadId: ThreadId.make("a:b.c_d-e"),
+      approvalId: Option.none(),
+    }),
+    Route.Thread({
+      brainId: ATTIC,
+      threadId: thread,
+      approvalId: Option.some(ApprovalId.make("call:1.a_b-c")),
+    }),
     Route.Usage({ brainId: STUDIO }),
     Route.Scheduled({ brainId: STUDIO }),
     Route.Settings({ brainId: STUDIO }),
@@ -363,13 +376,46 @@ describe("parseRoute and formatRoute", () => {
   it("ignores a query string and a fragment", () => {
     assert.deepStrictEqual(
       parseRoute("/b/brain-attic/t/thread-1?focus=1#end"),
-      Route.Thread({ brainId: ATTIC, threadId: thread })
+      Route.Thread({
+        brainId: ATTIC,
+        threadId: thread,
+        approvalId: Option.none(),
+      })
     );
+  });
+
+  it("opens the thread without a request its address names badly", () => {
+    for (const query of [
+      "?approval=",
+      "?approval",
+      "?approval=%",
+      "?approval=%2E%2E%2Fhome",
+      "?approval=a%20b",
+      `?approval=${"a".repeat(129)}`,
+      "?Approval=approval-1",
+      "#?approval=approval-1",
+    ]) {
+      assert.deepStrictEqual(
+        parseRoute(`/b/brain-attic/t/thread-1${query}`),
+        Route.Thread({
+          brainId: ATTIC,
+          threadId: thread,
+          approvalId: Option.none(),
+        }),
+        query
+      );
+    }
   });
 
   it("names the brain a route belongs to", () => {
     assert.deepStrictEqual(
-      brainOfRoute(Route.Thread({ brainId: ATTIC, threadId: thread })),
+      brainOfRoute(
+        Route.Thread({
+          brainId: ATTIC,
+          threadId: thread,
+          approvalId: Option.none(),
+        })
+      ),
       Option.some(ATTIC)
     );
     assert.isTrue(Option.isNone(brainOfRoute(Route.Home())));

@@ -445,7 +445,11 @@ describe("the hero in the shell", () => {
         .emitted(
           ShellFrameEvents.Navigate({
             path: formatRoute(
-              Route.Thread({ brainId: BRAIN_A, threadId: WORKSHOP_THREAD })
+              Route.Thread({
+                brainId: BRAIN_A,
+                threadId: WORKSHOP_THREAD,
+                approvalId: Option.none(),
+              })
             ),
           })
         );

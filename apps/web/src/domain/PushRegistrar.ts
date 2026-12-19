@@ -1,7 +1,8 @@
 import { ThreadId } from "@cairn/domain/Ids";
-import { Context, Effect, Layer, Option, Schema, Stream } from "effect";
+import { Context, Effect, Layer, Option, Queue, Schema, Stream } from "effect";
 
 import { PushSubscription } from "../queries/BrainWire.ts";
+import { Navigation } from "./Navigation.ts";
 import type { Route } from "./Route.ts";
 
 export const PushProblem = Schema.Literals(["unsupported", "denied", "failed"]);
@@ -24,11 +25,30 @@ export const OpenRequest = Schema.Struct({
 
 const decodeOpenRequest = Schema.decodeUnknownOption(OpenRequest);
 
+const ANY_ORIGIN = "https://cairn.invalid";
+
+const resolvedPath = Option.liftThrowable(
+  (path: string) => new URL(path, ANY_ORIGIN)
+);
+
 export const openPathOf = (data: unknown): Option.Option<string> =>
-  Option.filter(
-    Option.map(decodeOpenRequest(data), (request) => request.url),
-    (url) => url.startsWith("/") && !url.startsWith("//")
+  decodeOpenRequest(data).pipe(
+    Option.map((request) => request.url),
+    Option.filter((url) => url.startsWith("/") && !url.startsWith("//")),
+    Option.flatMap(resolvedPath),
+    Option.filter(
+      (url) => url.origin === ANY_ORIGIN && !url.pathname.startsWith("//")
+    ),
+    Option.map((url) => `${url.pathname}${url.search}`)
   );
+
+export const OpenAnswer = Schema.Struct({
+  type: Schema.Literal("opened"),
+});
+
+export type OpenAnswer = typeof OpenAnswer.Encoded;
+
+const encodeOpenAnswer = Schema.encodeSync(OpenAnswer);
 
 export const ShownQuestion = Schema.Struct({
   type: Schema.Literal("shown"),
@@ -60,6 +80,84 @@ export const shownAnswerOf = (
 const hasServiceWorker = (): boolean =>
   "navigator" in globalThis && "serviceWorker" in globalThis.navigator;
 
+interface Tap {
+  readonly path: string;
+  readonly ports: ReadonlyArray<MessagePort>;
+}
+
+export interface OpenRequests {
+  readonly taps: Queue.Dequeue<Tap>;
+  readonly unloading: Effect.Effect<boolean>;
+}
+
+export const listenForOpenRequests = Effect.fnUntraced(function* () {
+  const taps = yield* Queue.sliding<Tap>(1);
+  const page = yield* Effect.acquireRelease(
+    Effect.sync(() => new AbortController()),
+    (listening) =>
+      Effect.sync(() => {
+        listening.abort();
+      })
+  );
+  const { signal } = page;
+  let unloading = false;
+
+  if (hasServiceWorker()) {
+    globalThis.navigator.serviceWorker.addEventListener(
+      "message",
+      ({ data, ports }) => {
+        for (const path of Option.toArray(openPathOf(data))) {
+          Queue.offerUnsafe(taps, { path, ports });
+        }
+      },
+      { signal }
+    );
+    globalThis.addEventListener(
+      "beforeunload",
+      () => {
+        unloading = true;
+      },
+      { signal }
+    );
+  }
+
+  return {
+    taps,
+    unloading: Effect.sync(() => unloading),
+  } satisfies OpenRequests;
+});
+
+export const openRequested = Effect.fnUntraced(function* ({
+  taps,
+  unloading,
+}: OpenRequests) {
+  const navigation = yield* Navigation;
+
+  const open = Effect.fnUntraced(function* ({ path, ports }: Tap) {
+    if (yield* unloading) {
+      yield* navigation.load(path);
+
+      return;
+    }
+
+    yield* navigation.open(path);
+
+    for (const port of ports) {
+      port.postMessage(encodeOpenAnswer({ type: "opened" }));
+      port.close();
+    }
+  });
+
+  yield* Stream.runForEach(Stream.fromQueue(taps), (tap) =>
+    open(tap).pipe(
+      Effect.ignoreCause({
+        log: "Warn",
+        message: "a tapped notification's address did not open",
+      })
+    )
+  );
+});
+
 export class PushRegistrar extends Context.Service<
   PushRegistrar,
   {
@@ -67,7 +165,6 @@ export class PushRegistrar extends Context.Service<
       publicKey: string
     ): Effect.Effect<PushSubscription, PushUnavailable>;
     readonly register: Effect.Effect<void, PushUnavailable>;
-    readonly openRequests: Stream.Stream<string>;
     answerShownThread(route: Effect.Effect<Route>): Effect.Effect<void>;
   }
 >()("cairn/web/domain/PushRegistrar") {
@@ -84,18 +181,6 @@ export class PushRegistrar extends Context.Service<
               catch: () => new PushUnavailable({ reason: "failed" }),
             }).pipe(Effect.asVoid)
           : Effect.fail(new PushUnavailable({ reason: "unsupported" }))
-      ),
-      openRequests: Stream.suspend(() =>
-        hasServiceWorker()
-          ? Stream.fromEventListener<MessageEvent>(
-              globalThis.navigator.serviceWorker,
-              "message"
-            ).pipe(
-              Stream.flatMap((event) =>
-                Stream.fromIterable(Option.toArray(openPathOf(event.data)))
-              )
-            )
-          : Stream.empty
       ),
       answerShownThread: (route) =>
         Stream.suspend(() =>

@@ -151,7 +151,7 @@ const sidebarOf = (
 const ASKING = sidebarOf({ requests: [requestOf("approval-water", CHILD)] });
 
 const threadRoute = (threadId: ThreadId) =>
-  Route.Thread({ brainId: BRAIN_A, threadId });
+  Route.Thread({ brainId: BRAIN_A, threadId, approvalId: Option.none() });
 
 const SETTINGS = Route.Settings({ brainId: BRAIN_A });
 

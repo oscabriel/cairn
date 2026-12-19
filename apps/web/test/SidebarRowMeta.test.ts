@@ -39,6 +39,7 @@ import {
   WIDE_VIEWPORT,
 } from "../src/features/shell/ShellFrame.ts";
 import { compactAgeText } from "../src/features/shell/ThreadHoverCard.ts";
+import { OpenedLinkKey } from "../src/features/thread/LinkedRequest.ts";
 import { BrainAccess, BrainUnavailable } from "../src/queries/BrainAccess.ts";
 import { SaveClientSettings } from "../src/queries/ClientCommands.ts";
 import { ProjectFavicons } from "../src/queries/ProjectFavicons.ts";
@@ -428,7 +429,11 @@ describe("a rail bubble's favicon", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ShellFrameNoDeps, {
           ...shellProps,
-          route: Route.Thread({ brainId: BRAIN_A, threadId: GARDEN }),
+          route: Route.Thread({
+            brainId: BRAIN_A,
+            threadId: GARDEN,
+            approvalId: Option.none(),
+          }),
         });
 
         s.loaded("sidebar", viewOf(SIDEBAR))
@@ -590,6 +595,28 @@ describe("the thread list key on a phone", () => {
           ...DEFAULT_SETTINGS,
           sidebarHidden: true,
         })
+          .expect(drawer)
+          .toHaveAttribute("data-open", "false");
+      })
+  );
+
+  it.effect(
+    "closes when a notification opens a link, and stays open else",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ShellFrameNoDeps, shellProps);
+        const before = { opened: 1, live: false, request: Option.none() };
+
+        s.shared(OpenedLinkKey, before)
+          .loaded("sidebar", viewOf(SIDEBAR))
+          .mediaQuery(WIDE_VIEWPORT, false)
+          .fireDocument("keydown", modB)
+          .expect(drawer)
+          .toHaveAttribute("data-open", "true");
+        s.shared(OpenedLinkKey, { ...before, live: true })
+          .expect(drawer)
+          .toHaveAttribute("data-open", "true");
+        s.shared(OpenedLinkKey, { ...before, live: true, opened: 2 })
           .expect(drawer)
           .toHaveAttribute("data-open", "false");
       })

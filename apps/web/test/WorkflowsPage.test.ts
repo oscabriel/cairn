@@ -402,7 +402,13 @@ describe("the shell's foot", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(
           ShellFrameNoDeps,
-          shellProps(Route.Thread({ brainId: BRAIN_A, threadId: THREAD }))
+          shellProps(
+            Route.Thread({
+              brainId: BRAIN_A,
+              threadId: THREAD,
+              approvalId: Option.none(),
+            })
+          )
         );
 
         s.loaded("sidebar", sidebar);
@@ -470,7 +476,13 @@ describe("the shell's foot", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(
         ShellFrameNoDeps,
-        shellProps(Route.Thread({ brainId: BRAIN_A, threadId: THREAD }))
+        shellProps(
+          Route.Thread({
+            brainId: BRAIN_A,
+            threadId: THREAD,
+            approvalId: Option.none(),
+          })
+        )
       );
 
       s.loaded("sidebar", sidebar);
@@ -496,7 +508,13 @@ describe("the shell's foot", () => {
         );
         const s = yield* HtmlScene.make(
           ShellFrameNoDeps,
-          shellProps(Route.Thread({ brainId: BRAIN_A, threadId: THREAD }))
+          shellProps(
+            Route.Thread({
+              brainId: BRAIN_A,
+              threadId: THREAD,
+              approvalId: Option.none(),
+            })
+          )
         );
 
         s.loaded("sidebar", viewOf({ ...sidebarState, rows: [gardenRow] }))

@@ -50,17 +50,20 @@ interface Bookmark {
   readonly top: number;
 }
 
-const decodeOffset = Schema.decodeUnknownOption(Schema.FiniteFromString);
+const decodeNumber = Schema.decodeUnknownOption(Schema.FiniteFromString);
 
 const decodeBroken = Schema.decodeUnknownOption(BrokenControl);
 
 const initialAnchor = (scroller: HTMLElement): Option.Option<Anchor> =>
   Option.flatMap(Option.fromUndefinedOr(scroller.dataset.placeKey), (key) =>
-    Option.map(decodeOffset(scroller.dataset.placeOffset), (offset) => ({
+    Option.map(decodeNumber(scroller.dataset.placeOffset), (offset) => ({
       key,
       offset,
     }))
   );
+
+const jumpSeqOf = (scroller: HTMLElement): number =>
+  Option.getOrElse(decodeNumber(scroller.dataset.jumpSeq), () => 0);
 
 const isGap = (element: Element): boolean =>
   element instanceof HTMLElement && element.dataset.listGap !== undefined;
@@ -165,6 +168,7 @@ export const bindList = (
   let anchored = !following && scroller.dataset.anchored === "true";
   let selected: ReadonlyArray<string> = [];
   let anchor = initialAnchor(scroller);
+  let jumpSeq = jumpSeqOf(scroller);
   let bookmark: Option.Option<Bookmark> = Option.none();
   let width = scroller.clientWidth;
   let height = scroller.clientHeight;
@@ -386,6 +390,7 @@ export const bindList = (
         viewportHeight: scroller.clientHeight,
         place: placeNow(),
         byUser,
+        jumpSeq,
       })
     );
   };
@@ -606,7 +611,7 @@ export const bindList = (
     anchor = Option.some({
       key,
       offset: Option.getOrElse(
-        decodeOffset(scroller.dataset.placeOffset),
+        decodeNumber(scroller.dataset.placeOffset),
         () => JUMP_OFFSET_PX
       ),
     });
@@ -644,6 +649,9 @@ export const bindList = (
     changed: ReadonlySet<string>
   ): { readonly placed: boolean; readonly reports: boolean } => {
     const { jumpKey } = scroller.dataset;
+
+    jumpSeq = jumpSeqOf(scroller);
+
     const jumped = changed.has("data-jump-seq") && jumpKey !== undefined;
 
     if (jumped) {

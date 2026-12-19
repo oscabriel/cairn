@@ -1,4 +1,5 @@
 import type { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { threadPath } from "@cairn/domain/ThreadAddress";
 import type {
   ProjectRow,
   ShellSidebar,
@@ -38,13 +39,10 @@ export interface CachedShellContent<Msg, R> {
   readonly navigate: (path: string) => Msg;
 }
 
-const threadPathOf = (brainId: BrainId, threadId: ThreadId): string =>
-  formatRoute(Route.Thread({ brainId, threadId }));
-
 const projectPathOf = (brainId: BrainId, row: ProjectRow): string =>
   Option.match(row.projectThread, {
     onNone: () => formatRoute(Route.BrainHome({ brainId })),
-    onSome: (thread) => threadPathOf(brainId, thread.threadId),
+    onSome: (thread) => threadPath(brainId, thread.threadId),
   });
 
 const openThreadOf = (route: Route): Option.Option<ThreadId> =>
@@ -75,10 +73,7 @@ const cachedThreadRow = <Msg, R>(
           open ? "bg-select-3 text-ink-1" : "hover:bg-sidebar-row-hover"
         )
       )
-      .on(
-        "click",
-        content.navigate(threadPathOf(content.brainId, row.threadId))
-      )
+      .on("click", content.navigate(threadPath(content.brainId, row.threadId)))
       .children(
         h.span
           .class("min-w-0 flex-1 truncate text-ink-1", TYPE.small)

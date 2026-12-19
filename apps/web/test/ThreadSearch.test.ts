@@ -135,7 +135,9 @@ const key = (name: string) =>
   }) as const;
 
 const threadPath = (threadId: ThreadId) =>
-  formatRoute(Route.Thread({ brainId: BRAIN_A, threadId }));
+  formatRoute(
+    Route.Thread({ brainId: BRAIN_A, threadId, approvalId: Option.none() })
+  );
 
 const openPalette = Effect.gen(function* () {
   const s = yield* HtmlScene.make(CommandPaletteNoDeps, paletteProps);

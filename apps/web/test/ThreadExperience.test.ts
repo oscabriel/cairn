@@ -227,6 +227,9 @@ const MODEL: ThreadViewModel = {
   panelOpen: false,
   panelTerminal: false,
   lastVisitMs: Option.none(),
+  landed: Option.none(),
+  heldOn: Option.none(),
+  narrow: Option.none(),
 };
 
 const fold = Locator.attr("data-slot", "turn-fold");

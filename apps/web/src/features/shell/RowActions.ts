@@ -1,16 +1,12 @@
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { threadPath } from "@cairn/domain/ThreadAddress";
 import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
 import { Effect, Option, Schema } from "effect";
 import { Command, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { Dismissal } from "effect/ui/kit";
 
-import {
-  formatRoute,
-  parseRoute,
-  brainOfRoute,
-  Route,
-} from "../../domain/Route.ts";
+import { brainOfRoute, parseRoute } from "../../domain/Route.ts";
 import { Button, buttonDefaults, IconButton } from "../../kit/Button.ts";
 import {
   classNames,
@@ -188,8 +184,7 @@ export const threadLinkFrom = (
 
   return Option.map(
     brainOfRoute(parseRoute(page.pathname)),
-    (brainId) =>
-      `${page.origin}${formatRoute(Route.Thread({ brainId, threadId }))}`
+    (brainId) => `${page.origin}${threadPath(brainId, threadId)}`
   );
 };
 

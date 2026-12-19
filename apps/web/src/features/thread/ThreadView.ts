@@ -12,7 +12,13 @@ import {
   htmlRenderFrameHeight,
   HtmlRenderRef,
 } from "@cairn/domain/HtmlRender";
-import { AttachmentId, BRAIN_KEY, BrainId, ThreadId } from "@cairn/domain/Ids";
+import {
+  ApprovalId,
+  AttachmentId,
+  BRAIN_KEY,
+  BrainId,
+  ThreadId,
+} from "@cairn/domain/Ids";
 import { AttachmentRef, ModelSpec, Title } from "@cairn/domain/Types";
 import type { CheckpointLine } from "@cairn/domain/views/ChangedFilesView";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
@@ -67,15 +73,22 @@ import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import { hasEarlier } from "../../queries/TranscriptState.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
 import type { TranscriptItem } from "../../queries/TranscriptWire.ts";
+import {
+  fitsViewport,
+  placeShowing,
+  rowsInView,
+} from "../../timeline/list/Layout.ts";
 import { Message as ListMessage } from "../../timeline/list/Message.ts";
 import {
   isFollowingEnd,
   Model as ListModel,
   init as listInit,
   Place,
+  samePlace,
 } from "../../timeline/list/Model.ts";
 import {
   scrollToEnd,
+  moveTo,
   scrollToRow,
   update as listUpdate,
 } from "../../timeline/list/Update.ts";
@@ -130,6 +143,19 @@ import {
   lightboxView,
   steppedIndex,
 } from "./ImageLightbox.ts";
+import {
+  FocusLinkedRequest,
+  hasLanding,
+  linkedRequestStrip,
+  linkedStateOf,
+  linkShownIn,
+  NARROW_VIEWPORT,
+  OpenedLinkKey,
+  otherRequestsOf,
+  REQUEST_STRIP_SLOT,
+  RequestLander,
+} from "./LinkedRequest.ts";
+import type { OpenedLink, ShownLink } from "./LinkedRequest.ts";
 import { folderImageFrame, folderImageView } from "./MarkdownImage.ts";
 import { anchorSend, framedList } from "./NewTurnAnchor.ts";
 import { openBesideRequest } from "./OpenBeside.ts";
@@ -191,6 +217,7 @@ import {
 import {
   requestCard,
   requestCardPlaceholder,
+  descendantAsksOf,
   ThreadRequestsNoDeps,
 } from "./ThreadRequests.ts";
 import { ThreadVisitsNoDeps } from "./ThreadVisits.ts";
@@ -275,6 +302,12 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   },
   FailedSidePanel: { reason: Schema.String },
   OpenedThread: { threadId: ThreadId },
+  OpenedRequest: { threadId: ThreadId, approvalId: ApprovalId },
+  ReachedLinkedRequest: {
+    approvalId: ApprovalId,
+    landing: Schema.String,
+  },
+  ChangedNarrow: { narrow: Schema.Boolean },
   LeftMissingThread: {},
   OpenedUnseen: { lastVisitMs: Schema.Finite },
   FailedMarkUnread: { reason: Schema.String },
@@ -336,6 +369,7 @@ export type ThreadViewMessage = typeof ThreadViewMessage.Type;
 
 export const ThreadViewEvents = UiSchema.TaggedEnum({
   OpenedThread: { threadId: ThreadId },
+  OpenedRequest: { threadId: ThreadId, approvalId: ApprovalId },
   LeftMissingThread: {},
   ToggledPanel: { panel: ThreadPanel },
   Replaced: { threadId: ThreadId },
@@ -396,6 +430,9 @@ export const ThreadViewModel = Schema.Struct({
   panelOpen: Schema.Boolean,
   panelTerminal: Schema.Boolean,
   lastVisitMs: Schema.Option(Schema.Finite),
+  landed: Schema.Option(Schema.String),
+  heldOn: Schema.Option(ApprovalId),
+  narrow: Schema.Option(Schema.Boolean),
 });
 
 export type ThreadViewModel = typeof ThreadViewModel.Type;
@@ -417,6 +454,9 @@ export const threadViewSelector = (threadId: string): string =>
 export const composerSelector = (threadId: string): string =>
   `${threadViewSelector(threadId)} textarea[aria-label="Message"]`;
 
+export const linkedStripSelector = (threadId: string): string =>
+  `${threadViewSelector(threadId)} [data-slot="${REQUEST_STRIP_SLOT}"]`;
+
 const transcriptOf = (
   result: AsyncResult.AsyncResult<TranscriptState, unknown>
 ): Option.Option<TranscriptState> =>
@@ -428,6 +468,7 @@ const ThreadViewDef = Html.component({
   model: ThreadViewModel,
   message: ThreadViewMessage,
   events: ThreadViewEvents,
+  reads: { openedLink: { owner: OpenedLinkKey, optional: true } },
   queries: {
     detail: {
       query: CairnUi.ThreadDetailView,
@@ -585,6 +626,14 @@ const parsedRecordOf = (items: ReadonlyArray<TranscriptItem>): Parsed => {
 const parsedOf = (
   items: ReadonlyArray<TranscriptItem>
 ): ReadonlyArray<ParsedEntry> => parsedRecordOf(items).entries;
+
+const shownLink = (
+  props: ThreadViewProps,
+  link: OpenedLink | undefined
+): Option.Option<ShownLink> =>
+  props.keyboardScope === "page"
+    ? linkShownIn(link, props.brainId, props.threadId)
+    : Option.none();
 
 const PHASE: Readonly<Record<ThreadRecord["run"]["activity"], RunPhase>> = {
   preparing: "preparing",
@@ -771,6 +820,7 @@ const revealed = (
         expandedItems: including(model.expandedItems, match.itemKey),
         expandedMessages: including(model.expandedMessages, match.messageKey),
         list: scrollToRow(model.list, match.rowKey),
+        heldOn: Option.none(),
       };
 
 const mintRefresh = (
@@ -891,29 +941,32 @@ const handleMintedRefresh = ThreadViewDef.update(
   }
 );
 
-const shownRowKeys = (
+interface Shown extends Derived {
+  readonly transcript: TranscriptState;
+}
+
+const shownOf = (
   props: ThreadViewProps,
   model: ThreadViewModel,
   detail: Option.Option<ThreadDetail>,
   transcript: Option.Option<TranscriptState>,
   checkpoints: ReadonlyArray<CheckpointLine>
-): Option.Option<ReadonlySet<string>> =>
-  Option.map(
-    transcript,
-    (value) =>
-      new Set(
-        withChangedFiles(
-          derive(
-            detail,
-            value,
-            model,
-            shownVisibility(props.toolVisibility, model.findOpen),
-            false
-          ).rows,
-          checkpoints
-        ).map((row) => row.key)
-      )
-  );
+): Option.Option<Shown> =>
+  Option.map(transcript, (state) => {
+    const { entries, rows } = derive(
+      detail,
+      state,
+      model,
+      shownVisibility(props.toolVisibility, model.findOpen),
+      false
+    );
+
+    return {
+      transcript: state,
+      entries,
+      rows: withChangedFiles(rows, checkpoints),
+    };
+  });
 
 const placedOnShownRow = (
   props: ThreadViewProps,
@@ -925,17 +978,16 @@ const placedOnShownRow = (
   Option.match(model.pendingPlace, {
     onNone: () => model,
     onSome: (place) =>
-      Option.match(
-        shownRowKeys(props, model, detail, transcript, checkpoints),
-        {
-          onNone: () => model,
-          onSome: (keys) => ({
-            ...model,
-            list: restoredList(model.list, place, (key) => keys.has(key)),
-            pendingPlace: Option.none(),
-          }),
-        }
-      ),
+      Option.match(shownOf(props, model, detail, transcript, checkpoints), {
+        onNone: () => model,
+        onSome: ({ rows }) => ({
+          ...model,
+          list: restoredList(model.list, place, (key) =>
+            rows.some((row) => row.key === key)
+          ),
+          pendingPlace: Option.none(),
+        }),
+      }),
   });
 
 const handleRestored = ThreadViewDef.update("Restored", ($, { remembered }) =>
@@ -1062,6 +1114,56 @@ const landedFindJump = (
     },
   });
 
+const requestRowKey = (approvalId: ApprovalId): string =>
+  `approval:${approvalId}`;
+
+const movesAway = (
+  message: ListMessage,
+  before: ListModel,
+  after: ListModel
+): boolean =>
+  message._tag === "Scrolled" &&
+  message.byUser &&
+  !samePlace(before.place, after.place);
+
+const reflows = (message: ListMessage, list: ListModel): boolean =>
+  message._tag === "InvalidatedHeights" ||
+  (message._tag === "Resized" && message.width !== list.width);
+
+const heldOnRequest = (
+  props: ThreadViewProps,
+  model: ThreadViewModel,
+  detail: Option.Option<ThreadDetail>,
+  transcript: Option.Option<TranscriptState>,
+  checkpoints: ReadonlyArray<CheckpointLine>,
+  reflowed: boolean
+): ThreadViewModel => {
+  const held = Option.gen(function* () {
+    const key = requestRowKey(yield* model.heldOn);
+    const { rows } = yield* shownOf(
+      props,
+      model,
+      detail,
+      transcript,
+      checkpoints
+    );
+
+    return yield* placeShowing(
+      model.list,
+      rows.map((row) => row.key),
+      key
+    );
+  });
+
+  return Option.match(held, {
+    onNone: () => model,
+    onSome: (place) =>
+      !reflowed && samePlace(place, model.list.place)
+        ? model
+        : { ...model, list: moveTo(model.list, place) },
+  });
+};
+
 const handleGotList = ThreadViewDef.update("GotList", ($, { message }) => {
   const placed = placedOnShownRow(
     $.props,
@@ -1079,7 +1181,22 @@ const handleGotList = ThreadViewDef.update("GotList", ($, { message }) => {
   );
   const landed = landedFindJump(
     $.props,
-    { ...$.model, list, pendingPlace: placed.pendingPlace, history: step.load },
+    heldOnRequest(
+      $.props,
+      {
+        ...$.model,
+        list,
+        pendingPlace: placed.pendingPlace,
+        history: step.load,
+        heldOn: movesAway(message, $.model.list, list)
+          ? Option.none()
+          : $.model.heldOn,
+      },
+      detailOf($.queries.detail),
+      transcript,
+      checkpointsOf($.queries.checkpoints),
+      reflows(message, $.model.list)
+    ),
     detailOf($.queries.detail),
     transcript
   );
@@ -1096,6 +1213,59 @@ const handleGotList = ThreadViewDef.update("GotList", ($, { message }) => {
       )
     : next;
 });
+
+const handleReachedLinkedRequest = ThreadViewDef.update(
+  "ReachedLinkedRequest",
+  ($, { approvalId, landing }) => {
+    const { model, props } = $;
+    const settled =
+      linkedStateOf(detailOf($.queries.detail), approvalId)._tag === "Settled";
+    const placed = settled
+      ? model
+      : heldOnRequest(
+          props,
+          {
+            ...model,
+            heldOn: Option.some(approvalId),
+            list: scrollToEnd(model.list),
+            pendingPlace: Option.none(),
+          },
+          detailOf($.queries.detail),
+          transcriptOf($.queries.transcript),
+          checkpointsOf($.queries.checkpoints),
+          false
+        );
+    const landed = $.set({
+      ...placed,
+      landed: Option.some(landing),
+      lightbox: Option.none(),
+      htmlRender: Option.none(),
+      findOpen: false,
+      findQuery: "",
+      findIndex: 0,
+      findJump: Option.none(),
+      menuOpen: false,
+      toolsOpen: false,
+      confirmingArchive: false,
+      confirmingDelete: false,
+      confirmingRefresh: false,
+      rewinding: Option.none(),
+    }).run(
+      FocusLinkedRequest.make({ threadId: props.threadId, approvalId }).pipe(
+        Command.map(() => ThreadViewMessage.Ignored())
+      )
+    );
+
+    return model.panelMaximised || (model.panelOpen && isNarrow(model))
+      ? landed.run(
+          RequestPanel.make({
+            threadId: props.threadId,
+            request: PanelRequest.ToggleVisibility(),
+          })
+        )
+      : landed;
+  }
+);
 
 const handleCopy = ThreadViewDef.update("ClickedCopy", ($, { key, text }) =>
   $.run(
@@ -1409,6 +1579,7 @@ const handleGotOutbox = ThreadViewDef.update(
 
     return $.evolve({
       list: (list) => (framed ? anchorSend(list, requestId) : list),
+      heldOn: (request) => (framed ? Option.none() : request),
       outbox: [
         ...others,
         {
@@ -1665,6 +1836,7 @@ const rowContext = (
   props: ThreadViewProps,
   model: ThreadViewModel,
   activeMatch: Option.Option<string>,
+  link: Option.Option<ShownLink>,
   folder: Option.Option<string>,
   sidebar: Option.Option<ShellSidebar>,
   quotable: boolean,
@@ -1679,6 +1851,7 @@ const rowContext = (
   wrapped: new Set(model.wrapped),
   copied: model.copied,
   activeMatch,
+  linkedRequest: Option.map(link, (shown) => shown.approvalId),
   onToggleTurn: (key) => ThreadViewMessage.ToggledTurn({ key }),
   onToggleGroup: (key) => ThreadViewMessage.ToggledGroup({ key }),
   onToggleItem: (key) => ThreadViewMessage.ToggledItem({ key }),
@@ -1850,31 +2023,48 @@ const offScreenSlots = (h: Html.H<ThreadViewMessage>) =>
       changedFilesFrame(h, capture)
   );
 
+const rowGeometry = (rows: ReadonlyArray<TimelineRow>) => ({
+  keys: rows.map((row) => row.key),
+  estimate: (index: number) =>
+    Option.match(Option.fromUndefinedOr(rows[index]), {
+      onNone: () => 0,
+      onSome: estimatedRowHeight,
+    }),
+});
+
+const holdsRequest = (
+  { heldOn }: ThreadViewModel,
+  rows: ReadonlyArray<TimelineRow>
+): boolean =>
+  Option.exists(heldOn, (approvalId) =>
+    rows.some((row) => row.key === requestRowKey(approvalId))
+  );
+
+const offersEnd = (
+  model: ThreadViewModel,
+  rows: ReadonlyArray<TimelineRow>
+): boolean =>
+  !isFollowingEnd(model.list) &&
+  !holdsRequest(model, rows) &&
+  !fitsViewport(model.list, rowGeometry(rows));
+
 const transcriptBody = (
   h: Html.H<ThreadViewMessage>,
   props: ThreadViewProps,
   model: ThreadViewModel,
-  value: TranscriptState,
+  { entries, rows, transcript: value }: Shown,
   detail: Option.Option<ThreadDetail>,
+  link: Option.Option<ShownLink>,
   folder: Option.Option<string>,
   sidebar: Option.Option<ShellSidebar>,
   quotable: boolean,
-  checkpoints: ReadonlyArray<CheckpointLine>,
   rewind: Option.Option<RewindActions<ThreadViewMessage>>,
   found: AsyncResult.AsyncResult<
     { readonly matches: ReadonlyArray<ThreadFindMatch> },
     unknown
   >
 ) => {
-  const derived = derive(
-    detail,
-    value,
-    model,
-    shownVisibility(props.toolVisibility, model.findOpen),
-    false
-  );
-  const rows = withChangedFiles(derived.rows, checkpoints);
-  const list = framedList(model.list, rows, derived.entries, model.outbox);
+  const list = framedList(model.list, rows, entries, model.outbox);
   const matches = model.findOpen
     ? matchesFor(
         detail,
@@ -1898,11 +2088,13 @@ const transcriptBody = (
     props,
     model,
     activeMatch,
+    link,
     folder,
     sidebar,
     quotable,
     rewind
   );
+  const unlinked = { ...context, linkedRequest: Option.none() };
   const live = onScreenSlots(h, props);
   const quiet = offScreenSlots(h);
   const leading = hasEarlier(value)
@@ -1978,7 +2170,7 @@ const transcriptBody = (
           itemToView: (row) =>
             timelineRowView(h, row, context, live, leads(row)),
           itemToOffScreenView: (row) =>
-            timelineRowView(h, row, context, quiet, leads(row)),
+            timelineRowView(h, row, unlinked, quiet, leads(row)),
           itemToEstimatedHeightPx: estimatedRowHeight,
           className:
             "min-h-0 flex-1 max-w-(--chat-content-max-width) mx-auto w-full",
@@ -1992,7 +2184,7 @@ const transcriptBody = (
       onJump: (key) => ThreadViewMessage.JumpedTo({ key }),
       onIgnored: ThreadViewMessage.Ignored(),
     }),
-    rows.length > 0 && !isFollowingEnd(model.list) && scrollPill(h)
+    offersEnd(model, rows) && scrollPill(h)
   );
 };
 
@@ -2065,6 +2257,89 @@ const footerOf = (
               })
             ),
   });
+
+const landsOnWaiting = (
+  link: Option.Option<ShownLink>,
+  detail: Option.Option<ThreadDetail>
+): boolean =>
+  Option.exists(
+    link,
+    ({ approvalId, live }) =>
+      live && linkedStateOf(detail, approvalId)._tag === "Waiting"
+  );
+
+const isNarrow = ({ narrow }: ThreadViewModel): boolean =>
+  Option.getOrElse(narrow, () => false);
+
+const offersAll = (
+  sidebar: Option.Option<ShellSidebar>,
+  asks: ReadonlyArray<ApprovalId>
+): boolean =>
+  Option.exists(sidebar, ({ requests }) =>
+    asks.every((ask) => requests.some(({ approvalId }) => approvalId === ask))
+  );
+
+const requestsInView = (
+  list: ListModel,
+  shown: Option.Option<Shown>
+): ReadonlyArray<ApprovalId> =>
+  Option.match(shown, {
+    onNone: () => [],
+    onSome: ({ rows }) => {
+      const inView = rowsInView(list, rowGeometry(rows));
+
+      return rows.flatMap((row) =>
+        row._tag === "Approval" && inView.has(row.key)
+          ? [row.line.approvalId]
+          : []
+      );
+    },
+  });
+
+const linkedStripOf = (
+  h: Html.H<ThreadViewMessage>,
+  { approvalId, live }: ShownLink,
+  threadId: ThreadId,
+  detail: Option.Option<ThreadDetail>,
+  thread: Option.Option<ThreadRecord>,
+  sidebar: Option.Option<ShellSidebar>,
+  inView: ReadonlySet<string>
+) => {
+  const root = Option.match(
+    Option.flatMap(thread, ({ lineage }) => lineage),
+    { onNone: () => threadId, onSome: ({ rootThreadId }) => rootThreadId }
+  );
+
+  const state = linkedStateOf(detail, approvalId);
+
+  return linkedRequestStrip(
+    h,
+    approvalId,
+    state,
+    live,
+    Option.match(otherRequestsOf(sidebar, root, approvalId, inView), {
+      onNone: () => null,
+      onSome: ({ count, next }) =>
+        h.div
+          .key("linked-request-more")
+          .class(state._tag === "Settled" ? "shrink-0" : "my-(--space-2)")
+          .children(
+            Button(
+              h,
+              {
+                ...buttonDefaults<ThreadViewMessage>(),
+                size: "small",
+                onPress: Option.some(ThreadViewMessage.OpenedRequest(next)),
+              },
+              [
+                `${String(count)} more waiting`,
+                Icon(h, "ChevronRight", "small"),
+              ]
+            )
+          ),
+    })
+  );
+};
 
 const queuePanelOf = (
   h: Html.H<ThreadViewMessage>,
@@ -2150,6 +2425,9 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     panelOpen: props.panel !== "none",
     panelTerminal: false,
     lastVisitMs: Option.none(),
+    landed: Option.none(),
+    heldOn: Option.none(),
+    narrow: Option.none(),
   }),
   update: {
     GotList: handleGotList,
@@ -2268,6 +2546,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       $.evolve({ error: Option.some(reason) }),
     OpenedThread: ($, { threadId }) =>
       $.emit(ThreadViewEvents.OpenedThread({ threadId })),
+    OpenedRequest: ($, { approvalId, threadId }) =>
+      $.emit(ThreadViewEvents.OpenedRequest({ threadId, approvalId })),
+    ReachedLinkedRequest: handleReachedLinkedRequest,
+    ChangedNarrow: ($, { narrow }) => $.evolve({ narrow: Option.some(narrow) }),
     LeftMissingThread: ($) => $.emit(ThreadViewEvents.LeftMissingThread()),
     OpenedUnseen: ($, { lastVisitMs }) =>
       $.evolve({ lastVisitMs: Option.some(lastVisitMs) }),
@@ -2384,9 +2666,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     CancelledRename: ($) => $.evolve({ renaming: Option.none() }),
     Renamed: ($) => $.model,
     FailedRename: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
-    ClickedScrollToEnd: ($) => $.evolve({ list: scrollToEnd($.model.list) }),
+    ClickedScrollToEnd: ($) =>
+      $.evolve({ list: scrollToEnd($.model.list), heldOn: Option.none() }),
     JumpedTo: ($, { key }) =>
-      $.evolve({ list: scrollToRow($.model.list, key) }),
+      $.evolve({ list: scrollToRow($.model.list, key), heldOn: Option.none() }),
     PressedEscape: handlePressedEscape,
     TypedToFocus: ($, { key }) =>
       $.run(FocusComposer.make({ key, threadId: $.props.threadId })),
@@ -2447,7 +2730,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
           ),
       inFront &&
         Subscription.make("composer-opening-focus", threadId, () =>
-          openingFocus(composerSelector(threadId))
+          openingFocus(
+            composerSelector(threadId),
+            linkedStripSelector(threadId)
+          )
         ),
       inFront &&
         hasComposer(thread) &&
@@ -2471,6 +2757,9 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       clockTicks(brainId, working ? TICK_WORKING : TICK_IDLE),
       Subscription.make("markdown-copies", $.model.list.id, (listId) =>
         markdownCopies(`#${CSS.escape(listId)}`)
+      ),
+      HtmlSubscription.onMediaQuery(NARROW_VIEWPORT, (narrow) =>
+        ThreadViewMessage.ChangedNarrow({ narrow })
       ),
       HtmlSubscription.onDocument(
         "keydown",
@@ -2499,6 +2788,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         shown.workspace._tag !== "ScratchDir"
     );
     const folder = threadFolderOf(thread, props.projectRoot);
+    const link = shownLink(props, h.reads.openedLink);
     const transcriptState = transcriptOf(h.queries.transcript);
     const history = Option.match(transcriptState, {
       onNone: (): ReadonlyArray<string> => [],
@@ -2506,6 +2796,20 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     });
 
     const sidebar = sidebarOf(h.queries.sidebar);
+    const drawn = shownOf(
+      props,
+      model,
+      detail,
+      transcriptState,
+      checkpointsOf(h.queries.checkpoints)
+    );
+    const asks = descendantAsksOf(detail, props.threadId).map(
+      ({ line }) => line.approvalId
+    );
+    const givesWay =
+      isNarrow(model) &&
+      landsOnWaiting(link, detail) &&
+      offersAll(sidebar, asks);
     const header = threadHeader(h, {
       thread,
       untitled: untitledOf(props, thread, sidebar),
@@ -2546,25 +2850,26 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
       panelOpen: model.panelOpen,
     });
 
-    const transcript = AsyncResult.match(h.queries.transcript, {
-      onInitial: () => transcriptOpening(h),
-      onFailure: (failure) =>
-        transcriptUnopened(
-          h,
-          isThreadMissing(failure),
-          ThreadViewMessage.LeftMissingThread()
-        ),
-      onSuccess: ({ value }) =>
+    const transcript = Option.match(drawn, {
+      onNone: () =>
+        AsyncResult.isFailure(h.queries.transcript)
+          ? transcriptUnopened(
+              h,
+              isThreadMissing(h.queries.transcript),
+              ThreadViewMessage.LeftMissingThread()
+            )
+          : transcriptOpening(h),
+      onSome: (opened) =>
         transcriptBody(
           h,
           props,
           model,
-          value,
+          opened,
           detail,
+          link,
           folder,
           sidebar,
           hasComposer(thread),
-          checkpointsOf(h.queries.checkpoints),
           canRewindThread(props.isProjectThread, thread)
             ? Option.some({
                 busy:
@@ -2617,8 +2922,51 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                 })
               ),
             h.div
-              .key("thread-parent-banner")
+              .key("thread-linked-request")
               .class("contents")
+              .children(
+                RequestLander(h, {
+                  key: props.threadId,
+                  props: {
+                    landing: Option.filter(
+                      link,
+                      ({ approvalId, landing }) =>
+                        model.recalled &&
+                        Option.isSome(model.narrow) &&
+                        Option.isSome(transcriptState) &&
+                        hasLanding(linkedStateOf(detail, approvalId)) &&
+                        !Option.contains(model.landed, landing)
+                    ),
+                  },
+                  onEmit: {
+                    Reached: ({ approvalId, landing }) =>
+                      ThreadViewMessage.ReachedLinkedRequest({
+                        approvalId,
+                        landing,
+                      }),
+                  },
+                }),
+                Option.isSome(link) &&
+                  linkedStripOf(
+                    h,
+                    link.value,
+                    props.threadId,
+                    detail,
+                    thread,
+                    sidebar,
+                    new Set([
+                      ...(givesWay ? [] : asks),
+                      ...requestsInView(model.list, drawn),
+                    ])
+                  )
+              ),
+            h.div
+              .key("thread-parent-banner")
+              .attrs({
+                "data-slot": "thread-requests",
+                hidden: givesWay ? "" : undefined,
+              })
+              .class(!givesWay && "contents")
               .children(
                 ThreadRequestsNoDeps(h, {
                   key: props.threadId,

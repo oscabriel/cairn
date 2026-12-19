@@ -66,6 +66,19 @@ export class NavigateTo extends Command.Service<NavigateTo>()(
   );
 }
 
+export class RedirectTo extends Command.Service<RedirectTo>()(
+  "cairn/web/RedirectTo",
+  { args: { path: Schema.String } }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const navigation = yield* Navigation;
+
+      return ({ path }) => navigation.replace(path);
+    })
+  );
+}
+
 export class SettingsNotSaved extends Schema.TaggedError<SettingsNotSaved>()(
   "SettingsNotSaved",
   { reason: Schema.Literals(["storage", "encoding"]) }

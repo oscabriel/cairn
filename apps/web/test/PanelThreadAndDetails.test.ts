@@ -597,6 +597,9 @@ describe("the child's view beside its parent", () => {
     panelOpen: false,
     panelTerminal: false,
     lastVisitMs: Option.none(),
+    landed: Option.none(),
+    heldOn: Option.none(),
+    narrow: Option.none(),
   };
 
   const find: KeyPayload = {

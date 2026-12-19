@@ -77,6 +77,7 @@ const scrolled = (scrollTop: number, byUser: boolean) =>
     viewportHeight: VIEWPORT,
     place: Place.Row({ key: "entry:798", offset: 0 }),
     byUser,
+    jumpSeq: 0,
   });
 
 const opened = Effect.gen(function* () {

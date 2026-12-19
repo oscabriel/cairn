@@ -152,7 +152,11 @@ const shellProps = (threadId: ThreadId) =>
         generation: 1,
       },
     ],
-    route: Route.Thread({ brainId: BRAIN_A, threadId }),
+    route: Route.Thread({
+      brainId: BRAIN_A,
+      threadId,
+      approvalId: Option.none(),
+    }),
     panel: "none",
     overlay: "none",
     clientSettings: DEFAULT_SETTINGS,
@@ -161,7 +165,9 @@ const shellProps = (threadId: ThreadId) =>
 
 const opened = (threadId: ThreadId) =>
   ShellFrameEvents.Navigate({
-    path: formatRoute(Route.Thread({ brainId: BRAIN_A, threadId })),
+    path: formatRoute(
+      Route.Thread({ brainId: BRAIN_A, threadId, approvalId: Option.none() })
+    ),
   });
 
 const providerTab = (name: string) => HtmlLocator.role("tab", { name });

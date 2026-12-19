@@ -2,10 +2,16 @@ import * as Domain from "@alchemy.run/domain";
 import { Effect, Option } from "effect";
 
 import {
+  Approval,
   ApprovalEscalated,
   ApprovalRequested,
 } from "../aggregates/Approval.ts";
+import type {
+  ApprovalState,
+  RequestedApproval,
+} from "../aggregates/Approval.ts";
 import { endsTurn, RunSettled } from "../aggregates/Thread.ts";
+import type { ThreadState } from "../aggregates/Thread.ts";
 import { requestIdOf } from "../Ports.ts";
 import { ApprovalIndexView } from "../views/ApprovalIndexView.ts";
 import { ThreadIndexView } from "../views/ThreadIndexView.ts";
@@ -20,12 +26,20 @@ export class PushNotifier extends Domain.Policy(
   },
   {
     description:
-      "Tell the user's push devices when a request comes to them, directly or by escalation, and when a top-level thread's work ends (a run that hands the thread to a later one pushes nothing), grouped under the thread's root. A subagent's or workflow node's result reaches its parent, so its run settling pushes nothing.",
+      "Tell the user's push devices when a request comes to them, directly or by escalation, and when a top-level thread's work ends (a run that hands the thread to a later one pushes nothing), grouped under the thread's root. A request that settled before its push was sent pushes nothing. A subagent's or workflow node's result reaches its parent, so its run settling pushes nothing.",
   }
 ) {}
 
+const waitsOnUser = (
+  state: ApprovalState | ThreadState
+): state is RequestedApproval =>
+  state._tag === "Requested" &&
+  state.route === "user" &&
+  state.status === "pending";
+
 export const PushNotifierLive = PushNotifier.toLayer(
   Effect.gen(function* () {
+    const approvals = yield* Approval;
     const sendPush = yield* makePushSender;
 
     return Effect.fn("PushNotifier.handle")(function* ({
@@ -62,9 +76,8 @@ export const PushNotifierLive = PushNotifier.toLayer(
 
       if (
         state === null ||
-        state._tag !== "Requested" ||
-        state.route !== "user" ||
-        state.status !== "pending"
+        !waitsOnUser(state) ||
+        !waitsOnUser(yield* approvals.get(Approval.ref(source.id)))
       ) {
         return;
       }

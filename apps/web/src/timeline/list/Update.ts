@@ -37,10 +37,21 @@ const selectedAs = (model: Model, keys: ReadonlyArray<string>): Model =>
     ? model
     : UiStruct.evolve(model, { selected: () => keys });
 
-export const scrollToRow = (model: Model, key: string): Model =>
+export const scrollToRow = (
+  model: Model,
+  key: string,
+  offset = JUMP_OFFSET_PX
+): Model =>
   UiStruct.evolve(model, {
-    place: () => Place.Row({ key, offset: JUMP_OFFSET_PX }),
+    place: () => Place.Row({ key, offset }),
     jumpSeq: (seq) => seq + 1,
+  });
+
+export const moveTo = (model: Model, place: Place): Model =>
+  Place.match(place, {
+    End: () => scrollToEnd(model),
+    Anchored: ({ key }) => anchorRow(model, key),
+    Row: ({ key, offset }) => scrollToRow(model, key, offset),
   });
 
 const overlay = (base: Heights, top: Heights): Heights =>
@@ -130,12 +141,13 @@ export const update = (model: Model, message: Message): Model =>
   Message.match(message, {
     Resized: ({ height, width }) =>
       UiStruct.evolve(atWidth(model, width), { viewportHeight: () => height }),
-    Scrolled: ({ byUser, place, scrollTop, viewportHeight }) =>
+    Scrolled: ({ byUser, jumpSeq, place, scrollTop, viewportHeight }) =>
       UiStruct.evolve(model, {
         scrollTop: () => scrollTop,
         viewportHeight: () => viewportHeight,
-        place: () => place,
-        reserve: (reserve) => reserveAfter(reserve, place),
+        place: (held) => (jumpSeq < model.jumpSeq ? held : place),
+        reserve: (reserve) =>
+          jumpSeq < model.jumpSeq ? reserve : reserveAfter(reserve, place),
         scrolling: (scrolling) => scrolling || byUser,
         extending: (extending) =>
           !byUser && extending && scrollTop < aheadPx(model),

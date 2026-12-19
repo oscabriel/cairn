@@ -32,6 +32,8 @@ import { CachedShellView } from "./features/shell/CachedShellView.ts";
 import { AttentionCleared } from "./features/shell/PageSignals.ts";
 import { ShellFrame, ShellOverlay } from "./features/shell/ShellFrame.ts";
 import { boundKeys } from "./features/shell/ThreadKeys.ts";
+import { OpenedLinkOwner } from "./features/thread/LinkedRequest.ts";
+import type { OpenedLink } from "./features/thread/LinkedRequest.ts";
 import { ThreadPanel } from "./features/thread/ThreadView.ts";
 import { Banner } from "./kit/Banner.ts";
 import { Button, buttonDefaults } from "./kit/Button.ts";
@@ -47,6 +49,7 @@ import {
   ClientStart,
   LoadClient,
   NavigateTo,
+  RedirectTo,
 } from "./queries/ClientCommands.ts";
 import {
   ConnectionProblem,
@@ -69,6 +72,7 @@ export type BrainStatus = typeof BrainStatus.Type;
 export const AppMessage = UiSchema.TaggedEnum({
   LoadedClient: { start: ClientStart },
   ChangedLocation: { path: Schema.String },
+  OpenedLink: { path: Schema.String },
   ChangedConnections: { brains: Schema.Array(BrainStatus) },
   ConnectedBrains: {},
   Navigated: { path: Schema.String },
@@ -102,6 +106,7 @@ export const AppModel = Schema.Struct({
   panel: ThreadPanel,
   settings: Settings,
   forgetting: Schema.Array(BrainId),
+  linksOpened: Schema.Int,
 });
 
 export type AppModel = typeof AppModel.Type;
@@ -161,6 +166,27 @@ export const overlayAfterPaletteKey = (
   return modal ? overlay : "palette";
 };
 
+export const openedLinkOf = ({
+  brains,
+  linksOpened,
+  route,
+}: AppModel): OpenedLink => ({
+  opened: linksOpened,
+  live: Option.exists(
+    brainOfRoute(route),
+    (brainId) =>
+      brains.find((line) => line.brainId === brainId)?.state === "live"
+  ),
+  request:
+    route._tag === "Thread"
+      ? Option.map(route.approvalId, (approvalId) => ({
+          brainId: route.brainId,
+          threadId: route.threadId,
+          approvalId,
+        }))
+      : Option.none(),
+});
+
 const homeOf = (brainId: BrainId): string =>
   formatRoute(Route.BrainHome({ brainId }));
 
@@ -184,7 +210,8 @@ const redirectOf = (model: AppModel): Option.Option<string> => {
 };
 
 const handleLoaded = AppDef.update("LoadedClient", ($, { start }) => {
-  const route = parseRoute(start.path);
+  const route =
+    $.model.linksOpened > 0 ? $.model.route : parseRoute(start.path);
   const next = {
     ...$.model,
     loaded: true,
@@ -210,10 +237,17 @@ const handleLoaded = AppDef.update("LoadedClient", ($, { start }) => {
     onNone: () => $.set(next),
     onSome: (path) =>
       $.set({ ...next, route: parseRoute(path) }).run(
-        NavigateTo.make({ path })
+        RedirectTo.make({ path })
       ),
   });
 });
+
+const linksOpenedAt = (model: AppModel, route: Route): number =>
+  route._tag === "Thread" &&
+  Option.isSome(route.approvalId) &&
+  formatRoute(route) !== formatRoute(model.route)
+    ? model.linksOpened + 1
+    : model.linksOpened;
 
 const handleLocation = AppDef.update("ChangedLocation", ($, { path }) => {
   const route = parseRoute(path);
@@ -225,6 +259,7 @@ const handleLocation = AppDef.update("ChangedLocation", ($, { path }) => {
     route,
     activeBrainId: Option.orElse(brainId, () => $.model.activeBrainId),
     panel: switched ? "none" : $.model.panel,
+    linksOpened: linksOpenedAt($.model, route),
   });
 
   if (Option.isSome(brainId) && switched) {
@@ -233,8 +268,51 @@ const handleLocation = AppDef.update("ChangedLocation", ($, { path }) => {
 
   return Option.match(redirectOf({ ...$.model, route }), {
     onNone: () => next,
-    onSome: (target) => next.run(NavigateTo.make({ path: target })),
+    onSome: (target) => next.run(RedirectTo.make({ path: target })),
   });
+});
+
+const handleOpenedLink = AppDef.update("OpenedLink", ($, { path }) => {
+  const route = parseRoute(path);
+
+  if (!$.model.loaded) {
+    return $.evolve({ route, linksOpened: $.model.linksOpened + 1 });
+  }
+
+  const brainId = brainOfRoute(route);
+  const switched =
+    Option.isSome(brainId) &&
+    !Option.exists($.model.activeBrainId, (active) => active === brainId.value);
+  const next = $.evolve({
+    route,
+    activeBrainId: Option.orElse(brainId, () => $.model.activeBrainId),
+    overlay: "none",
+    panel: switched ? "none" : $.model.panel,
+    linksOpened: $.model.linksOpened + 1,
+  });
+
+  if (Option.isSome(brainId) && switched) {
+    return next.run(SelectBrain.make({ brainId: brainId.value }));
+  }
+
+  return Option.match(redirectOf({ ...$.model, route }), {
+    onNone: () => next,
+    onSome: (target) => next.run(RedirectTo.make({ path: target })),
+  });
+});
+
+const handleAddedBrain = AppDef.update("AddedBrain", ($, { brainId }) => {
+  const next = $.evolve({
+    overlay: "none",
+    activeBrainId: Option.some(brainId),
+    panel: "none",
+  });
+
+  return $.model.route._tag === "Thread" && $.model.route.brainId === brainId
+    ? next
+    : next
+        .evolve({ route: Route.BrainHome({ brainId }) })
+        .run(NavigateTo.make({ path: homeOf(brainId) }));
 });
 
 const handleNavigated = AppDef.update("Navigated", ($, { path }) => {
@@ -248,6 +326,7 @@ const handleNavigated = AppDef.update("Navigated", ($, { path }) => {
     activeBrainId: Option.orElse(brainId, () => $.model.activeBrainId),
     overlay: $.model.overlay === "scratch" ? "scratch" : "none",
     panel: switched ? "none" : $.model.panel,
+    linksOpened: linksOpenedAt($.model, route),
   }).run(NavigateTo.make({ path }));
 
   return Option.isSome(brainId) && switched
@@ -294,8 +373,13 @@ const navigationChanges = Subscription.make(
     Effect.gen(function* () {
       const navigation = yield* Navigation;
 
-      return navigation.changes.pipe(
-        Stream.map((path) => AppMessage.ChangedLocation({ path }))
+      return Stream.merge(
+        navigation.changes.pipe(
+          Stream.map((path) => AppMessage.ChangedLocation({ path }))
+        ),
+        navigation.opened.pipe(
+          Stream.map((path) => AppMessage.OpenedLink({ path }))
+        )
       );
     })
   )
@@ -618,6 +702,7 @@ export const App = AppDef.make({
       panel: "none",
       settings: DEFAULT_SETTINGS,
       forgetting: [],
+      linksOpened: 0,
     })
       .run(
         LoadClient.make().pipe(
@@ -632,6 +717,7 @@ export const App = AppDef.make({
   update: {
     LoadedClient: handleLoaded,
     ChangedLocation: handleLocation,
+    OpenedLink: handleOpenedLink,
     ChangedConnections: ($, { brains }) =>
       $.evolve({
         brains: linesOf(brains),
@@ -648,13 +734,7 @@ export const App = AppDef.make({
         .run(SelectBrain.make({ brainId }))
         .run(NavigateTo.make({ path: homeOf(brainId) })),
     AskedAddBrain: ($) => $.evolve({ overlay: "add-brain" }),
-    AddedBrain: ($, { brainId }) =>
-      $.evolve({
-        overlay: "none",
-        activeBrainId: Option.some(brainId),
-        route: Route.BrainHome({ brainId }),
-        panel: "none",
-      }).run(NavigateTo.make({ path: homeOf(brainId) })),
+    AddedBrain: handleAddedBrain,
     AskedReconnect: ($, { brainId }) => $.run(ReconnectBrain.make({ brainId })),
     AskedRemove: handleRemove,
     ChangedOverlay: ($, { overlay }) => $.evolve({ overlay }),
@@ -689,6 +769,11 @@ export const App = AppDef.make({
   view: (h, model) =>
     ShellCacheOwner(h, {
       key: "shell-cache",
-      view: (cache) => appView(h, model, cache.shells),
+      view: (cache) =>
+        OpenedLinkOwner(h, {
+          key: "opened-link",
+          props: openedLinkOf(model),
+          view: () => appView(h, model, cache.shells),
+        }),
     }),
 });

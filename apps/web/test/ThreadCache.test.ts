@@ -661,7 +661,13 @@ const prefetchOver = (
   return Layer.mergeAll(
     ThreadCache.layerNoDeps,
     Navigation.layerMemory(
-      formatRoute(Route.Thread({ brainId: server.brainId, threadId: THREAD }))
+      formatRoute(
+        Route.Thread({
+          brainId: server.brainId,
+          threadId: THREAD,
+          approvalId: Option.none(),
+        })
+      )
     ),
     Layer.succeed(
       BrainAccess,

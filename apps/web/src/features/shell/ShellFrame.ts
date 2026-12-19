@@ -1,4 +1,6 @@
 import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
+import type { ApprovalId } from "@cairn/domain/Ids";
+import { requestPath, threadPath } from "@cairn/domain/ThreadAddress";
 import { DEFAULT_WARN_PERCENT } from "@cairn/domain/Types";
 import type { ModelSpec } from "@cairn/domain/Types";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
@@ -66,6 +68,8 @@ import {
 import { shownThreadOf } from "../palette/PaletteItems.ts";
 import { AddProjectFormNoDeps } from "../projects/AddProjectForm.ts";
 import { HeroViewNoDeps } from "../thread/HeroView.ts";
+import { OpenedLinkKey } from "../thread/LinkedRequest.ts";
+import type { OpenedLink } from "../thread/LinkedRequest.ts";
 import { deleteInTurn } from "../thread/ThreadDelete.ts";
 import { ThreadPanel, ThreadViewNoDeps } from "../thread/ThreadView.ts";
 import { LOCAL_ZONE } from "../thread/TimeFormat.ts";
@@ -142,6 +146,7 @@ export const ShellFrameMessage = UiSchema.TaggedEnum({
   SteppedThread: { step: Schema.Finite },
   JumpedToRow: { index: Schema.Finite },
   ToggledThreadList: {},
+  OpenedLink: { opened: Schema.Int },
   ChangedViewport: { wide: Schema.Boolean },
   ResizedThreadList: { width: Schema.Finite, hidden: Schema.Boolean },
   SavedThreadList: {},
@@ -180,6 +185,7 @@ export type ShellFrameProps = typeof ShellFrameProps.Type;
 export const ShellFrameModel = Schema.Struct({
   selectedProject: Schema.Option(ProjectId),
   drawerOpen: Schema.Boolean,
+  drawerSince: Schema.Int,
   wide: Schema.Boolean,
   scratchThread: Schema.Option(ThreadId),
   heroLaunch: Schema.Option(ProjectId),
@@ -196,7 +202,14 @@ const ShellFrameDef = Html.component({
   model: ShellFrameModel,
   message: ShellFrameMessage,
   events: ShellFrameEvents,
-  reads: { cachedShells: { owner: CachedShells, optional: true } },
+  reads: {
+    cachedShells: { owner: CachedShells, optional: true },
+    openedLink: {
+      owner: OpenedLinkKey,
+      optional: true,
+      onChange: ({ opened }) => ShellFrameMessage.OpenedLink({ opened }),
+    },
+  },
   queries: {
     sidebar: {
       query: CairnUi.ShellSidebarView,
@@ -450,10 +463,16 @@ const handleDeletedOldScratch = ShellFrameDef.update(
     })
 );
 
-const navigate = (path: string) => ShellFrameEvents.Navigate({ path });
+const toggledDrawer = (
+  model: ShellFrameModel,
+  link: OpenedLink | undefined
+): ShellFrameModel => ({
+  ...model,
+  drawerOpen: !model.drawerOpen,
+  drawerSince: link?.opened ?? 0,
+});
 
-const threadPath = (brainId: BrainId, threadId: ThreadId): string =>
-  formatRoute(Route.Thread({ brainId, threadId }));
+const navigate = (path: string) => ShellFrameEvents.Navigate({ path });
 
 type WalkPick = (
   walk: ReadonlyArray<ThreadId>,
@@ -717,6 +736,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
   init: () => ({
     selectedProject: Option.none(),
     drawerOpen: false,
+    drawerSince: 0,
     wide: true,
     scratchThread: Option.none(),
     heroLaunch: Option.none(),
@@ -727,6 +747,10 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
   update: {
     Navigated: ($, { path }) =>
       $.evolve({ drawerOpen: false }).emit(navigate(path)),
+    OpenedLink: ($, { opened }) =>
+      opened === $.model.drawerSince
+        ? $.model
+        : $.evolve({ drawerOpen: false, drawerSince: opened }),
     ClickedProject: ($, { projectId }) => {
       const { sidebar } = visibleSidebarOf(
         $.queries.sidebar,
@@ -751,7 +775,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
         navigate(target)
       );
     },
-    ToggledDrawer: ($) => $.evolve({ drawerOpen: (open) => !open }),
+    ToggledDrawer: ($) => $.set(toggledDrawer($.model, $.reads.openedLink)),
     ChangedOverlay: ($, { overlay }) =>
       $.emit(ShellFrameEvents.ChangedOverlay({ overlay })),
     ChangedPanel: ($, { panel }) =>
@@ -801,7 +825,7 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
               sidebarHidden: !$.props.clientSettings.sidebarHidden,
             })
           )
-        : $.evolve({ drawerOpen: (open) => !open }),
+        : $.set(toggledDrawer($.model, $.reads.openedLink)),
     ChangedViewport: ($, { wide }) => $.evolve({ wide }),
     ResizedThreadList: ($, { width, hidden }) =>
       $.run(
@@ -1135,6 +1159,16 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
       Replaced: ({ threadId }: { readonly threadId: ThreadId }) =>
         ShellFrameMessage.Navigated({
           path: threadPath(props.brainId, threadId),
+        }),
+      OpenedRequest: ({
+        approvalId,
+        threadId,
+      }: {
+        readonly approvalId: ApprovalId;
+        readonly threadId: ThreadId;
+      }) =>
+        ShellFrameMessage.Navigated({
+          path: requestPath(props.brainId, threadId, approvalId),
         }),
       LeftMissingThread: () =>
         ShellFrameMessage.Navigated({

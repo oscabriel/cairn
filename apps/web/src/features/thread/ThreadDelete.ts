@@ -1,10 +1,10 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { brainPath, threadPath } from "@cairn/domain/ThreadAddress";
 import { Option, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
-import { formatRoute, Route } from "../../domain/Route.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
 import { TYPE } from "../../kit/Classes.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
@@ -76,12 +76,10 @@ export const afterDeletePath = (
   brainId: BrainId,
   parent: Option.Option<ThreadId>
 ): string =>
-  formatRoute(
-    Option.match(parent, {
-      onNone: () => Route.BrainHome({ brainId }),
-      onSome: (threadId) => Route.Thread({ brainId, threadId }),
-    })
-  );
+  Option.match(parent, {
+    onNone: () => brainPath(brainId),
+    onSome: (threadId) => threadPath(brainId, threadId),
+  });
 
 export const DeleteConfirmMessage = UiSchema.TaggedEnum({
   ClickedCancel: {},

@@ -176,7 +176,9 @@ const key = (name: string, fields: { readonly ctrl?: boolean } = {}) =>
   }) as const;
 
 const threadPath = (threadId: ThreadId) =>
-  formatRoute(Route.Thread({ brainId: BRAIN_A, threadId }));
+  formatRoute(
+    Route.Thread({ brainId: BRAIN_A, threadId, approvalId: Option.none() })
+  );
 
 const openPalette = Effect.gen(function* () {
   const s = yield* HtmlScene.make(CommandPaletteNoDeps, paletteProps);
@@ -303,7 +305,11 @@ describe("opening the command palette", () => {
       const props = {
         brainId: BRAIN_A,
         brains: BRAINS,
-        route: Route.Thread({ brainId: BRAIN_A, threadId: EAST }),
+        route: Route.Thread({
+          brainId: BRAIN_A,
+          threadId: EAST,
+          approvalId: Option.none(),
+        }),
         panel: "none",
         overlay: "none",
         clientSettings: DEFAULT_SETTINGS,
@@ -341,7 +347,11 @@ describe("opening the command palette", () => {
       const props = {
         brainId: BRAIN_A,
         brains: BRAINS,
-        route: Route.Thread({ brainId: BRAIN_A, threadId: EAST }),
+        route: Route.Thread({
+          brainId: BRAIN_A,
+          threadId: EAST,
+          approvalId: Option.none(),
+        }),
         panel: "none",
         overlay: "none",
         clientSettings: DEFAULT_SETTINGS,

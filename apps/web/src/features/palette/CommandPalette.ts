@@ -1,4 +1,5 @@
 import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { threadPath } from "@cairn/domain/ThreadAddress";
 import type { EarlierThread } from "@cairn/domain/views/EarlierThreadsQuery";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import { Duration, Effect, Function, Match, Option, Schema } from "effect";
@@ -305,7 +306,7 @@ export const threadAddressOf = (
   pageOrigin: string,
   brainId: BrainId,
   threadId: ThreadId
-): string => `${pageOrigin}${formatRoute(Route.Thread({ brainId, threadId }))}`;
+): string => `${pageOrigin}${threadPath(brainId, threadId)}`;
 
 const sidebarOf = (
   result: AsyncResult.AsyncResult<
@@ -394,19 +395,11 @@ const handlePicked = CommandPaletteDef.update("Picked", ($, { target }) => {
 
   return Match.valueTags(target, {
     OpenThread: ({ threadId }) =>
-      cleared.emit(
-        navigate(
-          formatRoute(Route.Thread({ brainId: $.props.brainId, threadId }))
-        )
-      ),
+      cleared.emit(navigate(threadPath($.props.brainId, threadId))),
     OpenThreadAt: ({ entryId, offset, query, threadId }) =>
       cleared
         .run(OpenFindAt.make({ threadId, request: { query, entryId, offset } }))
-        .emit(
-          navigate(
-            formatRoute(Route.Thread({ brainId: $.props.brainId, threadId }))
-          )
-        ),
+        .emit(navigate(threadPath($.props.brainId, threadId))),
     OpenSettings: () =>
       cleared.emit(
         navigate(formatRoute(Route.Settings({ brainId: $.props.brainId })))

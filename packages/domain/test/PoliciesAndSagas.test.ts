@@ -64,6 +64,7 @@ import {
   NodeReserved,
 } from "../src/aggregates/Workflow.ts";
 import { CurrentActor, Forbidden } from "../src/Auth.ts";
+import type { Actor } from "../src/Auth.ts";
 import { BRAIN_KEY, RunId, ThreadId, WorkflowId } from "../src/Ids.ts";
 import type { BrainId } from "../src/Ids.ts";
 import { ApplyModelChange } from "../src/policies/ApplyModelChange.ts";
@@ -2186,6 +2187,48 @@ describe(BriefExpiry, () => {
   );
 });
 
+const pushesWhenSettledDuringAnOutage = (
+  settle: AnswerApproval | CancelApproval,
+  settlement: ApprovalAnswered | ApprovalCancelled,
+  actor: Actor
+) =>
+  Effect.gen(function* () {
+    const { story, ports } = cairnStory();
+    const childRequest = requestApproval(A1, CHILD, toolGate(), userRoute(T1));
+
+    ports.duringCall("Push", () =>
+      ports.callsOf("Push").length > 1
+        ? Effect.void
+        : Effect.serviceOption(Approval).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.die("no approval client in a port call"),
+                onSome: (approvals) =>
+                  approvals
+                    .send(settle)
+                    .pipe(
+                      Effect.provideService(CurrentActor, actor),
+                      Effect.orDie
+                    ),
+              })
+            ),
+            Effect.andThen(Effect.die("the push service is down"))
+          )
+    );
+
+    yield* story(
+      ...pushDevice,
+      ...p1WithProjectThread(T1),
+      Story.given(t1, ...launchedHistory(launchT1)),
+      Story.given(child, ...settlingChild(), runStarted(R1)),
+      Story.when(childRequest),
+      committed(a1, approvalRequestedBy(childRequest)),
+      committed(a1, settlement)
+    ).pipe(withFrozenClock);
+
+    return ports.callsOf("Push").length;
+  });
+
 describe(PushNotifier, () => {
   it.effect(
     "pushes a child's request under its root, and nothing when the child's run settles",
@@ -2356,6 +2399,34 @@ describe(PushNotifier, () => {
         expect(
           ports.callsOf("Push").map((call) => call.delivery.intent._tag)
         ).toStrictEqual(["RunSettled", "ApprovalWaiting"]);
+      })
+  );
+
+  it.effect(
+    "does not push a request again once it settled while its push was failing",
+    () =>
+      Effect.gen(function* () {
+        expect([
+          yield* pushesWhenSettledDuringAnOutage(
+            new AnswerApproval({
+              approvalId: A1,
+              answer: answeredGate.answer,
+              decider: Option.none(),
+            }),
+            new ApprovalAnswered({
+              threadId: CHILD,
+              kind: "tool_gate",
+              answer: answeredGate.answer,
+              decider: userDecider,
+            }),
+            deviceActor
+          ),
+          yield* pushesWhenSettledDuringAnOutage(
+            new CancelApproval({ approvalId: A1, reason: "run_stopped" }),
+            new ApprovalCancelled({ threadId: CHILD, reason: "run_stopped" }),
+            systemActor
+          ),
+        ]).toStrictEqual([1, 1]);
       })
   );
 

@@ -41,6 +41,9 @@ export const MODEL_REQUIRED_TEXT =
 export const NO_MODEL_CONFIGURED_TEXT =
   "This thread has no model yet. Choose one from the model menu, then send again.";
 
+export const ALREADY_SETTLED_TEXT =
+  "This request was already settled, so your answer changed nothing.";
+
 export const NOT_USAGE_LIMITED_TEXT =
   "This thread's last run did not stop on a usage limit, so there is no reset to wait for.";
 
@@ -49,6 +52,10 @@ export const commandFailureText = (failure: CommandFailure): string =>
     Rejected: ({ rejection }) => {
       if (rejection._tag === "ModelRequired") {
         return MODEL_REQUIRED_TEXT;
+      }
+
+      if (rejection._tag === "AlreadySettled") {
+        return ALREADY_SETTLED_TEXT;
       }
 
       return rejection._tag === "NotUsageLimited"

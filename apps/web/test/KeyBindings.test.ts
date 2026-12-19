@@ -497,7 +497,11 @@ const shellProps = (clientSettings: Settings) =>
         generation: 1,
       },
     ],
-    route: Route.Thread({ brainId: BRAIN_A, threadId: THREAD }),
+    route: Route.Thread({
+      brainId: BRAIN_A,
+      threadId: THREAD,
+      approvalId: Option.none(),
+    }),
     panel: "none",
     overlay: "none",
     clientSettings,
@@ -525,7 +529,11 @@ describe("the shell", () => {
           .emitted(
             ShellFrameEvents.Navigate({
               path: formatRoute(
-                Route.Thread({ brainId: BRAIN_A, threadId: NORTH })
+                Route.Thread({
+                  brainId: BRAIN_A,
+                  threadId: NORTH,
+                  approvalId: Option.none(),
+                })
               ),
             })
           );

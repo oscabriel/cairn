@@ -18,6 +18,7 @@ export const Message = UiSchema.TaggedEnum({
     viewportHeight: Schema.Finite,
     place: Place,
     byUser: Schema.Boolean,
+    jumpSeq: Schema.Finite,
   },
   SettledScroll: {},
   MeasuredRows: {

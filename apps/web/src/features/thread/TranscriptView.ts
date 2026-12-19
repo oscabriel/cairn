@@ -8,7 +8,7 @@ import {
 } from "@cairn/domain/HtmlRender";
 import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
 import { ThreadId } from "@cairn/domain/Ids";
-import type { AttachmentId, BrainId } from "@cairn/domain/Ids";
+import type { ApprovalId, AttachmentId, BrainId } from "@cairn/domain/Ids";
 import type {
   ProposedPlan,
   TodoItem,
@@ -34,7 +34,7 @@ import type { IconName, StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import { isPreviewable } from "../../queries/FileQueries.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
-import type { AnsweredOutcome } from "./AnsweredRequest.ts";
+import { ANSWERED_MARK } from "./AnsweredRequest.ts";
 import { changedFilesHeight } from "./changes/ChangedFilesCard.ts";
 import { chatMarkdown, sentMessageMarkdown } from "./ChatMarkdown.ts";
 import type {
@@ -81,6 +81,7 @@ export interface RowContext<Msg> {
   readonly wrapped: ReadonlySet<string>;
   readonly copied: Option.Option<string>;
   readonly activeMatch: Option.Option<string>;
+  readonly linkedRequest: Option.Option<ApprovalId>;
   readonly onToggleTurn: (key: string) => Msg;
   readonly onToggleGroup: (key: string) => Msg;
   readonly onToggleItem: (key: string) => Msg;
@@ -1765,16 +1766,35 @@ const subagentNoteRow = <Msg>(
     );
 };
 
+const isLinked = <Msg>(
+  context: RowContext<Msg>,
+  approvalId: ApprovalId
+): boolean => Option.contains(context.linkedRequest, approvalId);
+
 const approvalRow = <Msg, R>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "Approval" }>,
+  context: RowContext<Msg>,
   slots: RowSlots<Msg, R>
-) => h.div.class(ROW_GAP).children(slots.approval(row.line));
+) => {
+  const { approvalId } = row.line;
+  const linked = isLinked(context, approvalId);
 
-const ANSWERED_MARK: Readonly<Record<AnsweredOutcome, StatusMark>> = {
-  accepted: "done",
-  declined: "failed",
-  lapsed: "idle",
+  return h.div.class(ROW_GAP).children(
+    h.div
+      .attrs({
+        "data-linked-request": linked ? approvalId : undefined,
+        role: linked ? "group" : undefined,
+        "aria-label": linked ? "The request you opened" : undefined,
+        tabindex: linked ? "-1" : undefined,
+      })
+      .class(
+        "rounded-(--radius-medium)",
+        linked &&
+          "outline-2 outline-solid outline-offset-2 outline-tone-waiting"
+      )
+      .children(slots.approval(row.line))
+  );
 };
 
 const answeredRequestRow = <Msg>(
@@ -1927,7 +1947,7 @@ const restRowBody = <Msg, R>(
     return changedFilesRow(row, slots);
   }
 
-  return row._tag === "Approval" ? approvalRow(h, row, slots) : null;
+  return row._tag === "Approval" ? approvalRow(h, row, context, slots) : null;
 };
 
 export const timelineRowView = <Msg, R>(
@@ -2103,6 +2123,10 @@ const quietRevision = <Msg>(
     return `n:${row.note.title}:${row.note.word}:${row.note.facts.join(",")}:${String(row.note.body.length)}:${setKey(context.expandedMessages, row.key)}`;
   }
 
+  if (row._tag === "Approval") {
+    return `${row.line.approval.status}:${row.line.approval.route}:${isLinked(context, row.line.approvalId) ? "l" : ""}`;
+  }
+
   return liveRevision(row);
 };
 
@@ -2117,10 +2141,6 @@ const liveRevision = (row: TimelineRow): string => {
 
   if (row._tag === "LiveWork") {
     return `w:${String(row.thinking.length)}:${row.tools.map((slot) => `${slot.callId}${slot.status}`).join(",")}:${String(Object.values(row.toolOutput).reduce((total, chunk) => total + chunk.length, 0))}`;
-  }
-
-  if (row._tag === "Approval") {
-    return `${row.line.approval.status}:${row.line.approval.route}`;
   }
 
   if (row._tag === "AnsweredRequest") {

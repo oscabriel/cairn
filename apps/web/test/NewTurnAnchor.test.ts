@@ -64,12 +64,13 @@ const drawnIndices = (model: Model, rows: Rows): ReadonlyArray<number> =>
     slot.kind === "row" ? [slot.index] : []
   );
 
-const scrolledTo = (place: Place, byUser: boolean) =>
+const scrolledTo = (place: Place, byUser: boolean, jumpSeq = 1) =>
   Message.Scrolled({
     scrollTop: 0,
     viewportHeight: VIEWPORT_PX,
     place,
     byUser,
+    jumpSeq,
   });
 
 describe("a newly sent message", () => {
@@ -131,6 +132,17 @@ describe("a newly sent message", () => {
 
     assert.deepStrictEqual(atEnd.place, Place.End());
     assert.isTrue(Option.isNone(atEnd.reserve));
+  });
+
+  it("keeps its place and end space when the list reports where it was before the turn", () => {
+    const anchored = anchorRow(listOf({ heights: heightsFor(20) }), "r19");
+    const reported = update(anchored, scrolledTo(Place.End(), false, 0));
+
+    assert.deepStrictEqual(reported.place, anchored.place);
+    assert.strictEqual(
+      layoutOf(reported, rowsOf(20)).endSpace,
+      VIEWPORT_PX - 24 - ROW_PX
+    );
   });
 
   it("keeps its end space while the reader scrolls away, until they return to the end", () => {
@@ -306,7 +318,7 @@ describe("sending from a thread", () => {
 
         s.mounted(
           ObserveList({ id: LIST_ID }),
-          scrolledTo(Place.Row({ key: "entry:1", offset: 0 }), true)
+          scrolledTo(Place.Row({ key: "entry:1", offset: 0 }), true, 0)
         )
           .expect(pill)
           .toExist()

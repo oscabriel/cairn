@@ -1,4 +1,10 @@
-import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { ApprovalId, BrainId, ThreadId } from "@cairn/domain/Ids";
+import {
+  brainPath,
+  requestOfQuery,
+  requestPath,
+  threadPath,
+} from "@cairn/domain/ThreadAddress";
 import { Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 
@@ -6,7 +12,11 @@ export const Route = UiSchema.TaggedEnum({
   Home: {},
   Onboarding: {},
   BrainHome: { brainId: BrainId },
-  Thread: { brainId: BrainId, threadId: ThreadId },
+  Thread: {
+    brainId: BrainId,
+    threadId: ThreadId,
+    approvalId: Schema.Option(ApprovalId),
+  },
   Usage: { brainId: BrainId },
   Scheduled: { brainId: BrainId },
   Workflows: { brainId: BrainId },
@@ -24,12 +34,21 @@ const decodeSegment = Option.liftThrowable((raw: string) =>
   decodeURIComponent(raw)
 );
 
-const pathOf = (location: string): string => {
-  const unhashed = location.startsWith("#") ? location.slice(1) : location;
-  const end = unhashed.search(/[?#]/u);
-  const path = end === -1 ? unhashed : unhashed.slice(0, end);
+interface Location {
+  readonly path: string;
+  readonly query: string;
+}
 
-  return path.startsWith("/") ? path : `/${path}`;
+const splitLocation = (location: string): Location => {
+  const unhashed = location.startsWith("#") ? location.slice(1) : location;
+  const [address = ""] = unhashed.split("#");
+  const start = address.indexOf("?");
+  const path = start === -1 ? address : address.slice(0, start);
+
+  return {
+    path: path.startsWith("/") ? path : `/${path}`,
+    query: start === -1 ? "" : address.slice(start + 1),
+  };
 };
 
 const segmentsOf = (path: string): Option.Option<ReadonlyArray<string>> => {
@@ -42,7 +61,7 @@ const segmentsOf = (path: string): Option.Option<ReadonlyArray<string>> => {
 const brainRoute = (
   brainId: BrainId,
   rest: ReadonlyArray<string>,
-  path: string
+  { path, query }: Location
 ): Route => {
   if (rest.length === 0) {
     return Route.BrainHome({ brainId });
@@ -73,7 +92,8 @@ const brainRoute = (
   if (section === "t" && id !== undefined) {
     return Option.match(decodeThreadId(id), {
       onNone: () => Route.NotFound({ path }),
-      onSome: (threadId) => Route.Thread({ brainId, threadId }),
+      onSome: (threadId) =>
+        Route.Thread({ brainId, threadId, approvalId: requestOfQuery(query) }),
     });
   }
 
@@ -81,7 +101,8 @@ const brainRoute = (
 };
 
 export const parseRoute = (location: string): Route => {
-  const path = pathOf(location);
+  const split = splitLocation(location);
+  const { path } = split;
   const segments = segmentsOf(path);
 
   if (Option.isNone(segments)) {
@@ -101,23 +122,23 @@ export const parseRoute = (location: string): Route => {
   if (first === "b" && second !== undefined) {
     return Option.match(decodeBrainId(second), {
       onNone: () => Route.NotFound({ path }),
-      onSome: (brainId) => brainRoute(brainId, rest, path),
+      onSome: (brainId) => brainRoute(brainId, rest, split),
     });
   }
 
   return Route.NotFound({ path });
 };
 
-const brainPath = (brainId: BrainId): string =>
-  `/b/${encodeURIComponent(brainId)}`;
-
 export const formatRoute = (route: Route): string =>
   Route.match(route, {
     Home: () => "/",
     Onboarding: () => "/onboarding",
     BrainHome: ({ brainId }) => brainPath(brainId),
-    Thread: ({ brainId, threadId }) =>
-      `${brainPath(brainId)}/t/${encodeURIComponent(threadId)}`,
+    Thread: ({ approvalId, brainId, threadId }) =>
+      Option.match(approvalId, {
+        onNone: () => threadPath(brainId, threadId),
+        onSome: (linked) => requestPath(brainId, threadId, linked),
+      }),
     Usage: ({ brainId }) => `${brainPath(brainId)}/usage`,
     Scheduled: ({ brainId }) => `${brainPath(brainId)}/scheduled`,
     Workflows: ({ brainId }) => `${brainPath(brainId)}/workflows`,

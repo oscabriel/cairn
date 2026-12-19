@@ -9,9 +9,16 @@ import type {
 } from "@cairn/domain/Types";
 import { Match, Option } from "effect";
 
+import type { StatusMark } from "../../kit/Icons.ts";
 import { budgetText, modeWord } from "../Describe.ts";
 
 export type AnsweredOutcome = "accepted" | "declined" | "lapsed";
+
+export const ANSWERED_MARK: Readonly<Record<AnsweredOutcome, StatusMark>> = {
+  accepted: "done",
+  declined: "failed",
+  lapsed: "idle",
+};
 
 export interface AnsweredSummary {
   readonly kind: string;

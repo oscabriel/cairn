@@ -75,6 +75,7 @@ import {
   MintId,
   NavigateTo,
   RecallThinking,
+  RedirectTo,
   RememberThinking,
   SaveClientSettings,
 } from "./queries/ClientCommands.ts";
@@ -96,6 +97,7 @@ import { TranscriptQuery } from "./queries/TranscriptQuery.ts";
 export const appCommands = Layer.mergeAll(
   LoadClient.layer,
   NavigateTo.layer,
+  RedirectTo.layer,
   SaveClientSettings.layer,
   RecallThinking.layer,
   RememberThinking.layer,

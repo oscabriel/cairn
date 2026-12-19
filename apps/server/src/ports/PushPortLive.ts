@@ -1,8 +1,9 @@
 import { Device, UpdatePush } from "@cairn/domain/aggregates/Device";
 import { asSystem } from "@cairn/domain/AsSystem";
-import type { DeviceId } from "@cairn/domain/Ids";
+import type { BrainId, DeviceId } from "@cairn/domain/Ids";
 import { PushPort } from "@cairn/domain/Ports";
 import type { PushDelivery, PushIntent } from "@cairn/domain/Ports";
+import { requestPath, threadPath } from "@cairn/domain/ThreadAddress";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
 import type {
   PushSubscriptionSecret,
@@ -151,7 +152,15 @@ export const pushTextOf = (
   };
 };
 
-export const pushMessageOf = (delivery: PushDelivery): string =>
+const pushAddressOf = (brainId: BrainId, intent: PushIntent): string =>
+  intent._tag === "ApprovalWaiting"
+    ? requestPath(brainId, intent.threadId, intent.approvalId)
+    : threadPath(brainId, intent.threadId);
+
+export const pushMessageOf = (
+  brainId: BrainId,
+  delivery: PushDelivery
+): string =>
   JSON.stringify({
     ...pushTextOf(delivery.intent),
     kind: delivery.intent._tag,
@@ -159,6 +168,7 @@ export const pushMessageOf = (delivery: PushDelivery): string =>
     sourceThreadId: delivery.intent.threadId,
     tag: delivery.groupThreadId,
     badge: delivery.badge,
+    url: pushAddressOf(brainId, delivery.intent),
   });
 
 const encoder = new TextEncoder();
@@ -166,6 +176,7 @@ const encoder = new TextEncoder();
 export const PushPortLive = Layer.effect(
   PushPort,
   Effect.gen(function* () {
+    const config = yield* BrainConfig;
     const vault = yield* CredentialVault;
     const transport = yield* PushTransport;
     const keys = yield* PushKeys;
@@ -267,7 +278,7 @@ export const PushPortLive = Layer.effect(
           return;
         }
 
-        const message = pushMessageOf(delivery);
+        const message = pushMessageOf(config.brainId, delivery);
 
         yield* Effect.forEach(
           delivery.deviceIds,

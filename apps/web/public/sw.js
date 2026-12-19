@@ -1,4 +1,4 @@
-/* oxlint-disable typescript/no-unsafe-argument, typescript/no-unsafe-assignment, typescript/no-unsafe-call, typescript/no-unsafe-member-access, typescript/no-unsafe-return, typescript/strict-boolean-expressions, unicorn/require-post-message-target-origin */
+/* oxlint-disable typescript/no-unsafe-argument, typescript/no-unsafe-assignment, typescript/no-unsafe-call, typescript/no-unsafe-member-access, typescript/no-unsafe-return, typescript/strict-boolean-expressions */
 
 self.addEventListener("install", () => {
   void self.skipWaiting();
@@ -20,7 +20,7 @@ const pathOf = (value) => {
   try {
     const url = new URL(value, self.location.origin);
 
-    return url.origin === self.location.origin
+    return url.origin === self.location.origin && !url.pathname.startsWith("//")
       ? url.pathname + url.search + url.hash
       : "/";
   } catch {
@@ -50,34 +50,38 @@ const showBadge = async (count) => {
   } catch {}
 };
 
-const SHOWN_ANSWER_MILLIS = 1000;
+const ANSWER_MILLIS = 1000;
 
-const threadShownBy = async (client) => {
+const answerOf = async (client, question) => {
   const reply = Promise.withResolvers();
   const channel = new MessageChannel();
 
   const timer = setTimeout(() => {
-    reply.resolve("");
-  }, SHOWN_ANSWER_MILLIS);
+    reply.resolve();
+  }, ANSWER_MILLIS);
 
   channel.port1.addEventListener("message", (event) => {
-    reply.resolve(
-      event.data && typeof event.data.threadId === "string"
-        ? event.data.threadId
-        : ""
-    );
+    reply.resolve(event.data);
   });
   channel.port1.start();
 
   try {
-    client.postMessage({ type: "shown" }, [channel.port2]);
+    client.postMessage(question, [channel.port2]);
 
     return await reply.promise;
-  } catch {
-    return "";
   } finally {
     clearTimeout(timer);
     channel.port1.close();
+  }
+};
+
+const threadShownBy = async (client) => {
+  try {
+    const answer = await answerOf(client, { type: "shown" });
+
+    return answer && typeof answer.threadId === "string" ? answer.threadId : "";
+  } catch {
+    return "";
   }
 };
 
@@ -141,6 +145,52 @@ self.addEventListener("push", (event) => {
   );
 });
 
+const appWindows = async () => {
+  const windows = await self.clients.matchAll({
+    type: "window",
+    includeUncontrolled: true,
+  });
+
+  return windows.filter(
+    (client) => new URL(client.url).origin === self.location.origin
+  );
+};
+
+const focusWindow = async (client) => {
+  try {
+    await client.focus();
+  } catch {}
+};
+
+const takesOpen = async (client, request) => {
+  try {
+    return (
+      (await answerOf(client, request)) !== undefined ||
+      (await self.clients.get(client.id)) !== undefined
+    );
+  } catch {
+    return false;
+  }
+};
+
+const openElsewhere = async (left, request) => {
+  try {
+    const windows = await appWindows();
+    const next = windows.find((client) => client.id !== left);
+
+    if (next) {
+      await focusWindow(next);
+      next.postMessage(request, []);
+
+      return;
+    }
+  } catch {}
+
+  try {
+    await self.clients.openWindow(request.url);
+  } catch {}
+};
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
@@ -148,20 +198,20 @@ self.addEventListener("notificationclick", (event) => {
 
   event.waitUntil(
     (async () => {
-      const windows = await self.clients.matchAll({
-        type: "window",
-        includeUncontrolled: true,
-      });
+      const [open] = await appWindows();
 
-      const open = windows.find(
-        (client) => new URL(client.url).origin === self.location.origin
-      );
-
-      if (open) {
-        await open.focus();
-        open.postMessage({ type: "open", url: path });
-      } else {
+      if (open === undefined) {
         await self.clients.openWindow(path);
+
+        return;
+      }
+
+      const request = { type: "open", url: path };
+
+      await focusWindow(open);
+
+      if (!(await takesOpen(open, request))) {
+        await openElsewhere(open.id, request);
       }
     })()
   );

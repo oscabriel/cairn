@@ -21,6 +21,8 @@ export const Place = UiSchema.TaggedEnum({
 
 export type Place = typeof Place.Type;
 
+export const samePlace = Schema.toEquivalence(Place);
+
 export const Heights = Schema.Record(Schema.String, Schema.Finite);
 
 export type Heights = typeof Heights.Type;

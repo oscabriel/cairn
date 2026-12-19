@@ -470,7 +470,13 @@ describe("the delete confirm", () => {
         .expectExact(NavigateTo);
 
       assert.deepStrictEqual(s.pending[0]?.command.args, {
-        path: formatRoute(Route.Thread({ brainId: BRAIN_A, threadId: PARENT })),
+        path: formatRoute(
+          Route.Thread({
+            brainId: BRAIN_A,
+            threadId: PARENT,
+            approvalId: Option.none(),
+          })
+        ),
       });
 
       s.resolve(NavigateTo, Component.noop);

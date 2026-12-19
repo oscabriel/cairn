@@ -45,13 +45,18 @@ const drawnField = Effect.fnUntraced(function* (selector: string) {
   return fieldOf(selector);
 });
 
+const isDrawn = (selector: string): boolean =>
+  globalThis.document.querySelector(selector) !== null;
+
 export const focusOpenedComposer = Effect.fnUntraced(function* (
-  selector: string
+  selector: string,
+  heldBy: string
 ) {
   const field = yield* drawnField(selector);
 
   if (
     Option.isNone(field) ||
+    isDrawn(heldBy) ||
     !takesOpeningFocus(
       globalThis.document.activeElement,
       globalThis.matchMedia(COARSE_POINTER).matches
@@ -71,14 +76,17 @@ const restsCollapsed = Effect.gen(function* () {
   return Option.getOrElse(yield* Stream.runHead(setting), () => false);
 });
 
-export const openingFocus = (selector: string): Stream.Stream<never> =>
+export const openingFocus = (
+  selector: string,
+  heldBy: string
+): Stream.Stream<never> =>
   Stream.fromEffect(
     Effect.gen(function* () {
       if (yield* restsCollapsed) {
         return false;
       }
 
-      return yield* focusOpenedComposer(selector);
+      return yield* focusOpenedComposer(selector, heldBy);
     })
   ).pipe(Stream.drain);
 

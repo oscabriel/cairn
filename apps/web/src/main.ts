@@ -1,5 +1,5 @@
 import "./tokens.css";
-import { Effect, Layer, Schema, Stream } from "effect";
+import { Effect, Layer, Schema, Scope } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { FetchHttpClient } from "effect/http";
 import { BrowserHost } from "effect/ui/html";
@@ -10,7 +10,11 @@ import { BrainCatalog } from "./domain/BrainCatalog.ts";
 import { ClientSettings } from "./domain/ClientSettings.ts";
 import { DraftStore } from "./domain/DraftStore.ts";
 import { Navigation } from "./domain/Navigation.ts";
-import { PushRegistrar } from "./domain/PushRegistrar.ts";
+import {
+  listenForOpenRequests,
+  openRequested,
+  PushRegistrar,
+} from "./domain/PushRegistrar.ts";
 import { parseRoute } from "./domain/Route.ts";
 import { BrainHttp } from "./queries/BrainHttp.ts";
 import { layerBrowserDeviceKeys } from "./queries/DeviceKeys.ts";
@@ -19,6 +23,10 @@ class MountPointMissing extends Schema.TaggedError<MountPointMissing>()(
   "MountPointMissing",
   { selector: Schema.String }
 ) {}
+
+const openRequests = Effect.runSync(
+  Scope.provide(listenForOpenRequests(), Scope.makeUnsafe())
+);
 
 const MOUNT_SELECTOR = "#app";
 
@@ -46,10 +54,7 @@ const ServiceWorker = Layer.effectDiscard(
       ),
       Effect.forkScoped
     );
-    yield* registrar.openRequests.pipe(
-      Stream.runForEach((path) => navigation.push(path)),
-      Effect.forkScoped
-    );
+    yield* openRequested(openRequests).pipe(Effect.forkScoped);
     yield* registrar
       .answerShownThread(Effect.map(navigation.current, parseRoute))
       .pipe(Effect.forkScoped);

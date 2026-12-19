@@ -1,7 +1,7 @@
 import { Option, Predicate } from "effect";
 
 import type { Model } from "./Model.ts";
-import { JUMP_OFFSET_PX } from "./Model.ts";
+import { JUMP_OFFSET_PX, Place } from "./Model.ts";
 
 export const MIN_BUFFER_PX = 800;
 
@@ -370,6 +370,96 @@ const probeOf = (
   );
 
   return [...refresh, ...above];
+};
+
+const ROUNDING_PX = 1;
+
+const EDGE_PX = 4;
+
+type RowHeights = Pick<Rows, "keys" | "estimate">;
+
+const heightOf = (model: Model, rows: RowHeights, index: number): number =>
+  Option.getOrElse(frozenHeight(model, rows.keys[index] ?? ""), () =>
+    rows.estimate(index)
+  );
+
+const contentHeight = (model: Model, rows: RowHeights): number =>
+  rows.keys.reduce((sum, _, index) => sum + heightOf(model, rows, index), 0);
+
+export const fitsViewport = (model: Model, rows: RowHeights): boolean =>
+  rows.keys.every((key) => Option.isSome(frozenHeight(model, key))) &&
+  contentHeight(model, rows) <= viewportOf(model) + ROUNDING_PX;
+
+export const rowsInView = (
+  model: Model,
+  rows: RowHeights
+): ReadonlySet<string> => {
+  const { place } = model;
+  const viewport = viewportOf(model);
+  const last = Math.max(0, contentHeight(model, rows) - viewport);
+  const placed = place._tag === "End" ? -1 : rows.keys.indexOf(place.key);
+  const tops = [0];
+
+  for (const index of rows.keys.keys()) {
+    tops.push((tops[index] ?? 0) + heightOf(model, rows, index));
+  }
+
+  const top =
+    place._tag === "End" || placed === -1
+      ? last
+      : Math.min(last, Math.max(0, (tops[placed] ?? 0) - place.offset));
+
+  return new Set(
+    rows.keys.filter(
+      (_, index) =>
+        (tops[index] ?? 0) >= top - ROUNDING_PX &&
+        (tops[index + 1] ?? 0) <= top + viewport + ROUNDING_PX
+    )
+  );
+};
+
+export const placeShowing = (
+  model: Model,
+  keys: ReadonlyArray<string>,
+  key: string
+): Option.Option<Place> => {
+  const row = keys.indexOf(key);
+
+  if (model.viewportHeight === 0 || row === -1) {
+    return Option.none();
+  }
+
+  let fromEnd = 0;
+
+  for (const below of keys.slice(row).toReversed()) {
+    const height = frozenHeight(model, below);
+
+    if (fromEnd > model.viewportHeight) {
+      break;
+    }
+
+    if (Option.isNone(height)) {
+      return Option.none();
+    }
+
+    fromEnd += height.value;
+  }
+
+  if (fromEnd <= model.viewportHeight) {
+    return Option.some(Place.End());
+  }
+
+  const room = Option.match(frozenHeight(model, key), {
+    onNone: () => JUMP_OFFSET_PX,
+    onSome: (height) => model.viewportHeight - height,
+  });
+
+  return Option.some(
+    Place.Row({
+      key,
+      offset: Math.min(JUMP_OFFSET_PX, Math.max(EDGE_PX, room)),
+    })
+  );
 };
 
 export const layoutOf = (model: Model, rows: Rows): Layout => {

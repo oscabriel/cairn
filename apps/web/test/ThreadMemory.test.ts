@@ -33,6 +33,7 @@ import {
 import type { RememberedThread } from "../src/features/thread/ThreadMemory.ts";
 import {
   composerSelector,
+  linkedStripSelector,
   PasteIntoComposer,
   ThreadViewMessage,
   ThreadViewNoDeps,
@@ -204,6 +205,7 @@ describe("a thread opened again", () => {
               viewportHeight: 600,
               place: Place.Row({ key: "entry:1", offset: -40.4 }),
               byUser: true,
+              jumpSeq: 0,
             })
           );
 
@@ -614,7 +616,11 @@ describe("answers only", () => {
         const shell = yield* HtmlScene.make(ShellFrameNoDeps, {
           brainId: BRAIN_A,
           brains: [],
-          route: Route.Thread({ brainId: BRAIN_A, threadId: THREAD }),
+          route: Route.Thread({
+            brainId: BRAIN_A,
+            threadId: THREAD,
+            approvalId: Option.none(),
+          }),
           panel: "none",
           overlay: "none",
           clientSettings: reloaded,
@@ -783,7 +789,9 @@ describe("opening a thread", () => {
   it.live("focuses the composer once it is drawn", () =>
     Effect.gen(function* () {
       const selector = composerSelector(THREAD);
-      const focusing = yield* Effect.forkChild(focusOpenedComposer(selector));
+      const focusing = yield* Effect.forkChild(
+        focusOpenedComposer(selector, linkedStripSelector(THREAD))
+      );
 
       yield* Effect.sleep("10 millis");
       const field = threadDom("");
@@ -799,7 +807,9 @@ describe("opening a thread", () => {
       Effect.gen(function* () {
         const field = threadDom("");
         const focusedWith = (collapsed: boolean) =>
-          Stream.runDrain(openingFocus(composerSelector(THREAD))).pipe(
+          Stream.runDrain(
+            openingFocus(composerSelector(THREAD), linkedStripSelector(THREAD))
+          ).pipe(
             Effect.provideService(
               ComposerCollapseSetting,
               Stream.make(collapsed)
@@ -825,7 +835,12 @@ describe("opening a thread", () => {
       document.body.append(rename);
       rename.focus();
 
-      assert.isFalse(yield* focusOpenedComposer(composerSelector(THREAD)));
+      assert.isFalse(
+        yield* focusOpenedComposer(
+          composerSelector(THREAD),
+          linkedStripSelector(THREAD)
+        )
+      );
       assert.strictEqual(document.activeElement, rename);
     })
   );

@@ -33,7 +33,7 @@ const project = ProjectShell.make({
   id: ProjectId.make("prj_cairn"),
   title: "cairn",
   kind: "folder",
-  workspaceRoot: "/home/me/Developer/projects/cairn",
+  workspaceRoot: "/home/me/Developer/projects/drop-caps/cairn",
   repository: Option.some("owner/cairn"),
   projectThreadId: Option.none(),
   createdAt: at,

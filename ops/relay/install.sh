@@ -14,7 +14,7 @@ main() {
 
 	local here expected unit=cairn-bridges
 	here=$(cd "$(dirname "$0")" && pwd)
-	expected=$HOME/Developer/projects/cairn/ops/relay
+	expected=$HOME/Developer/projects/drop-caps/cairn/ops/relay
 	local unit_link=$HOME/.config/systemd/user/$unit.service
 	local health=http://172.17.0.1:3776/healthz
 
@@ -29,7 +29,7 @@ main() {
 	local scratch
 	scratch=$(mktemp -d)
 	trap 'rm -rf "${scratch:?}"' EXIT
-	sed "s|%h/Developer/projects/cairn/ops/relay|$here|g" "$here/$unit.service" >"$scratch/$unit.service"
+	sed "s|%h/Developer/projects/drop-caps/cairn/ops/relay|$here|g" "$here/$unit.service" >"$scratch/$unit.service"
 	systemd-analyze --user verify "$scratch/$unit.service"
 	echo "ok: systemd-analyze --user verify $unit.service"
 

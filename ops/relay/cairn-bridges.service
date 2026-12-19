@@ -2,9 +2,9 @@
 Description=Cairn stdio relay
 
 [Service]
-WorkingDirectory=%h/Developer/projects/cairn/ops/relay
+WorkingDirectory=%h/Developer/projects/drop-caps/cairn/ops/relay
 Environment=PATH=/usr/bin:/bin
-ExecStart=%h/Developer/projects/cairn/ops/relay/run.sh
+ExecStart=%h/Developer/projects/drop-caps/cairn/ops/relay/run.sh
 KillMode=control-group
 TimeoutStopSec=10
 Restart=always

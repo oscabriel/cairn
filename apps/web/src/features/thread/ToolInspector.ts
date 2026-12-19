@@ -1,3 +1,4 @@
+import { HAND_COMMAND_TOOL, HAND_EDIT_TOOL } from "@cairn/domain/Types";
 import { Option, Predicate, Schema } from "effect";
 import type { Html } from "effect/ui/html";
 
@@ -519,6 +520,28 @@ const diffInspector = <Msg>(
     );
 };
 
+const handEditInspector = <Msg>(
+  h: Html.H<Msg>,
+  item: WorkItem,
+  args: Schema.Json
+) =>
+  h.div
+    .attr("data-slot", "tool-inspector")
+    .attr("data-tool", HAND_EDIT_TOOL)
+    .class("tool-card")
+    .children(
+      fileHeader(
+        h,
+        Option.getOrElse(stringArg(args, ...PATH_ARGS), () => "file"),
+        []
+      ),
+      isError(item) && errorBlock(h, resultText(item)),
+      h.pre
+        .attr("data-slot", "diff")
+        .class("tool-output max-h-80")
+        .children(Option.getOrElse(stringArg(args, "diff"), () => ""))
+    );
+
 const writeInspector = <Msg>(
   h: Html.H<Msg>,
   item: WorkItem,
@@ -820,6 +843,8 @@ const webSearchInspector = <Msg>(h: Html.H<Msg>, search: WebSearch) => {
 };
 
 const INSPECTORS = [
+  HAND_COMMAND_TOOL,
+  HAND_EDIT_TOOL,
   "bash",
   "shell",
   "read_file",
@@ -860,7 +885,11 @@ export const toolInspector = <Msg>(
         return genericInspector(h, item, tool.args, actions);
       }
 
-      if (name === "bash" || name === "shell") {
+      if (name === HAND_EDIT_TOOL) {
+        return handEditInspector(h, item, tool.args);
+      }
+
+      if (name === "bash" || name === "shell" || name === HAND_COMMAND_TOOL) {
         return bashInspector(h, item, tool.args, actions);
       }
 

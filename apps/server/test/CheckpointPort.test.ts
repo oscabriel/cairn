@@ -14,7 +14,7 @@ import type { CommitId } from "@cairn/domain/aggregates/Checkpoint";
 import { BrainId, ProjectId, RunId, ThreadId } from "@cairn/domain/Ids";
 import { CheckpointPort } from "@cairn/domain/Ports";
 import type { CheckpointOutcome, CheckpointRequest } from "@cairn/domain/Ports";
-import type { Workspace } from "@cairn/domain/Types";
+import type { LocalWorkspace } from "@cairn/domain/Types";
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Clock, Context, Duration, Effect, Layer, Option } from "effect";
@@ -41,7 +41,7 @@ const PEER_THREAD = ThreadId.make("subagent-on-peer");
 
 const INDEX_SECOND = 1_700_000_000;
 
-const checkoutAt = (root: string): Workspace => ({
+const checkoutAt = (root: string): LocalWorkspace => ({
   _tag: "ProjectCheckout",
   branch: Option.none(),
   path: Option.some(root),
@@ -379,13 +379,13 @@ describe("checkpoint capture on a git repository", () => {
         write(ignored, "lib.txt", "ignored by the repository\n");
 
         const port = yield* checkpointPort();
-        const worktreeNotReady: Workspace = {
+        const worktreeNotReady: LocalWorkspace = {
           _tag: "GitWorktree",
           baseRef: "main",
           branch: Option.none(),
           path: Option.none(),
         };
-        const checkoutOnPeer: Workspace = {
+        const checkoutOnPeer: LocalWorkspace = {
           _tag: "ProjectCheckout",
           branch: Option.none(),
           path: Option.none(),

@@ -135,8 +135,9 @@ const fakeOperations = (
           return {
             childThreadId: request.childThreadId,
             title: request.title,
-            model: FAUX,
+            model: Option.some(FAUX),
             workspaceKind: "ProjectCheckout" as const,
+            place: Option.none(),
             mode: "auto" as const,
             status: "starting" as const,
           };

@@ -195,6 +195,7 @@ const childWorld = Effect.fnUntraced(function* () {
     task: BriefText.make("Read README and say what it holds."),
     model: Option.none(),
     workspace: "project",
+    place: Option.none(),
     mode: Option.none(),
     budget: Option.none(),
     doneWhen: Option.none(),

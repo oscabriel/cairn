@@ -29,12 +29,17 @@ import {
   BranchName,
   BriefText,
   DoneWhenCommand,
+  localWorkspaceOf,
   ModelSpec,
   NO_LIMIT_BUDGET,
   Title,
   WorkspacePath,
 } from "@cairn/domain/Types";
-import type { ThreadLineage, Workspace } from "@cairn/domain/Types";
+import type {
+  LocalWorkspace,
+  ThreadLineage,
+  Workspace,
+} from "@cairn/domain/Types";
 import { ShellSidebarView } from "@cairn/domain/views/ShellSidebarView";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
@@ -97,20 +102,25 @@ const WHERE = "WHERE";
 
 const Ticket = Schema.Struct({ ticket: Schema.String });
 
-const checkout = (at: Option.Option<string> = Option.none()): Workspace => ({
+const checkout = (
+  at: Option.Option<string> = Option.none()
+): LocalWorkspace => ({
   _tag: "ProjectCheckout",
   branch: Option.none(),
   path: Option.map(at, (found) => WorkspacePath.make(found)),
 });
 
-const worktree: Workspace = {
+const worktree: LocalWorkspace = {
   _tag: "GitWorktree",
   baseRef: BranchName.make("main"),
   branch: Option.none(),
   path: Option.none(),
 };
 
-const scratch: Workspace = { _tag: "ScratchDir", path: Option.none() };
+const pathOf = (workspace: Workspace): Option.Option<string> =>
+  Option.flatMap(localWorkspaceOf(workspace), (held) => held.path);
+
+const scratch: LocalWorkspace = { _tag: "ScratchDir", path: Option.none() };
 
 const git = (cwd: string, ...args: ReadonlyArray<string>): string =>
   execFileSync("git", [...args], {
@@ -168,7 +178,10 @@ const addProject = (api: CairnClient, projectId: ProjectId, root: string) =>
     isScratch: false,
   });
 
-const launchOf = (workspace: Workspace, model: ModelSpec = FAUX_MODEL) => ({
+const launchOf = (
+  workspace: LocalWorkspace,
+  model: ModelSpec = FAUX_MODEL
+) => ({
   title: Option.none(),
   model: Option.some(model),
   workspace,
@@ -223,7 +236,7 @@ const launchChild = (
   brain: Brain,
   ids: Ids,
   child: ThreadId,
-  workspace: Workspace,
+  workspace: LocalWorkspace,
   {
     lineage = subagentOf(ids.parent),
     doneWhen = "pwd",
@@ -408,7 +421,7 @@ const turnsOf = (brain: Brain, token: string, threadId: ThreadId) =>
 const specFor = (
   threadId: ThreadId,
   projectId: ProjectId,
-  workspace: Workspace
+  workspace: LocalWorkspace
 ): ConversationSpec => ({
   threadId,
   projectId,
@@ -636,7 +649,7 @@ describe("a thread's folder", () => {
                 "the child to be launched",
                 (found) => found.launched
               );
-              const folder = Option.getOrThrow(thread.workspace.path);
+              const folder = Option.getOrThrow(pathOf(thread.workspace));
               const marker = `IN_${child}_${String(round)}`;
 
               writeFileSync(path.join(folder, marker), "");
@@ -966,7 +979,7 @@ describe("a thread's folder", () => {
 
         expect({
           placedOnPeer: recorded.includes(child),
-          recordedPath: held.workspace.path,
+          recordedPath: pathOf(held.workspace),
           bash: bash.at(-1),
           check: checks.at(0),
           checkedThere: existsSync(path.join(there, "CHECKED")),
@@ -1275,7 +1288,7 @@ describe("a thread's folder", () => {
           "the child",
           (found) => found.launched
         );
-        const folder = Option.getOrThrow(thread.workspace.path);
+        const folder = Option.getOrThrow(pathOf(thread.workspace));
 
         yield* eventually(
           "the checkpoint of the first run",

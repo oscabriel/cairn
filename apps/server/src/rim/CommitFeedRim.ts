@@ -10,6 +10,7 @@ import type {
   SpendReceipt,
 } from "@cairn/domain/Types";
 import { ShellSidebarView } from "@cairn/domain/views/ShellSidebarView";
+import { isHandRun } from "@cairn/harness/hands/HandRun";
 import { ExecutorMcp } from "@cairn/harness/mcp/ExecutorMcp";
 import {
   PiHarness,
@@ -676,8 +677,10 @@ export class CommitFeed extends Context.Service<
         const known = Option.getOrElse(read, () => []);
         const inspection = yield* pi.inspect.pipe(Effect.option);
         const working = known.flatMap((thread) =>
-          thread.run.activity === "working" && Option.isSome(thread.run.runId)
-            ? [{ threadId: thread.threadId, runId: thread.run.runId.value }]
+          thread.run.activity === "working"
+            ? Option.toArray(thread.run.runId)
+                .filter((runId) => !isHandRun(runId))
+                .map((runId) => ({ threadId: thread.threadId, runId }))
             : []
         );
         const outcomes = Option.isNone(inspection)

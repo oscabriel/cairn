@@ -22,6 +22,7 @@ import {
 import {
   AttachmentRef,
   ModelSpec,
+  localWorkspaceOf,
   threadFolderOf,
   Title,
 } from "@cairn/domain/Types";
@@ -909,6 +910,16 @@ const handleMintedRefresh = ThreadViewDef.update(
 
     const { carry, forkFrom } = plan.success;
     const current = thread.value;
+    const workspace = localWorkspaceOf(current.workspace);
+
+    if (Option.isNone(workspace)) {
+      return $.evolve({
+        error: Option.some(
+          "This thread's agent runs on a hand, so its conversation cannot start over from here."
+        ),
+      });
+    }
+
     const fresh = ThreadId.make(threadId);
     const model = Option.orElse(current.model, () => fallback);
 
@@ -921,7 +932,7 @@ const handleMintedRefresh = ThreadViewDef.update(
           launch: {
             title: Option.none(),
             model,
-            workspace: current.workspace,
+            workspace: workspace.value,
             modeCeiling: current.modeCeiling,
             permissions: { mode: current.permissions.mode, allow: [] },
             budget: {
@@ -1790,6 +1801,7 @@ const workspaceLabel = (thread: ThreadRecord): string =>
     GitWorktree: ({ branch, baseRef }) =>
       titleOr(branch, `Worktree from ${baseRef}`),
     ScratchDir: () => "Scratch",
+    HandFolder: ({ hand }) => `On ${hand}`,
   });
 
 const shownFolderOf = (
@@ -2235,6 +2247,7 @@ const footerOf = (
                   sendShortcut: props.sendShortcut,
                   followUp: props.followUp,
                   workspaceLabel: workspaceLabel(shown),
+                  onHand: shown.workspace._tag === "HandFolder",
                   placeholder: THREAD_PLACEHOLDER,
                   history,
                 },

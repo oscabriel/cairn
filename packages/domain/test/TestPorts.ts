@@ -37,6 +37,7 @@ import {
   BridgeStopPort,
   CheckpointPort,
   DoneWhenPort,
+  HandPort,
   HarnessFailed,
   JudgePort,
   ModelCatalogPort,
@@ -58,6 +59,8 @@ import type {
   ConversationSpec,
   DoneWhenCheck,
   DoneWhenRequest,
+  HandAssignment,
+  HandOpening,
   JudgeRequest,
   ModelAvailability,
   ModelChoice,
@@ -129,6 +132,16 @@ export type PortCall =
       readonly choice: PermissionsChoice;
     }
   | { readonly _tag: "PeerSettle"; readonly settlement: PeerSettlement }
+  | { readonly _tag: "HandOpen"; readonly opening: HandOpening }
+  | { readonly _tag: "HandBegin"; readonly assignment: HandAssignment }
+  | { readonly _tag: "HandStop"; readonly threadId: ThreadId }
+  | { readonly _tag: "HandPermissions"; readonly choice: PermissionsChoice }
+  | { readonly _tag: "HandAnswer"; readonly request: ApprovalSignalRequest }
+  | {
+      readonly _tag: "HandOutcome";
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    }
   | { readonly _tag: "BridgeStop"; readonly threadId: ThreadId }
   | { readonly _tag: "Push"; readonly delivery: PushDelivery }
   | { readonly _tag: "ModelCheck"; readonly spec: ModelSpec }
@@ -194,6 +207,7 @@ export interface TestPorts {
     | PiHarnessPort
     | DoneWhenPort
     | PeerDelegationPort
+    | HandPort
     | BridgeStopPort
     | PushPort
     | ModelCatalogPort
@@ -571,6 +585,29 @@ export const makeTestPorts = (script: PortScript): TestPorts => {
               )
             ),
           settle: (settlement) => record({ _tag: "PeerSettle", settlement }),
+        })
+      ),
+      Context.add(
+        HandPort,
+        HandPort.of({
+          open: (opening) => record({ _tag: "HandOpen", opening }),
+          begin: (assignment) => record({ _tag: "HandBegin", assignment }),
+          stop: (threadId) => record({ _tag: "HandStop", threadId }),
+          setPermissions: (choice) =>
+            record({ _tag: "HandPermissions", choice }),
+          answer: (request) =>
+            record({ _tag: "HandAnswer", request }).pipe(
+              Effect.as("delivered" as const)
+            ),
+          readOutcome: (threadId, runId) =>
+            record({ _tag: "HandOutcome", threadId, runId }).pipe(
+              Effect.as(
+                Option.getOrElse(
+                  lookup(script.outcomes, threadId),
+                  () => NO_RUN_OUTCOME
+                )
+              )
+            ),
         })
       ),
       Context.add(

@@ -84,7 +84,7 @@ export class DeleteThreadDecision extends Domain.Decision(DeleteThread, {
       return yield* present;
     }
 
-    yield* commandThreadFrom(present.origin);
+    yield* commandThreadFrom(present);
 
     if (present.projectId !== command.projectId) {
       return yield* new ProjectThreadConflict({

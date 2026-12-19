@@ -77,7 +77,7 @@ export class ArchiveProjectThreadDecision extends Domain.Decision(
       }
 
       if (present.projectId !== command.projectId) {
-        yield* commandThreadFrom(present.origin);
+        yield* commandThreadFrom(present);
 
         return yield* new ProjectThreadConflict({
           reason: "wrong_project",
@@ -96,7 +96,7 @@ export class ArchiveProjectThreadDecision extends Domain.Decision(
         ];
       }
 
-      yield* commandThreadFrom(present.origin);
+      yield* commandThreadFrom(present);
 
       return archiveEvents(present).map((event) => thread.record(event));
     }),

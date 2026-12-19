@@ -320,6 +320,7 @@ const spawnOn = (model: string): SpawnSubagentRequest => {
     task: BriefText.make("Read README and say what it holds."),
     model: Option.some(ModelSpec.make(model)),
     workspace: "worktree",
+    place: Option.none(),
     mode: Option.none(),
     budget: Option.none(),
     doneWhen: Option.none(),

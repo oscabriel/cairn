@@ -66,7 +66,7 @@ export class MarkThreadUnreadDecision extends Domain.Decision(
         return yield* live;
       }
 
-      yield* commandThreadFrom(live.origin);
+      yield* commandThreadFrom(live);
 
       if (Option.isSome(live.lineage)) {
         return yield* new CannotMarkUnread({

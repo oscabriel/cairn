@@ -17,6 +17,7 @@ import { RunId, ThreadId } from "../Ids.ts";
 import {
   DoneWhenCheck,
   DoneWhenPort,
+  HandPort,
   HarnessFailed,
   PeerDelegationFailed,
   PeerDelegationPort,
@@ -76,7 +77,7 @@ export class SettleSubagent extends Domain.Saga(
   { key: SettlementKey, input: SettleSubagentInput },
   {
     description:
-      "Settle one run of a subagent: run its done_when check after a completed run, free its slot, read what the run reported and the typed result it submitted or owed, and hand the parent its settlement as a note, with the run's recorded detail when the conversation reported none (a launch that failed before its conversation opened), with a wake unless the parent's wakes are held or its run stopped or failed, the parent stopped the child itself, the child hit a usage limit, or the parent has already been woken by settlements sixty times in its current hour.",
+      "Settle one run of a subagent: run its done_when check after a completed run (never for a thread on a hand, whose folder is not on this brain), free its slot, read what the run reported and the typed result it submitted or owed, and hand the parent its settlement as a note, with the run's recorded detail when the conversation reported none (a launch that failed before its conversation opened), with a wake unless the parent's wakes are held or its run stopped or failed, the parent stopped the child itself, the child hit a usage limit, or the parent has already been woken by settlements sixty times in its current hour.",
   }
 ) {}
 
@@ -107,24 +108,28 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
   Effect.gen(function* () {
     const doneWhen = yield* DoneWhenPort;
     const harness = yield* PiHarnessPort;
+    const hands = yield* HandPort;
     const peers = yield* PeerDelegationPort;
     const capacity = yield* Capacity;
     const threads = yield* ThreadIndexView;
     const parents = yield* Thread;
 
-    const checkDoneWhen = (payload: SettleSubagentPayload) =>
-      payload.outcome === "completed"
+    const checkDoneWhen = (payload: SettleSubagentPayload) => {
+      const { workspace } = payload;
+
+      return payload.outcome === "completed" && workspace._tag !== "HandFolder"
         ? Activity.make({
             name: "check-done-when",
             success: Schema.OptionFromNullOr(DoneWhenCheck),
             execute: doneWhen.check({
               threadId: payload.childThreadId,
               runId: payload.runId,
-              workspace: payload.workspace,
+              workspace,
               command: payload.doneWhen,
             }),
           })
         : Effect.succeed(Option.none<DoneWhenCheck>());
+    };
 
     const releaseSlot = (threadId: ThreadId) =>
       Activity.make({
@@ -208,7 +213,10 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
       Activity.make({
         name: "read-outcome",
         success: RunOutcomeSummary,
-        execute: harness.readOutcome(payload.childThreadId, payload.runId),
+        execute:
+          payload.workspace._tag === "HandFolder"
+            ? hands.readOutcome(payload.childThreadId, payload.runId)
+            : harness.readOutcome(payload.childThreadId, payload.runId),
       });
 
     const deliver = (
@@ -262,6 +270,7 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
           summary: outcome.summary,
           result: outcome.result,
           resultMissing: outcome.resultMissing,
+          changes: outcome.changes,
           errorDetail: Option.orElse(
             outcome.errorDetail,
             () => payload.errorDetail

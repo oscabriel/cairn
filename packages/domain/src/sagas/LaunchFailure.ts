@@ -8,7 +8,7 @@ import {
 } from "../aggregates/Thread.ts";
 import type { RunReport, Thread } from "../aggregates/Thread.ts";
 import { ThreadId } from "../Ids.ts";
-import type { HarnessFailed, WorkspaceFailed } from "../Ports.ts";
+import type { HandFailed, HarnessFailed, WorkspaceFailed } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
 import { DisplayText } from "../Types.ts";
 import type { RunFailureClass, RunOutcome, SpendReceipt } from "../Types.ts";
@@ -26,6 +26,7 @@ export type LaunchFailureReason =
   | HarnessFailed["operation"]
   | "model_unavailable"
   | "peer_delegation_failed"
+  | "hand_failed"
   | "read_only_worktree";
 
 export interface LaunchFailure {
@@ -81,6 +82,12 @@ export const harnessLaunchFailure = (error: HarnessFailed): LaunchFailure => ({
   reason: error.operation,
   errorClass: error.failureClass,
   errorDetail: Option.none(),
+});
+
+export const handLaunchFailure = (error: HandFailed): LaunchFailure => ({
+  reason: "hand_failed",
+  errorClass: "unknown",
+  errorDetail: Option.some(error.detail),
 });
 
 export const launchSettledReport = (

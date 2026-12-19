@@ -5,7 +5,12 @@ import { Approval, CancelApproval } from "../aggregates/Approval.ts";
 import { StopRequested, Thread } from "../aggregates/Thread.ts";
 import type { ThreadState } from "../aggregates/Thread.ts";
 import type { ThreadId } from "../Ids.ts";
-import { BridgeStopPort, PeerDelegationPort, PiHarnessPort } from "../Ports.ts";
+import {
+  BridgeStopPort,
+  HandPort,
+  PeerDelegationPort,
+  PiHarnessPort,
+} from "../Ports.ts";
 import type { SubagentStopPolicy } from "../Types.ts";
 import { isLiveChild, ThreadDetailView } from "../views/ThreadDetailView.ts";
 import type { ThreadDetail } from "../views/ThreadDetailView.ts";
@@ -17,7 +22,7 @@ export class ExecuteStop extends Domain.Policy(
   { from: Thread, on: [StopRequested] },
   {
     description:
-      "Carry out a stop: abort the conversation, keeping its queued inputs held unless the thread is archived or deleted (an archive, a refresh or a delete drops them), and fire the bridge stop, or ask the peer brain that runs the thread; cancel its pending approvals; and stop its live children when the stop asks for that.",
+      "Carry out a stop: abort the conversation, keeping its queued inputs held unless the thread is archived or deleted (an archive, a refresh or a delete drops them), and fire the bridge stop, or ask the peer brain that runs the thread, or the hand, whose run settles as stopped only when the hand has confirmed it; cancel its pending approvals; and stop its live children when the stop asks for that.",
   }
 ) {}
 
@@ -53,6 +58,7 @@ export const ExecuteStopLive = ExecuteStop.toLayer(
     const harness = yield* PiHarnessPort;
     const bridge = yield* BridgeStopPort;
     const peers = yield* PeerDelegationPort;
+    const hands = yield* HandPort;
     const approvals = yield* Approval;
     const threads = yield* Thread;
     const details = yield* ThreadDetailView;
@@ -62,14 +68,19 @@ export const ExecuteStopLive = ExecuteStop.toLayer(
       threadId: ThreadId,
       subagents: SubagentStopPolicy
     ) {
+      const thread = yield* threads.get(Thread.ref(threadId));
+
+      if (thread._tag === "Thread" && thread.workspace._tag === "HandFolder") {
+        yield* hands.stop(threadId);
+        return;
+      }
+
       const placement = yield* peers.placementOf(threadId);
 
       if (Option.isSome(placement)) {
         yield* peers.stop(placement.value, threadId, subagents);
         return;
       }
-
-      const thread = yield* threads.get(Thread.ref(threadId));
 
       yield* harness.abort(threadId, {
         _tag: "Conversation",

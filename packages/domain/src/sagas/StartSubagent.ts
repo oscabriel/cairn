@@ -10,6 +10,8 @@ import { ProjectId, ThreadId } from "../Ids.ts";
 import type { BrainId } from "../Ids.ts";
 import { restrictOnPeer } from "../policies/RestrictOnPeer.ts";
 import {
+  HandFailed,
+  HandPort,
   HarnessFailed,
   ModelAvailability,
   ModelCatalogPort,
@@ -28,6 +30,7 @@ import {
   Budget,
   DoneWhenCommand,
   isReadOnlyMode,
+  LocalWorkspace,
   ModelSpec,
   OptionFromAbsentOrNull,
   PeerOrigin,
@@ -37,8 +40,9 @@ import {
   Title,
   Workspace,
 } from "../Types.ts";
-import type { RunFailureClass } from "../Types.ts";
+import type { HandFolder, RunFailureClass } from "../Types.ts";
 import {
+  handLaunchFailure,
   harnessLaunchFailure,
   launchStillWanted,
   readOnlyWorktreeFailure,
@@ -82,7 +86,7 @@ export class StartSubagent extends Domain.Saga(
   { key: ThreadId, input: StartSubagentInput },
   {
     description:
-      "Start a subagent, approved or spawned: check its model, then prepare its workspace and open its conversation here, or delegate it to the peer brain that runs its model with its brief, marking it launched before its brief is sent as its first input; a launch with no brief text continues its empty conversation. It opens or delegates with the permissions the subagent has at that moment, not the ones its spawn named, so a mode the user chose while it prepared holds from its first call; here it checks them against the subagent once more before the brief is sent. Once its delegation has gone out, whether or not that brain took it, a subagent that is read only by then gets read only from that brain, or is stopped with a note to its parent when that brain does not take it, a stop already asked being sent to that brain again, unless it was spawned read only, as every delegation of it then carried read only. A subagent spawned into a worktree that is read only by the time its workspace would be prepared, or by the time its delegation would first go out, fails to start without either, as a read-only spawn into a worktree is refused, so the project's worktree setup script never runs for it. A stop or archive that lands first wins: the start frees its slot and workspace and records a stopped run. On failure it frees its slot and records the failed run, with the end of a failed worktree setup's output or why its workspace could not be prepared as its detail, and the run's settlement tells the parent.",
+      "Start a subagent, approved or spawned: when it is placed in a folder on a hand, open its conversation here with no model, so nothing can run it on this brain, and give the hand its brief as the first run; otherwise check its model, then prepare its workspace and open its conversation here, or delegate it to the peer brain that runs its model with its brief, marking it launched before its brief is sent as its first input; a launch with no brief text continues its empty conversation. It opens or delegates with the permissions the subagent has at that moment, not the ones its spawn named, so a mode the user chose while it prepared holds from its first call; here it checks them against the subagent once more before the brief is sent. Once its delegation has gone out, whether or not that brain took it, a subagent that is read only by then gets read only from that brain, or is stopped with a note to its parent when that brain does not take it, a stop already asked being sent to that brain again, unless it was spawned read only, as every delegation of it then carried read only. A subagent spawned into a worktree that is read only by the time its workspace would be prepared, or by the time its delegation would first go out, fails to start without either, as a read-only spawn into a worktree is refused, so the project's worktree setup script never runs for it. A stop or archive that lands first wins: the start frees its slot and workspace and records a stopped run. On failure it frees its slot and records the failed run, with the end of a failed worktree setup's output or why its workspace could not be prepared as its detail, and the run's settlement tells the parent.",
   }
 ) {}
 
@@ -97,6 +101,20 @@ const peerTarget = (
     ? Option.some(availability.brainId)
     : Option.none();
 
+type LocalPayload = StartSubagentPayload & {
+  readonly workspace: LocalWorkspace;
+};
+
+type Started = Effect.Effect<
+  void,
+  | WorkspaceFailed
+  | HarnessFailed
+  | PeerDelegationFailed
+  | ReadOnlyWorktreeRefused
+  | HandFailed,
+  WorkflowEngine.WorkflowEngine | WorkflowEngine.WorkflowInstance
+>;
+
 const readOnlyWorktree = (
   payload: StartSubagentPayload,
   chosen: Permissions
@@ -108,6 +126,7 @@ export const StartSubagentLive = StartSubagent.toLayer(
     const workspaces = yield* WorkspacePort;
     const harness = yield* PiHarnessPort;
     const peers = yield* PeerDelegationPort;
+    const hands = yield* HandPort;
     const catalog = yield* ModelCatalogPort;
     const threads = yield* Thread;
     const projects = yield* Project;
@@ -168,7 +187,7 @@ export const StartSubagentLive = StartSubagent.toLayer(
         }),
       });
 
-    const delegateToPeer = (payload: StartSubagentPayload, brainId: BrainId) =>
+    const delegateToPeer = (payload: LocalPayload, brainId: BrainId) =>
       Activity.make({
         name: "delegate-to-peer",
         error: Schema.Union([PeerDelegationFailed, ReadOnlyWorktreeRefused]),
@@ -239,7 +258,7 @@ export const StartSubagentLive = StartSubagent.toLayer(
         ),
       });
 
-    const launchOnPeer = (payload: StartSubagentPayload, brainId: BrainId) =>
+    const launchOnPeer = (payload: LocalPayload, brainId: BrainId) =>
       Effect.gen(function* () {
         if (!(yield* launchStillWanted(threads, payload.key, "delegate"))) {
           return yield* abandon(payload.key);
@@ -262,11 +281,76 @@ export const StartSubagentLive = StartSubagent.toLayer(
         return yield* Effect.fromResult(delegated);
       });
 
-    const launchHere = (payload: StartSubagentPayload) =>
+    const launchOnHand = (payload: StartSubagentPayload, place: HandFolder) =>
+      Effect.gen(function* () {
+        if (!(yield* launchStillWanted(threads, payload.key, "open"))) {
+          yield* abandon(payload.key);
+
+          return;
+        }
+
+        yield* Activity.make({
+          name: "open-on-hand",
+          error: HandFailed,
+          execute: Effect.gen(function* () {
+            const project = yield* projects.get(Project.ref(payload.projectId));
+
+            yield* hands.open({
+              threadId: payload.key,
+              lineage: payload.lineage,
+              role: threadRoleOf(Option.some(payload.lineage), false),
+              projectTitle: projectTitleOf(project),
+              place,
+              permissions: yield* permissions.current(
+                payload.key,
+                payload.permissions
+              ),
+            });
+            yield* hands.setPermissions({
+              threadId: payload.key,
+              permissions: yield* permissions.current(
+                payload.key,
+                payload.permissions
+              ),
+            });
+          }),
+        });
+        yield* markLaunched(payload.key, place);
+
+        if (!(yield* launchStillWanted(threads, payload.key, "submit"))) {
+          yield* abandon(payload.key);
+
+          return;
+        }
+
+        yield* Activity.make({
+          name: "begin-on-hand",
+          error: HandFailed,
+          execute: Option.match(payload.initialPrompt, {
+            onNone: () => Effect.void,
+            onSome: (text) =>
+              hands.begin({
+                threadId: payload.key,
+                requestId: payload.requestId,
+                text,
+              }),
+          }),
+        });
+
+        if (!(yield* launchStillWanted(threads, payload.key, "begun"))) {
+          yield* Activity.make({
+            name: "stop-on-hand",
+            error: HandFailed,
+            execute: hands.stop(payload.key),
+          });
+        }
+      });
+
+    const launchHere = (payload: LocalPayload) =>
       Effect.gen(function* () {
         const workspace = yield* Activity.make({
           name: "prepare-workspace",
-          success: Workspace,
+          success: LocalWorkspace,
           error: Schema.Union([WorkspaceFailed, ReadOnlyWorktreeRefused]),
           execute: Effect.gen(function* () {
             const now = yield* permissions.current(
@@ -349,9 +433,7 @@ export const StartSubagentLive = StartSubagent.toLayer(
           }),
       });
 
-    return Effect.fn("StartSubagent.run")(function* (
-      payload: StartSubagentPayload
-    ) {
+    const launchLocal = Effect.fnUntraced(function* (payload: LocalPayload) {
       const threadId = payload.key;
       const availability = yield* checkModel(payload.model);
 
@@ -365,16 +447,22 @@ export const StartSubagentLive = StartSubagent.toLayer(
 
       const target = peerTarget(availability, payload.origin);
 
-      const launch: Effect.Effect<
-        void,
-        | WorkspaceFailed
-        | HarnessFailed
-        | PeerDelegationFailed
-        | ReadOnlyWorktreeRefused,
-        WorkflowEngine.WorkflowEngine | WorkflowEngine.WorkflowInstance
-      > = Option.isSome(target)
+      const launch: Started = Option.isSome(target)
         ? launchOnPeer(payload, target.value)
         : launchHere(payload);
+
+      return yield* launch;
+    });
+
+    return Effect.fn("StartSubagent.run")(function* (
+      payload: StartSubagentPayload
+    ) {
+      const threadId = payload.key;
+      const { workspace } = payload;
+      const launch: Started =
+        workspace._tag === "HandFolder"
+          ? launchOnHand(payload, workspace)
+          : launchLocal({ ...payload, workspace });
 
       return yield* launch.pipe(
         Effect.catchTags({
@@ -382,6 +470,7 @@ export const StartSubagentLive = StartSubagent.toLayer(
             compensate(threadId, workspaceLaunchFailure(error)),
           HarnessFailed: (error) =>
             compensate(threadId, harnessLaunchFailure(error)),
+          HandFailed: (error) => compensate(threadId, handLaunchFailure(error)),
           ReadOnlyWorktreeRefused: () =>
             compensate(threadId, readOnlyWorktreeFailure),
           PeerDelegationFailed: () =>

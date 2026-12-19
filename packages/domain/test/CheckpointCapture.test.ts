@@ -21,7 +21,7 @@ import {
 } from "../src/aggregates/Thread.ts";
 import { ThreadId } from "../src/Ids.ts";
 import type { RunId } from "../src/Ids.ts";
-import type { Workspace } from "../src/Types.ts";
+import type { LocalWorkspace } from "../src/Types.ts";
 import { ChangedFilesView } from "../src/views/ChangedFilesView.ts";
 import {
   checkout,
@@ -68,7 +68,7 @@ const COMMIT_1 = CommitId.make("b".repeat(40));
 
 const fakeCommit = (turn: number): CommitId => fakeCommitOf(T1, turn);
 
-const preparedWorktree: Workspace = {
+const preparedWorktree: LocalWorkspace = {
   ...worktree,
   path: Option.some("/srv/cairn/worktrees/t-1"),
 };

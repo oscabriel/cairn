@@ -84,9 +84,20 @@ interface FailedRun {
   readonly archived: boolean;
   readonly couldNotStart: boolean;
   readonly canTryAgain: boolean;
+  readonly onHand: boolean;
   readonly resumable: boolean;
   readonly resumesAt: Option.Option<DateTime.Utc>;
 }
+
+const titleOf = (failed: FailedRun): string => {
+  if (failed.couldNotStart) {
+    return "This thread could not start.";
+  }
+
+  return failed.onHand && failed.failure === "unknown"
+    ? "How this thread's last run ended is not known."
+    : "This thread's last run failed.";
+};
 
 const failedRunOf =
   (threadId: ThreadId) =>
@@ -100,6 +111,7 @@ const failedRunOf =
           archived: thread.archived,
           couldNotStart: couldNotStart(threadId, thread.run),
           canTryAgain: canRetryLaunch(thread),
+          onHand: thread.workspace._tag === "HandFolder",
           resumable: Option.isSome(limitedRunOf(thread, threadId)),
           resumesAt: Option.flatMap(thread.run.runId, (runId) =>
             Option.map(armedFor(thread, runId), (armed) => armed.at)
@@ -301,10 +313,12 @@ const runDetailOf = (
   failed: FailedRun,
   reset: Option.Option<DateTime.Utc>
 ): string =>
-  [
-    failureSentence(failed, reset),
-    ...Option.toArray(Option.map(failed.providerWords, providerWordsText)),
-  ].join(" ");
+  failed.onHand && Option.isSome(failed.providerWords)
+    ? failed.providerWords.value
+    : [
+        failureSentence(failed, reset),
+        ...Option.toArray(Option.map(failed.providerWords, providerWordsText)),
+      ].join(" ");
 
 const launchDetailOf = (failed: FailedRun): string =>
   Option.getOrElse(failed.providerWords, () =>
@@ -375,7 +389,7 @@ const offersTryAgain = (failed: FailedRun): boolean =>
   failed.couldNotStart && failed.canTryAgain;
 
 const offersContinue = (failed: FailedRun): boolean =>
-  !failed.couldNotStart && !failed.archived;
+  !failed.couldNotStart && !failed.archived && !failed.onHand;
 
 const hiddenBy = (model: RunBannerModel, failed: FailedRun): boolean =>
   !offersTryAgain(failed) && sameFailure(model.dismissed, failed.failureKey);
@@ -443,9 +457,7 @@ export const RunBannerNoDeps = RunBannerDef.make({
           Banner(h, {
             tone: "failed",
             mark: Option.none(),
-            title: failed.couldNotStart
-              ? "This thread could not start."
-              : "This thread's last run failed.",
+            title: titleOf(failed),
             detail: Option.some(detail),
             actions: [
               ...(offersTryAgain(failed)

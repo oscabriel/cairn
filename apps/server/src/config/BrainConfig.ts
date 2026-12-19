@@ -2,7 +2,7 @@ import { isIP } from "node:net";
 import path from "node:path";
 
 import { BrainId } from "@cairn/domain/Ids";
-import { isHttpUrl, isOrigin, Title } from "@cairn/domain/Types";
+import { HandName, isHttpUrl, isOrigin, Title } from "@cairn/domain/Types";
 import {
   Array as Arr,
   Config,
@@ -38,6 +38,25 @@ export const AuthMode = Schema.Literals([
 
 export type AuthMode = typeof AuthMode.Type;
 
+const AbsolutePath = Schema.String.check(Schema.isPattern(/^\/[^\0\n\r]*$/u));
+
+export const DEFAULT_HAND_HOME = ".cairn-hand";
+
+export const HandConfig = Schema.Struct({
+  host: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][\w.@-]{0,127}$/u)),
+  runtime: AbsolutePath,
+  agent: AbsolutePath,
+  home: Schema.String.check(Schema.isPattern(/^[\w./-]{1,512}$/u)).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_HAND_HOME))
+  ),
+});
+
+export type HandConfig = typeof HandConfig.Type;
+
+export const HandConfigs = Schema.Record(HandName, HandConfig);
+
+export type HandConfigs = typeof HandConfigs.Type;
+
 export const BrainSettingsPatch = Schema.Struct({
   name: Schema.OptionFromOptionalKey(Title),
   listenHost: Schema.OptionFromOptionalKey(Schema.String),
@@ -56,6 +75,7 @@ export const BrainSettingsPatch = Schema.Struct({
   allowInsecureLocal: Schema.OptionFromOptionalKey(Schema.Boolean),
   idleCompaction: Schema.OptionFromOptionalKey(Schema.Boolean),
   autoResumeLimited: Schema.OptionFromOptionalKey(Schema.Boolean),
+  hands: Schema.OptionFromOptionalKey(HandConfigs),
 });
 
 export type BrainSettingsPatch = typeof BrainSettingsPatch.Type;
@@ -78,6 +98,7 @@ export const EMPTY_PATCH: BrainSettingsPatch = {
   allowInsecureLocal: Option.none(),
   idleCompaction: Option.none(),
   autoResumeLimited: Option.none(),
+  hands: Option.none(),
 };
 
 export const BrainFile = Schema.Struct({
@@ -163,6 +184,7 @@ export interface ResolvedBrainConfig {
   readonly allowInsecureLocal: boolean;
   readonly idleCompaction: boolean;
   readonly autoResumeLimited: boolean;
+  readonly hands: HandConfigs;
   readonly paths: BrainPaths;
 }
 
@@ -204,6 +226,7 @@ const merge = (
   ),
   idleCompaction: firstSome(over.idleCompaction, under.idleCompaction),
   autoResumeLimited: firstSome(over.autoResumeLimited, under.autoResumeLimited),
+  hands: firstSome(over.hands, under.hands),
 });
 
 const invalid = (setting: string, message: string) =>
@@ -412,6 +435,7 @@ export const resolveBrainConfig = (
         settings.autoResumeLimited,
         () => false
       ),
+      hands: Option.getOrElse(settings.hands, (): HandConfigs => ({})),
       paths: brainPathsOf(dataDir),
     };
   });
@@ -598,6 +622,7 @@ export const brainConfigInputFromEnv = Effect.gen(function* () {
       allowInsecureLocal: env.allowInsecureLocal,
       idleCompaction: env.idleCompaction,
       autoResumeLimited: env.autoResumeLimited,
+      hands: Option.none(),
     },
   } satisfies BrainConfigInput;
 }).pipe(

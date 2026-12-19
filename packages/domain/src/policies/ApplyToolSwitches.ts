@@ -10,7 +10,7 @@ export class ApplyToolSwitches extends Domain.Policy(
   { from: Thread, on: [ToolSwitchesChanged] },
   {
     description:
-      "Carry a thread's tool switches to its conversation, where the skills section and skill commands read them: a skill switched off is left out of the thread's next run and is not expanded when typed. A thread a peer brain runs keeps the skills that brain offers it.",
+      "Carry a thread's tool switches to its conversation, where the skills section and skill commands read them: a skill switched off is left out of the thread's next run and is not expanded when typed. A thread a peer brain runs keeps the skills that brain offers it, and one on a hand the skills its agent finds there.",
   }
 ) {}
 
@@ -24,6 +24,17 @@ export const ApplyToolSwitchesLive = ApplyToolSwitches.toLayer(
       const thread = yield* threads.get(source);
 
       if (thread._tag !== "Thread" || thread.deleted) {
+        return;
+      }
+
+      if (thread.workspace._tag === "HandFolder") {
+        yield* Effect.logInfo("tool switches not applied").pipe(
+          Effect.annotateLogs({
+            event: "tool switches not applied",
+            threadId: source.id,
+            reason: "hand",
+          })
+        );
         return;
       }
 

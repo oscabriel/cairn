@@ -242,8 +242,9 @@ describe("delegation results", () => {
     const spawned = spawnText({
       childThreadId: CHILD,
       title: Title.make("Read the parser"),
-      model: ModelSpec.make("faux/faux-1"),
+      model: Option.some(ModelSpec.make("faux/faux-1")),
       workspaceKind: "ProjectCheckout",
+      place: Option.none(),
       mode: "auto",
       status: "starting",
     });
@@ -258,6 +259,7 @@ describe("delegation results", () => {
       childThreadId: CHILD,
       title: Option.some(Title.make("Read the parser")),
       alreadyStopped: false,
+      hand: Option.none(),
     });
 
     for (const text of [spawned, sent, stopped]) {

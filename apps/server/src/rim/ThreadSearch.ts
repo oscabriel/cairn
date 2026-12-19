@@ -286,7 +286,7 @@ export class ThreadSearch extends Context.Service<
                   Option.flatMap(state, (found): Option.Option<Candidate> =>
                     found._tag === "Thread" &&
                     !found.deleted &&
-                    mayCommandThreadFrom(actor, found.origin) &&
+                    mayCommandThreadFrom(actor, found) &&
                     Option.match(onlyIn, {
                       onNone: () => true,
                       onSome: (projectId) => found.projectId === projectId,

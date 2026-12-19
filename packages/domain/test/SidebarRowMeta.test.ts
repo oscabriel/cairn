@@ -16,7 +16,7 @@ import {
 import { CurrentActor } from "../src/Auth.ts";
 import { BRAIN_KEY } from "../src/Ids.ts";
 import type { RunId, ThreadId } from "../src/Ids.ts";
-import type { Spent, Workspace } from "../src/Types.ts";
+import type { Spent, LocalWorkspace } from "../src/Types.ts";
 import { ShellSidebarView } from "../src/views/ShellSidebarView.ts";
 import type { ShellSidebar, ThreadRow } from "../src/views/ShellSidebarView.ts";
 import {
@@ -44,7 +44,7 @@ const minutesIn = (minutes: number) => DateTime.add(STORY_START, { minutes });
 
 const SPENT: Spent = { tokens: 4200, listMicros: 63_000, unpricedTokens: 0 };
 
-const onBranch: Workspace = {
+const onBranch: LocalWorkspace = {
   _tag: "GitWorktree",
   baseRef: "main",
   branch: Option.some("cairn/seedlings"),

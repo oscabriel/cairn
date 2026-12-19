@@ -8,7 +8,7 @@ import {
   workspaceFolderOf,
   WorkspacePath,
 } from "../src/Types.ts";
-import type { RelationToParent, Workspace } from "../src/Types.ts";
+import type { RelationToParent, LocalWorkspace } from "../src/Types.ts";
 
 const ROOT = Option.some("/project");
 
@@ -16,7 +16,7 @@ const PARENT = ThreadId.make("t-parent");
 
 const workspacesAt = (
   at: Option.Option<string>
-): Readonly<Record<Workspace["_tag"], Workspace>> => {
+): Readonly<Record<LocalWorkspace["_tag"], LocalWorkspace>> => {
   const path = Option.map(at, (found) => WorkspacePath.make(found));
 
   return {

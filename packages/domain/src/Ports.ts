@@ -33,6 +33,8 @@ import {
   CriterionSpec,
   DisplayText,
   DoneWhenCommand,
+  HandFolder,
+  LocalWorkspace,
   ModelSpec,
   OptionFromAbsentOrNull,
   PeerOrigin,
@@ -87,7 +89,7 @@ export class WorkspaceFailed extends Schema.TaggedError<WorkspaceFailed>()(
 export const PreparedWorkspace = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
-  workspace: Workspace,
+  workspace: LocalWorkspace,
 });
 
 export type PreparedWorkspace = typeof PreparedWorkspace.Type;
@@ -97,7 +99,7 @@ export class WorkspacePort extends Context.Service<
   {
     prepare(
       request: PreparedWorkspace
-    ): Effect.Effect<Workspace, WorkspaceFailed>;
+    ): Effect.Effect<LocalWorkspace, WorkspaceFailed>;
     release(threadId: ThreadId): Effect.Effect<void>;
     discard(threadId: ThreadId): Effect.Effect<void>;
   }
@@ -135,7 +137,7 @@ export const ConversationSpec = Schema.Struct({
   origin: PeerOrigin,
   projectTitle: Schema.OptionFromNullOr(Title),
   model: Schema.OptionFromNullOr(ModelSpec),
-  workspace: Workspace,
+  workspace: LocalWorkspace,
   permissions: Permissions,
 });
 
@@ -270,11 +272,20 @@ const FalseWhenAbsent = Schema.Boolean.pipe(
   Schema.withDecodingDefaultKey(Effect.succeed(false))
 );
 
+export const FolderChanges = Schema.Struct({
+  text: SettlementText,
+  truncated: Schema.Boolean,
+  elsewhere: Schema.Array(DisplayText),
+});
+
+export type FolderChanges = typeof FolderChanges.Type;
+
 export const RunOutcomeSummary = Schema.Struct({
   summary: Schema.OptionFromNullOr(SettlementSummary),
   errorDetail: Schema.OptionFromNullOr(DisplayText),
   result: OptionFromAbsentOrNull(TypedResult),
   resultMissing: FalseWhenAbsent,
+  changes: OptionFromAbsentOrNull(FolderChanges),
 });
 
 export type RunOutcomeSummary = typeof RunOutcomeSummary.Type;
@@ -284,6 +295,7 @@ export const NO_RUN_OUTCOME: RunOutcomeSummary = {
   errorDetail: Option.none(),
   result: Option.none(),
   resultMissing: false,
+  changes: Option.none(),
 };
 
 export const CommandEnding = Schema.Literals([
@@ -309,6 +321,7 @@ export const HarnessNote = Schema.Union([
     summary: OptionFromAbsentOrNull(SettlementSummary),
     result: OptionFromAbsentOrNull(TypedResult),
     resultMissing: FalseWhenAbsent,
+    changes: OptionFromAbsentOrNull(FolderChanges),
     errorDetail: OptionFromAbsentOrNull(DisplayText),
     wakesPaused: FalseWhenAbsent,
     parentStop: OptionFromAbsentOrNull(ParentStop),
@@ -413,7 +426,7 @@ export class AttachmentCleanupPort extends Context.Service<
 export const DoneWhenRequest = Schema.Struct({
   threadId: ThreadId,
   runId: RunId,
-  workspace: Workspace,
+  workspace: LocalWorkspace,
   command: Schema.OptionFromNullOr(DoneWhenCommand),
 });
 
@@ -453,7 +466,7 @@ export const PeerLaunch = Schema.Struct({
   lineage: ThreadLineage,
   title: Schema.OptionFromNullOr(Title),
   model: Schema.OptionFromNullOr(ModelSpec),
-  workspace: Workspace,
+  workspace: LocalWorkspace,
   permissions: Permissions,
   budget: Budget,
   initialPrompt: Schema.OptionFromNullOr(BriefText),
@@ -492,6 +505,57 @@ export class PeerDelegationPort extends Context.Service<
     ): Effect.Effect<void, PeerDelegationFailed>;
   }
 >()("cairn/domain/Ports/PeerDelegationPort") {}
+
+export const HandOperation = Schema.Literals([
+  "open",
+  "begin",
+  "stop",
+  "permissions",
+  "answer",
+]);
+
+export class HandFailed extends Schema.TaggedError<HandFailed>()("HandFailed", {
+  threadId: ThreadId,
+  operation: HandOperation,
+  detail: DisplayText,
+  retryable: Schema.Boolean,
+}) {}
+
+export const HandOpening = Schema.Struct({
+  threadId: ThreadId,
+  lineage: ThreadLineage,
+  role: ThreadRole,
+  projectTitle: Schema.OptionFromNullOr(Title),
+  place: HandFolder,
+  permissions: Permissions,
+});
+
+export type HandOpening = typeof HandOpening.Type;
+
+export const HandAssignment = Schema.Struct({
+  threadId: ThreadId,
+  requestId: RequestId,
+  text: BriefText,
+});
+
+export type HandAssignment = typeof HandAssignment.Type;
+
+export class HandPort extends Context.Service<
+  HandPort,
+  {
+    open(opening: HandOpening): Effect.Effect<void, HandFailed>;
+    begin(assignment: HandAssignment): Effect.Effect<void, HandFailed>;
+    stop(threadId: ThreadId): Effect.Effect<void, HandFailed>;
+    setPermissions(choice: PermissionsChoice): Effect.Effect<void, HandFailed>;
+    answer(
+      request: ApprovalSignalRequest
+    ): Effect.Effect<ApprovalSignalOutcome, HandFailed>;
+    readOutcome(
+      threadId: ThreadId,
+      runId: RunId
+    ): Effect.Effect<RunOutcomeSummary>;
+  }
+>()("cairn/domain/Ports/HandPort") {}
 
 export class BridgeStopPort extends Context.Service<
   BridgeStopPort,
@@ -558,7 +622,7 @@ export type ModelAvailability = typeof ModelAvailability.Type;
 export const CheckpointRequest = Schema.Struct({
   threadId: ThreadId,
   projectId: ProjectId,
-  workspace: Workspace,
+  workspace: LocalWorkspace,
   turn: CheckpointTurn,
   runId: Schema.OptionFromNullOr(RunId),
   previous: Schema.OptionFromNullOr(CommitId),

@@ -8,14 +8,16 @@ import {
   ApprovalExpired,
 } from "../aggregates/Approval.ts";
 import type { ApprovalState } from "../aggregates/Approval.ts";
+import { Thread } from "../aggregates/Thread.ts";
 import { ApprovalId, ThreadId } from "../Ids.ts";
 import {
   ApprovalSignalOutcome,
+  HandPort,
   isSettledSignal,
   PiHarnessPort,
   requestIdOf,
 } from "../Ports.ts";
-import type { ApprovalSignal } from "../Ports.ts";
+import type { ApprovalSignal, ApprovalSignalRequest } from "../Ports.ts";
 import type { ApprovalKind, QuestionPayload } from "../Types.ts";
 import { policyRetry } from "./PolicyRetry.ts";
 
@@ -36,7 +38,7 @@ export class DeliverApprovalSignal extends Domain.Policy(
   },
   {
     description:
-      "Signal the waiting conversation once a tool gate, question, workflow launch, secret request or goal proposal settles. A delivered, duplicate or closed signal is done; an invalid or unknown one fails so the inbox delivers it again. Briefs and budget raises park no harness task, so they settle through their decisions and sagas and are never signalled. A question asked without blocking parks nothing either: its answer reaches the asking thread as a note that wakes it.",
+      "Signal the waiting conversation once a tool gate, question, workflow launch, secret request or goal proposal settles, or the hand whose agent waits on it when the thread runs on one. A delivered, duplicate or closed signal is done; an invalid or unknown one fails so the inbox delivers it again. Briefs and budget raises park no harness task, so they settle through their decisions and sagas and are never signalled. A question asked without blocking parks nothing either: its answer reaches the asking thread as a note that wakes it.",
   }
 ) {}
 
@@ -82,7 +84,20 @@ const unblockedQuestion = (
 export const DeliverApprovalSignalLive = DeliverApprovalSignal.toLayer(
   Effect.gen(function* () {
     const harness = yield* PiHarnessPort;
+    const hands = yield* HandPort;
     const approvals = yield* Approval;
+    const threads = yield* Thread;
+
+    const signal = Effect.fn("DeliverApprovalSignal.signal")(function* (
+      request: ApprovalSignalRequest
+    ) {
+      const thread = yield* threads.get(Thread.ref(request.threadId));
+
+      return yield* thread._tag === "Thread" &&
+      thread.workspace._tag === "HandFolder"
+        ? hands.answer(request)
+        : harness.signalApproval(request);
+    });
 
     return Effect.fn("DeliverApprovalSignal.handle")(function* ({
       source,
@@ -150,14 +165,12 @@ export const DeliverApprovalSignalLive = DeliverApprovalSignal.toLayer(
         return;
       }
 
-      const outcome = yield* harness
-        .signalApproval({
-          threadId: event.threadId,
-          approvalId: source.id,
-          key: requestIdOf(envelope, "signal"),
-          signal: signalOf(event),
-        })
-        .pipe(Effect.orDie);
+      const outcome = yield* signal({
+        threadId: event.threadId,
+        approvalId: source.id,
+        key: requestIdOf(envelope, "signal"),
+        signal: signalOf(event),
+      }).pipe(Effect.orDie);
 
       yield* isSettledSignal(outcome)
         ? Effect.logDebug("approval signal settled").pipe(

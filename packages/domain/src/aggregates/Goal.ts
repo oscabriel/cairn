@@ -241,7 +241,7 @@ const lifecycleGoal = Effect.fn("Goal.lifecycleGoal")(function* (
     return yield* bound;
   }
 
-  yield* commandThreadFrom(bound.origin);
+  yield* commandThreadFrom(bound);
 
   return bound;
 });
@@ -382,7 +382,7 @@ export class Goal extends Domain.Aggregate(
             return yield* bound;
           }
 
-          yield* commandThreadFrom(bound.origin);
+          yield* commandThreadFrom(bound);
 
           if (bound.status === "cleared") {
             return yield* new GoalInactive({

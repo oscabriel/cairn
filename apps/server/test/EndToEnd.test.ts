@@ -36,7 +36,7 @@ import {
 import type {
   ApprovalPayload,
   Permissions,
-  Workspace,
+  LocalWorkspace,
 } from "@cairn/domain/Types";
 import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
 import { durable } from "@cairn/harness/pi/Durable";
@@ -143,7 +143,7 @@ const History = Schema.Struct({ items: Schema.Array(Schema.Unknown) });
 
 const fullAccess: Permissions = { mode: "full-access", allow: [] };
 
-const projectCheckout: Workspace = {
+const projectCheckout: LocalWorkspace = {
   _tag: "ProjectCheckout",
   branch: Option.none(),
   path: Option.none(),
@@ -448,7 +448,7 @@ const settingsEventTags = (file: string) =>
 
 const brief = (
   model: Option.Option<ModelSpec>,
-  workspace: Workspace
+  workspace: LocalWorkspace
 ): ApprovalPayload => ({
   _tag: "subagent_brief",
   title: Title.make("Investigate"),
@@ -1906,7 +1906,7 @@ describe("Cairn end to end", () => {
         const sibling = ThreadId.make("t-e2e-sibling");
         const firstBrief = ApprovalId.make("brief-e2e-first");
         const secondBrief = ApprovalId.make("brief-e2e-second");
-        const worktree: Workspace = {
+        const worktree: LocalWorkspace = {
           _tag: "GitWorktree",
           baseRef: BranchName.make("main"),
           branch: Option.none(),

@@ -5,6 +5,8 @@ import { ApprovalId, ThreadId } from "./Ids.ts";
 import { PROPOSE_PLAN_TOOL } from "./PlanTools.ts";
 import { Divergence } from "./Ports.ts";
 import {
+  HandFolder,
+  HandName,
   ModelSpec,
   NonNegativeInt,
   OptionFromAbsentOrNull,
@@ -186,8 +188,9 @@ export type ModelsDetails = typeof ModelsDetails.Type;
 export const SubagentSpawnDetails = Schema.Struct({
   childThreadId: ThreadId,
   title: Title,
-  model: ModelSpec,
+  model: OptionFromAbsentOrNull(ModelSpec),
   workspaceKind: WorkspaceKind,
+  place: OptionFromAbsentOrNull(HandFolder),
   mode: PermissionMode,
   status: SpawnStatus,
 });
@@ -218,6 +221,7 @@ export const SubagentStopDetails = Schema.Struct({
   childThreadId: ThreadId,
   title: Schema.OptionFromNullOr(Title),
   alreadyStopped: Schema.Boolean,
+  hand: OptionFromAbsentOrNull(HandName),
 });
 
 export type SubagentStopDetails = typeof SubagentStopDetails.Type;

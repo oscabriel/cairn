@@ -151,6 +151,7 @@ describe("data kept before subagent briefs and the wake guard", () => {
         }),
         result: Option.none(),
         resultMissing: false,
+        changes: Option.none(),
         errorDetail: Option.some("It broke"),
         wakesPaused: true,
         parentStop: Option.none(),

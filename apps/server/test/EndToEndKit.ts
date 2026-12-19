@@ -70,6 +70,7 @@ export interface BrainOptions {
   readonly faux?: boolean;
   readonly fauxModels?: ReadonlyArray<string>;
   readonly fauxProvider?: string;
+  readonly around?: Layer.Layer<never>;
 }
 
 const modelsOf = (faux: Option.Option<FauxProviderHandle>) => {
@@ -104,7 +105,7 @@ export const bootBrain = Effect.fnUntraced(function* (options: BrainOptions) {
     harnessModels: Option.some(modelsOf(faux)),
     bridge: false,
     agentDir: Option.none(),
-  });
+  }).pipe(Layer.provide(options.around ?? Layer.empty));
   const context = yield* Layer.buildWithScope(brain, scope).pipe(
     Effect.tapCause(() => Scope.close(scope, Exit.void))
   );

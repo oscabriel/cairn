@@ -4,12 +4,16 @@ import { CurrentActor, Forbidden } from "./Auth.ts";
 import type { Actor } from "./Auth.ts";
 import type { Decider, PeerOrigin } from "./Types.ts";
 
+interface PlacedThread {
+  readonly origin: PeerOrigin;
+}
+
 export const mayCommandThreadFrom = (
   actor: Actor,
-  origin: PeerOrigin
+  thread: PlacedThread
 ): boolean =>
   actor._tag !== "PeerBrain" ||
-  (Option.isSome(origin) && origin.value === actor.brainId);
+  (Option.isSome(thread.origin) && thread.origin.value === actor.brainId);
 
 export const originOf = (actor: Actor): PeerOrigin =>
   actor._tag === "PeerBrain" ? Option.some(actor.brainId) : Option.none();
@@ -25,10 +29,10 @@ export const commandBrainWide = Effect.fn("CommandAccess.commandBrainWide")(
 );
 
 export const commandThreadFrom = Effect.fn("CommandAccess.commandThreadFrom")(
-  function* (origin: PeerOrigin) {
+  function* (thread: PlacedThread) {
     const actor = yield* CurrentActor;
 
-    return mayCommandThreadFrom(actor, origin)
+    return mayCommandThreadFrom(actor, thread)
       ? undefined
       : yield* new Forbidden({ reason: "peer_scope" });
   }
@@ -36,11 +40,11 @@ export const commandThreadFrom = Effect.fn("CommandAccess.commandThreadFrom")(
 
 export const commandThreadAsOrigin = Effect.fn(
   "CommandAccess.commandThreadAsOrigin"
-)(function* (origin: PeerOrigin) {
+)(function* (thread: PlacedThread) {
   const actor = yield* CurrentActor;
 
   return actor._tag === "PeerBrain"
-    ? yield* commandThreadFrom(origin)
+    ? yield* commandThreadFrom(thread)
     : yield* new Forbidden({ reason: "peer_scope" });
 });
 

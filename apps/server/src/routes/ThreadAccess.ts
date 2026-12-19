@@ -17,7 +17,7 @@ export const verdictOf = (actor: Actor, state: ThreadState): ThreadVerdict => {
     return "missing";
   }
 
-  return mayCommandThreadFrom(actor, state.origin) ? "allowed" : "forbidden";
+  return mayCommandThreadFrom(actor, state) ? "allowed" : "forbidden";
 };
 
 export const settleVerdict = <E1, E2>(

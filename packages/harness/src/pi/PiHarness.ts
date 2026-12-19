@@ -13,6 +13,7 @@ import type {
   ApprovalSignalRequest,
   ConversationSpec,
   DoneWhenCheck,
+  FolderChanges,
   ModelChoice,
   NoteDelivery,
   PermissionsChoice,
@@ -183,7 +184,7 @@ import {
   ThreadDoc,
   threadStateOf,
 } from "./ThreadDoc.ts";
-import type { ThreadDocState } from "./ThreadDoc.ts";
+import type { ThreadDocSpec, ThreadDocState } from "./ThreadDoc.ts";
 import {
   admitNote,
   queuedWakeFor,
@@ -320,6 +321,10 @@ const atPath = (path: Option.Option<string>): string =>
   Option.match(path, { onNone: () => "", onSome: (found) => ` at ${found}` });
 
 const workspaceText = (workspace: Workspace): string => {
+  if (workspace._tag === "HandFolder") {
+    return `${workspace.folder} on the hand ${workspace.hand}, not on this brain`;
+  }
+
   if (workspace._tag === "GitWorktree") {
     const branch = Option.match(workspace.branch, {
       onNone: () => "git worktree",
@@ -364,13 +369,18 @@ const parentStopLines = (stop: ParentStop): ReadonlyArray<string> => [
   ...Option.toArray(Option.map(stop.reason, (reason) => `Reason: ${reason}`)),
 ];
 
-const summaryLabel = (summary: SettlementSummary): string =>
-  summary.from === "report"
-    ? Option.match(summary.status, {
-        onNone: () => "Its report:",
-        onSome: (status) => `Its report (status: ${status}):`,
-      })
+const summaryLabel = (summary: SettlementSummary, onHand: boolean): string => {
+  if (summary.from === "report") {
+    return Option.match(summary.status, {
+      onNone: () => "Its report:",
+      onSome: (status) => `Its report (status: ${status}):`,
+    });
+  }
+
+  return onHand
+    ? "Its last message:"
     : "It did not call report. Its last message:";
+};
 
 const resultJson = (value: TypedResult["value"]): string => {
   const pretty = JSON.stringify(value, null, 2);
@@ -393,6 +403,24 @@ export const WAKES_PAUSED_TEXT =
 const cutLine = (childThreadId: ThreadId): string =>
   `The summary was cut at ${String(SETTLEMENT_INLINE_LIMIT)} characters. Call subagent_status with thread_id "${childThreadId}" to read the rest.`;
 
+const changesText = (changes: FolderChanges): string =>
+  [
+    ...(changes.elsewhere.length === 0
+      ? []
+      : ["Its edits also moved or reached these:", ...changes.elsewhere]),
+    ...(changes.text === ""
+      ? []
+      : [
+          "What it changed in its folder there:",
+          "```diff",
+          changes.text,
+          "```",
+        ]),
+    ...(changes.truncated
+      ? ["The diff was cut. The rest is only in that folder."]
+      : []),
+  ].join("\n");
+
 const settlementText = (note: SettlementNote): string => {
   const head = [
     "Cairn note: a subagent settled.",
@@ -413,10 +441,18 @@ const settlementText = (note: SettlementNote): string => {
       Option.map(note.errorDetail, (detail) => `Error: ${detail}`)
     ),
   ];
+  const onHand = Option.exists(
+    note.workspace,
+    ({ _tag }) => _tag === "HandFolder"
+  );
   const body = Option.match(note.summary, {
-    onNone: () => ["It left no report and no final message."],
+    onNone: () => [
+      onHand
+        ? "It left no final message."
+        : "It left no report and no final message.",
+    ],
     onSome: (summary) => [
-      `${summaryLabel(summary)}\n${summary.text}`,
+      `${summaryLabel(summary, onHand)}\n${summary.text}`,
       ...(summary.truncated ? [cutLine(note.childThreadId)] : []),
     ],
   });
@@ -426,6 +462,7 @@ const settlementText = (note: SettlementNote): string => {
     ...Option.toArray(Option.map(note.result, typedResultText)),
     ...(note.resultMissing ? [RESULT_MISSING_TEXT] : []),
     ...body,
+    ...Option.toArray(Option.map(note.changes, changesText)),
     ...(note.wakesPaused ? [WAKES_PAUSED_TEXT] : []),
   ].join("\n\n");
 };
@@ -552,10 +589,7 @@ const modelChange = (chosen: ChosenModel) => ({
   thinkingLevel: Option.getOrNull(chosen.thinkingLevel),
 });
 
-const writeThreadDoc = (
-  thread: ThreadDocState,
-  spec: ConversationSpec
-): void => {
+const writeThreadDoc = (thread: ThreadDocState, spec: ThreadDocSpec): void => {
   const state = threadStateOf(spec);
 
   thread.threadId = state.threadId;
@@ -616,8 +650,8 @@ const bindRole = async (
   return wrote || narrowed || scoped ? "changed" : "unchanged";
 };
 
-const bindThread =
-  (spec: ConversationSpec) =>
+export const bindThread =
+  (spec: ThreadDocSpec) =>
   async (tx: Tx, conversationId: ConversationId): Promise<void> => {
     const index = await tx.doc(ThreadIndexDoc);
     const thread = await tx.doc(ThreadDoc, conversationId);
@@ -1112,6 +1146,7 @@ export const runOutcomeOf = (
     ),
     result,
     resultMissing: resultOwed && Option.isNone(result),
+    changes: Option.none(),
   };
 };
 

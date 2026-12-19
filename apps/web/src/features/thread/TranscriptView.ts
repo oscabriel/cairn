@@ -719,11 +719,14 @@ const assistantMeta = <Msg>(
         onNone: () => null,
         onSome: (model) => h.span.children(modelLabel(model)),
       }),
-      Option.match(row.usage, {
-        onNone: () => null,
-        onSome: (usage) =>
-          h.span.class("tabular-nums").children(usageLabel(usage)),
-      }),
+      Option.match(
+        Option.filter(row.usage, ({ totalTokens }) => totalTokens > 0),
+        {
+          onNone: () => null,
+          onSome: (usage) =>
+            h.span.class("tabular-nums").children(usageLabel(usage)),
+        }
+      ),
       row.text.trim() !== "" &&
         Option.match(context.onReply, {
           onNone: () => null,

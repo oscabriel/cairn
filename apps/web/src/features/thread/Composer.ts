@@ -349,6 +349,7 @@ export const ComposerProps = Schema.Struct({
   sendShortcut: SendShortcut,
   followUp: FollowUpBehaviour,
   workspaceLabel: Schema.String,
+  onHand: Schema.optionalKey(Schema.Boolean),
   placeholder: Schema.String,
   history: Schema.Array(Schema.String),
 });
@@ -500,6 +501,7 @@ interface ModelChoice {
   readonly chosen: Option.Option<ModelSpec>;
   readonly stamp: Option.Option<ModelSpec>;
   readonly loaded: boolean;
+  readonly ready: boolean;
   readonly neededText: string;
 }
 
@@ -512,14 +514,25 @@ const brainSettingsOf = (
   AsyncResult.isSuccess(result) ? result.value.state : Option.none();
 
 export const modelChoiceOf = (
-  target: ComposerTarget,
+  { target, onHand = false }: ComposerProps,
   heroModel: Option.Option<ModelSpec>,
   settings: Option.Option<BrainSettings>
 ): ModelChoice => {
   const fallback = Option.flatMap(settings, resolveFallbackModel);
   const named = target._tag === "Thread" ? target.model : heroModel;
 
+  if (onHand) {
+    return {
+      chosen: Option.none(),
+      stamp: Option.none(),
+      loaded: true,
+      ready: true,
+      neededText: "",
+    };
+  }
+
   return {
+    ready: Option.isSome(Option.orElse(named, () => fallback)),
     chosen: Option.orElse(named, () => fallback),
     stamp:
       target._tag === "Thread" && Option.isNone(target.model)
@@ -713,7 +726,7 @@ const choiceNow = ($: {
   };
 }): ModelChoice =>
   modelChoiceOf(
-    $.props.target,
+    $.props,
     $.model.heroModel,
     brainSettingsOf($.queries.settings)
   );
@@ -791,7 +804,7 @@ const sendPlan = (
     return { model, events: [], commands: [] };
   }
 
-  if (Option.isNone(choice.chosen)) {
+  if (!choice.ready) {
     return {
       model: {
         ...model,
@@ -2180,7 +2193,41 @@ export const sendHint = (context: SendKeyContext): string => {
   return `${keys.primary} ${first}, ${keys.alternate} ${second}, ${keys.breaksLine} breaks the line`;
 };
 
-const attachButton = (h: Html.H<ComposerMessage>, scope: string) =>
+const modelPicker = (
+  h: Html.H<ComposerMessage>,
+  input: {
+    readonly scope: string;
+    readonly choice: ModelChoice;
+    readonly onHand: boolean;
+    readonly openRequest: ComposerModel["pickerRequest"];
+  }
+) =>
+  !input.onHand &&
+  ModelPickerNoDeps(h, {
+    key: `model:${input.scope}`,
+    props: {
+      selected: input.choice.chosen,
+      fallbackLabel: input.choice.loaded
+        ? CHOOSE_MODEL_LABEL
+        : LOADING_MODELS_LABEL,
+      triggerLabel: "Choose model",
+      placement: "up",
+      showThinking: true,
+      excludeBridge: false,
+      allowClear: false,
+      openRequest: input.openRequest,
+    },
+    onEmit: {
+      Selected: ({ spec }) => ComposerMessage.PickedModel({ spec }),
+    },
+  });
+
+const attachButton = (
+  h: Html.H<ComposerMessage>,
+  scope: string,
+  onHand: boolean
+) =>
+  !onHand &&
   h.label
     .attrs({ title: "Attach files", "data-slot": "attach" })
     .class(
@@ -2935,11 +2982,11 @@ export const ComposerNoDeps = ComposerDef.make({
     const modes = target._tag === "Thread" ? target.modes : PICKABLE_MODES;
     const working = target._tag === "Thread" && target.working;
     const choice = modelChoiceOf(
-      target,
+      h.props,
       model.heroModel,
       brainSettingsOf(h.queries.settings)
     );
-    const needsModel = Option.isNone(choice.chosen);
+    const needsModel = !choice.ready;
     const menuId = `composer-menu-${scope}`;
     const menu = menuOf(h.props, model, h.queries);
     const menuOpen = menu._tag !== "Closed";
@@ -3108,30 +3155,18 @@ export const ComposerNoDeps = ComposerDef.make({
           .class(look.footer)
           .children(
             h.div.class(footerControlsClass(look, layout)).children(
-              attachButton(h, scope),
+              attachButton(h, scope, h.props.onHand === true),
               dictateButton(
                 h,
                 model.dictation,
                 ComposerMessage.PressedDictate(),
                 dictationKeyText()
               ),
-              ModelPickerNoDeps(h, {
-                key: `model:${scope}`,
-                props: {
-                  selected: choice.chosen,
-                  fallbackLabel: choice.loaded
-                    ? CHOOSE_MODEL_LABEL
-                    : LOADING_MODELS_LABEL,
-                  triggerLabel: "Choose model",
-                  placement: "up",
-                  showThinking: true,
-                  excludeBridge: false,
-                  allowClear: false,
-                  openRequest: model.pickerRequest,
-                },
-                onEmit: {
-                  Selected: ({ spec }) => ComposerMessage.PickedModel({ spec }),
-                },
+              modelPicker(h, {
+                scope,
+                choice,
+                onHand: h.props.onHand === true,
+                openRequest: model.pickerRequest,
               }),
               modeControl(h, {
                 scope,

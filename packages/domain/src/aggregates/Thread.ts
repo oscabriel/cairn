@@ -25,6 +25,7 @@ import {
   isModeWithin,
   isReadOnlyMode,
   isValidBudget,
+  LocalWorkspace,
   ModelSpec,
   NonNegativeInt,
   NOTHING_SPENT,
@@ -260,7 +261,7 @@ export type ThreadState = typeof ThreadState.Type;
 export const LaunchSpec = Schema.Struct({
   title: Schema.OptionFromNullOr(Title),
   model: Schema.OptionFromNullOr(ModelSpec),
-  workspace: Workspace,
+  workspace: LocalWorkspace,
   modeCeiling: PermissionMode,
   permissions: Permissions,
   budget: BudgetRequest,
@@ -438,6 +439,20 @@ export const ReadOnlySpawnReason = Schema.Literals(["worktree", "done_when"]);
 
 export type ReadOnlySpawnReason = typeof ReadOnlySpawnReason.Type;
 
+export const HandSpawnProblem = Schema.Literals([
+  "read_only",
+  "done_when",
+  "model",
+]);
+
+export class InvalidHandSpawn extends Domain.Rejection("InvalidHandSpawn", {
+  reason: HandSpawnProblem,
+}) {}
+
+export class HandChoosesModel extends Domain.Rejection("HandChoosesModel", {
+  threadId: ThreadId,
+}) {}
+
 export class InvalidReadOnlySpawn extends Domain.Rejection(
   "InvalidReadOnlySpawn",
   { reason: ReadOnlySpawnReason },
@@ -574,7 +589,7 @@ export class SetModel extends Domain.Command("SetModel", {
   middleware: [AuthMiddleware],
   input: { threadId: ThreadId, model: ModelSpec },
   events: [ModelChanged],
-  rejects: [ThreadNotFound, ThreadArchivedError, Forbidden],
+  rejects: [ThreadNotFound, ThreadArchivedError, HandChoosesModel, Forbidden],
 }) {}
 
 export class SetPermissions extends Domain.Command("SetPermissions", {
@@ -781,6 +796,24 @@ export const readOnlySpawnProblem = (
 
   return Option.isSome(doneWhen)
     ? Option.some(new InvalidReadOnlySpawn({ reason: "done_when" }))
+    : Option.none();
+};
+
+export const handSpawnProblem = (
+  mode: PermissionMode,
+  doneWhen: Option.Option<DoneWhenCommand>,
+  model: Option.Option<ModelSpec>
+): Option.Option<InvalidHandSpawn> => {
+  if (isReadOnlyMode(mode)) {
+    return Option.some(new InvalidHandSpawn({ reason: "read_only" }));
+  }
+
+  if (Option.isSome(doneWhen)) {
+    return Option.some(new InvalidHandSpawn({ reason: "done_when" }));
+  }
+
+  return Option.isSome(model)
+    ? Option.some(new InvalidHandSpawn({ reason: "model" }))
     : Option.none();
 };
 
@@ -1005,6 +1038,7 @@ export const limitedRunOf = (
   state._tag === "Thread" &&
   !state.archived &&
   !state.deleted &&
+  state.workspace._tag !== "HandFolder" &&
   state.run.activity === "failed" &&
   Option.contains(state.run.errorClass, "usage_limit") &&
   !couldNotStart(threadId, state.run) &&
@@ -1261,7 +1295,7 @@ export class Thread extends Domain.Aggregate(
           return yield* live;
         }
 
-        yield* commandThreadFrom(live.origin);
+        yield* commandThreadFrom(live);
 
         const problem = launchRetryProblem(live);
 
@@ -1280,7 +1314,7 @@ export class Thread extends Domain.Aggregate(
             return yield* live;
           }
 
-          yield* commandThreadFrom(live.origin);
+          yield* commandThreadFrom(live);
 
           return Option.contains(live.title, command.title) &&
             Option.contains(live.titleSource, "user")
@@ -1296,7 +1330,7 @@ export class Thread extends Domain.Aggregate(
             return yield* live;
           }
 
-          yield* commandThreadFrom(live.origin);
+          yield* commandThreadFrom(live);
 
           return live.launched
             ? [new TitleRegenerationRequested({})]
@@ -1317,7 +1351,11 @@ export class Thread extends Domain.Aggregate(
           return yield* live;
         }
 
-        yield* commandThreadFrom(live.origin);
+        yield* commandThreadFrom(live);
+
+        if (live.workspace._tag === "HandFolder") {
+          return yield* new HandChoosesModel({ threadId: command.threadId });
+        }
 
         return Option.contains(live.model, command.model)
           ? []
@@ -1331,7 +1369,7 @@ export class Thread extends Domain.Aggregate(
             return yield* live;
           }
 
-          yield* commandThreadFrom(live.origin);
+          yield* commandThreadFrom(live);
 
           const problem = modeProblem(
             command.permissions.mode,
@@ -1353,7 +1391,7 @@ export class Thread extends Domain.Aggregate(
             return yield* live;
           }
 
-          yield* commandThreadAsOrigin(live.origin);
+          yield* commandThreadAsOrigin(live);
 
           return command.interaction === "plan" &&
             !isReadOnlyMode(live.permissions.mode)
@@ -1373,7 +1411,7 @@ export class Thread extends Domain.Aggregate(
             return yield* live;
           }
 
-          yield* commandThreadFrom(live.origin);
+          yield* commandThreadFrom(live);
 
           if (!live.launched) {
             return yield* new ThreadNotLaunched({ threadId: command.threadId });
@@ -1396,7 +1434,7 @@ export class Thread extends Domain.Aggregate(
           return yield* live;
         }
 
-        yield* commandThreadFrom(live.origin);
+        yield* commandThreadFrom(live);
 
         return isValidBudget(command.budget)
           ? [new BudgetUpdated({ budget: command.budget })]
@@ -1416,7 +1454,7 @@ export class Thread extends Domain.Aggregate(
           return yield* live;
         }
 
-        yield* commandThreadFrom(live.origin);
+        yield* commandThreadFrom(live);
 
         return stopEvents(live, command.subagents, UNATTRIBUTED_STOP);
       }),
@@ -1461,7 +1499,7 @@ export class Thread extends Domain.Aggregate(
             return yield* live;
           }
 
-          yield* commandThreadFrom(live.origin);
+          yield* commandThreadFrom(live);
 
           const limited = limitedRunOf(live, command.threadId);
 
@@ -1480,7 +1518,7 @@ export class Thread extends Domain.Aggregate(
             return yield* live;
           }
 
-          yield* commandThreadFrom(live.origin);
+          yield* commandThreadFrom(live);
 
           return Option.match(live.limitResume, {
             onNone: () => [],

@@ -49,6 +49,8 @@ import type {
   BrainConfigInput,
   ResolvedBrainConfig,
 } from "./config/BrainConfig.ts";
+import { HandAccess } from "./hand/HandAccess.ts";
+import { Hands } from "./hand/Hands.ts";
 import { seedBrain } from "./model/BootSeed.ts";
 import { DomainAccess, DomainModel } from "./model/DomainAccess.ts";
 import { AttachmentSweep } from "./ops/AttachmentSweep.ts";
@@ -70,6 +72,7 @@ import {
 import { CheckpointPortLive } from "./ports/CheckpointPortLive.ts";
 import { DoneWhenPortLive } from "./ports/DoneWhenPortLive.ts";
 import { DoneWhenRegistry } from "./ports/DoneWhenRegistry.ts";
+import { HandPortLive } from "./ports/HandPortLive.ts";
 import { JudgePortLive, JudgeWorkLive } from "./ports/JudgePortLive.ts";
 import {
   PeerDelegationPortLive,
@@ -217,6 +220,7 @@ const foundationLayer = Layer.mergeAll(
   attachmentsLayer,
   configured((config) => SignedTokens.layerAt(config.paths.signingKey)),
   HarnessAccess.layer,
+  HandAccess.layer,
   DoneWhenRegistry.layer,
   configured((config) =>
     CredentialVault.layerFile({ dataDir: config.dataDir })
@@ -333,6 +337,7 @@ const portsLayer = Layer.mergeAll(
   DoneWhenPortLive.pipe(Layer.provide(DoneWhenRegistry.commands)),
   CheckpointPortLive,
   PeerDelegationPortLive,
+  HandPortLive,
   BridgeStopPortLive,
   PushPortLive,
   PeerModelCatalogLive,
@@ -345,6 +350,7 @@ const portsLayer = Layer.mergeAll(
       LocalModels.layer,
       PeerPlacements.layer,
       PeerLink.layer,
+      Hands.layer,
       PushKeys.layer,
       PushTransport.layerFetch
     )
@@ -488,6 +494,7 @@ export const brainServer = (
   const filled = Layer.mergeAll(
     DomainAccess.fillFromModel,
     HarnessAccess.fillFromHarness,
+    HandAccess.fillFromHands,
     CommitFeed.layer,
     RollingBackup.schedule,
     AttachmentSweep

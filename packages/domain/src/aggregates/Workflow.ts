@@ -777,7 +777,7 @@ export class Workflow extends Domain.Aggregate(
           return yield* present;
         }
 
-        yield* commandThreadFrom(present.origin);
+        yield* commandThreadFrom(present);
 
         const node = nodeOf(present, command.nodeId);
 
@@ -800,7 +800,7 @@ export class Workflow extends Domain.Aggregate(
             return yield* present;
           }
 
-          yield* commandThreadFrom(present.origin);
+          yield* commandThreadFrom(present);
 
           if (present.status === "stopped") {
             return [];

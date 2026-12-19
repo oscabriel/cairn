@@ -2,7 +2,7 @@ import * as Domain from "@alchemy.run/domain";
 import { Effect, Option } from "effect";
 
 import { InteractionModeChanged, Thread } from "../aggregates/Thread.ts";
-import { PeerDelegationPort, PiHarnessPort } from "../Ports.ts";
+import { HandPort, PeerDelegationPort, PiHarnessPort } from "../Ports.ts";
 import { carryPermissions } from "./CarryPermissions.ts";
 import { policyRetry } from "./PolicyRetry.ts";
 
@@ -19,11 +19,11 @@ export const ApplyInteractionModeLive = ApplyInteractionMode.toLayer(
   Effect.gen(function* () {
     const harness = yield* PiHarnessPort;
     const peers = yield* PeerDelegationPort;
+    const hands = yield* HandPort;
     const threads = yield* Thread;
     const carry = carryPermissions(
       threads,
-      peers,
-      harness,
+      { peers, hands, harness },
       "ApplyInteractionMode"
     );
 

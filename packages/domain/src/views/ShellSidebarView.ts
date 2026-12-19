@@ -159,7 +159,9 @@ export const lastActivityOf = (thread: SidebarThread): DateTime.Utc =>
 export const branchOfWorkspace = (
   workspace: Workspace
 ): Option.Option<typeof BranchName.Type> =>
-  workspace._tag === "ScratchDir" ? Option.none() : workspace.branch;
+  workspace._tag === "ScratchDir" || workspace._tag === "HandFolder"
+    ? Option.none()
+    : workspace.branch;
 
 const requestKindsOf = (
   requests: ReadonlyArray<SidebarRequest>

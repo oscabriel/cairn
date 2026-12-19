@@ -15,6 +15,7 @@ import type {
   AskUserStatus,
   SendDelivery,
 } from "@cairn/domain/SubagentTools";
+import { HAND_COMMAND_TOOL, HAND_EDIT_TOOL } from "@cairn/domain/Types";
 import type { ReportStatus } from "@cairn/domain/Types";
 import { Array as Arr, Option, Predicate } from "effect";
 import type { Schema } from "effect";
@@ -55,6 +56,8 @@ const KIND_BY_NAME: Readonly<Record<string, ToolKind>> = {
   exec: "command",
   bashoutput: "command",
   killshell: "command",
+  [HAND_COMMAND_TOOL]: "command",
+  [HAND_EDIT_TOOL]: "edit",
   glob: "search",
   grep: "search",
   find: "search",
@@ -522,6 +525,9 @@ const writeSummary: Summarizer = (args) => `Wrote ${pathOf(args)}`;
 
 const editSummary: Summarizer = (args) => `Edited ${pathOf(args)}`;
 
+const handEditSummary: Summarizer = (args, settled, running) =>
+  `${verb(phaseOf(settled, running), { running: "Proposed edit to", done: "Edited", attempted: "Did not edit" })} ${pathOf(args)}`;
+
 const bashSummary: Summarizer = (args, _settled, running) => {
   const command = Option.getOrElse(stringArg(args, "command"), () => "");
 
@@ -598,10 +604,14 @@ const spawnSummary: Summarizer = (args, settled, running) => {
   );
   const named = Option.map(stringArg(args, "model"), (spec) =>
     Option.getOrElse(
-      Option.map(delegated, (details) => details.model),
+      Option.flatMap(
+        delegated,
+        (details): Option.Option<string> => details.model
+      ),
       () => spec
     )
   );
+  const hand = stringArg(args, "hand");
   const phase = phaseOf(settled, running);
   const head = Option.match(title, {
     onNone: () =>
@@ -614,10 +624,13 @@ const spawnSummary: Summarizer = (args, settled, running) => {
       `${verb(phase, { running: "Starting", done: "Started", attempted: "Start" })} subagent ${quoted(shown)}`,
   });
 
-  return Option.match(named, {
-    onNone: () => head,
-    onSome: (spec) => `${head} on ${modelShortName(spec)}`,
-  });
+  return Option.match(
+    Option.orElse(hand, () => Option.map(named, modelShortName)),
+    {
+      onNone: () => head,
+      onSome: (where) => `${head} on ${where}`,
+    }
+  );
 };
 
 const SEND_DELIVERY: Readonly<Record<SendDelivery, string>> = {
@@ -914,6 +927,8 @@ const SUMMARIZERS: Readonly<Record<string, Summarizer>> = {
   multiedit: editSummary,
   bash: bashSummary,
   shell: bashSummary,
+  [HAND_COMMAND_TOOL]: bashSummary,
+  [HAND_EDIT_TOOL]: handEditSummary,
   glob: globSummary,
   grep: grepSummary,
   codemode: () => "Run workflow script",

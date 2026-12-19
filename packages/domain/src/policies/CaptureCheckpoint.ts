@@ -15,6 +15,7 @@ import {
 } from "../aggregates/Thread.ts";
 import { CheckpointPort } from "../Ports.ts";
 import { skipBecause } from "../Skip.ts";
+import { localWorkspaceOf } from "../Types.ts";
 import { policyRetry } from "./PolicyRetry.ts";
 
 export class CaptureCheckpoint extends Domain.Policy(
@@ -22,7 +23,7 @@ export class CaptureCheckpoint extends Domain.Policy(
   { from: Thread, on: [ThreadLaunched, RunSettled] },
   {
     description:
-      "Capture a checkpoint of a thread's working folder when it is launched (turn 0) and when a run ends its turn (the next turn after the latest recorded), and record it, or the failed capture, under a command id made from the thread and the turn. A run continued by a successor, a scratch thread, a run already recorded and a folder with no git repository record nothing.",
+      "Capture a checkpoint of a thread's working folder when it is launched (turn 0) and when a run ends its turn (the next turn after the latest recorded), and record it, or the failed capture, under a command id made from the thread and the turn. A run continued by a successor, a scratch thread, a thread on a hand, whose folder is not on this brain, a run already recorded and a folder with no git repository record nothing.",
   }
 ) {}
 
@@ -39,7 +40,13 @@ export const CaptureCheckpointLive = CaptureCheckpoint.toLayer(
 
       const thread = yield* threads.get(source);
 
-      if (thread._tag !== "Thread" || thread.workspace._tag === "ScratchDir") {
+      if (thread._tag !== "Thread") {
+        return;
+      }
+
+      const workspace = localWorkspaceOf(thread.workspace);
+
+      if (Option.isNone(workspace) || workspace.value._tag === "ScratchDir") {
         return;
       }
 
@@ -55,7 +62,7 @@ export const CaptureCheckpointLive = CaptureCheckpoint.toLayer(
       const outcome = yield* port.capture({
         threadId: source.id,
         projectId: thread.projectId,
-        workspace: thread.workspace,
+        workspace: workspace.value,
         turn: turn.value,
         runId,
         previous: recorded.lastCommit,

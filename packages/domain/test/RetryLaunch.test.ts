@@ -28,7 +28,11 @@ import type { ThreadId } from "../src/Ids.ts";
 import { WorkspaceFailed, WorkspacePort } from "../src/Ports.ts";
 import type { PreparedWorkspace } from "../src/Ports.ts";
 import { DisplayText, NOTHING_SPENT } from "../src/Types.ts";
-import type { Permissions, ThreadLineage, Workspace } from "../src/Types.ts";
+import type {
+  Permissions,
+  ThreadLineage,
+  LocalWorkspace,
+} from "../src/Types.ts";
 import { ThreadIndexView } from "../src/views/ThreadIndexView.ts";
 import {
   autoWakeCounted,
@@ -209,7 +213,7 @@ const runOf = (state: ThreadState) =>
 
 const workspacesOf = (
   prepared: ReadonlyArray<PreparedWorkspace>
-): ReadonlyArray<readonly [ThreadId, Workspace]> =>
+): ReadonlyArray<readonly [ThreadId, LocalWorkspace]> =>
   prepared.map((request) => [request.threadId, request.workspace] as const);
 
 describe("Try again on a launch that could not start", () => {

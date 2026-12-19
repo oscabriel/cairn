@@ -361,6 +361,7 @@ const workingChildWorld = Effect.fnUntraced(function* (
     task: BriefText.make(BRIEF),
     model: Option.none(),
     workspace: "project",
+    place: Option.none(),
     mode,
     budget: Option.none(),
     doneWhen: Option.none(),

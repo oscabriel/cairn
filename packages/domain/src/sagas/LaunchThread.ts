@@ -27,6 +27,8 @@ import {
 import { skipBecause } from "../Skip.ts";
 import {
   DisplayText,
+  LocalWorkspace,
+  localWorkspaceOf,
   ModelSpec,
   OptionFromAbsentOrNull,
   Permissions,
@@ -34,7 +36,6 @@ import {
   threadRoleOf,
   TrimmedNonEmptyString,
   withAllowedTools,
-  Workspace,
 } from "../Types.ts";
 import type { PeerOrigin } from "../Types.ts";
 import {
@@ -66,7 +67,7 @@ export const LaunchThreadInput = {
   lineage: Schema.OptionFromNullOr(ThreadLineage),
   origin: OptionFromAbsentOrNull(BrainId),
   model: Schema.OptionFromNullOr(ModelSpec),
-  workspace: Workspace,
+  workspace: LocalWorkspace,
   permissions: Permissions,
   requestId: RequestId,
   forkFrom: OptionFromAbsentOrNull(ForkPoint),
@@ -93,7 +94,7 @@ interface LaunchedThread {
   readonly lineage: Option.Option<ThreadLineage>;
   readonly origin: PeerOrigin;
   readonly model: Option.Option<ModelSpec>;
-  readonly workspace: Workspace;
+  readonly workspace: LocalWorkspace;
   readonly permissions: Permissions;
   readonly forkFrom: Option.Option<ForkPoint>;
 }
@@ -112,7 +113,8 @@ const launchFailureOf = (error: HarnessFailed): LaunchFailure =>
 
 const launchInputOf = (
   threadId: ThreadId,
-  thread: LaunchedThread,
+  thread: Omit<LaunchedThread, "workspace">,
+  workspace: LocalWorkspace,
   requestId: RequestId
 ) => ({
   threadId: Option.some(threadId),
@@ -120,7 +122,7 @@ const launchInputOf = (
   lineage: thread.lineage,
   origin: thread.origin,
   model: thread.model,
-  workspace: thread.workspace,
+  workspace,
   permissions: thread.permissions,
   requestId,
   forkFrom: thread.forkFrom,
@@ -159,7 +161,7 @@ export const LaunchThreadLive = LaunchThread.toLayer(
       Effect.gen(function* () {
         const workspace = yield* Activity.make({
           name: "prepare-workspace",
-          success: Workspace,
+          success: LocalWorkspace,
           error: WorkspaceFailed,
           execute: workspaces.prepare({
             threadId,
@@ -304,10 +306,12 @@ export const LaunchThreadOnLaunchLive = LaunchThreadOnLaunch.toLayer(
       const requestId = requestIdOf(envelope, "first-turn");
 
       if (event._tag === "LaunchRequested") {
-        if (!isSubagentLaunch(event.lineage)) {
+        const workspace = localWorkspaceOf(event.workspace);
+
+        if (!isSubagentLaunch(event.lineage) && Option.isSome(workspace)) {
           yield* launches.start(
             firstLaunchKeyOf(source.id),
-            launchInputOf(source.id, event, requestId)
+            launchInputOf(source.id, event, workspace.value, requestId)
           );
         }
 
@@ -316,10 +320,16 @@ export const LaunchThreadOnLaunchLive = LaunchThreadOnLaunch.toLayer(
 
       const thread = yield* threads.get(source).pipe(Effect.orDie);
 
-      if (thread._tag === "Thread" && !isSubagentLaunch(thread.lineage)) {
+      if (thread._tag !== "Thread" || isSubagentLaunch(thread.lineage)) {
+        return;
+      }
+
+      const workspace = localWorkspaceOf(thread.workspace);
+
+      if (Option.isSome(workspace)) {
         yield* launches.start(
           retriedLaunchKeyOf(source.id, envelope),
-          launchInputOf(source.id, thread, requestId)
+          launchInputOf(source.id, thread, workspace.value, requestId)
         );
       }
     });

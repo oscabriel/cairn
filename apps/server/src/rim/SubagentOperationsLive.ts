@@ -66,6 +66,7 @@ import type {
 } from "@cairn/domain/SubagentTools";
 import {
   BranchName,
+  handFolderOf,
   isModeWithin,
   isReadOnlyMode,
   READ_ONLY_MODE,
@@ -75,7 +76,9 @@ import type {
   ApprovalRoute,
   BudgetRequest,
   DisplayText,
+  HandFolder,
   ModelSpec,
+  PermissionMode,
   RunActivity,
   ThinkingLevel,
   Workspace,
@@ -119,10 +122,13 @@ import {
   SubagentArchived,
   SubagentAwaitsAnswer,
   SubagentBusy,
+  SubagentHandRefused,
+  SubagentHandUnknown,
   SubagentLevelUnsupported,
   SubagentModelOnPeer,
   SubagentModelUnavailable,
   SubagentNotFound,
+  SubagentOnHand,
   SubagentOperations,
   SubagentStillStopping,
   SubagentsUnavailable,
@@ -130,6 +136,8 @@ import {
 } from "@cairn/harness/tools/SubagentTools";
 import type {
   AskParentRequest,
+  HandRefusal,
+  HandSendRefusal,
   InspectSubagentRequest,
   ModelChoice,
   ModelListing,
@@ -154,6 +162,7 @@ import {
 } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 
+import { HandAccess } from "../hand/HandAccess.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { firstLine, git, gitOk } from "../ports/Git.ts";
 import { HarnessAccess } from "./HarnessAccess.ts";
@@ -375,6 +384,50 @@ interface QueueChanged {
   readonly newItem: Option.Option<number>;
 }
 
+const handRefusalOf = (
+  request: SpawnSubagentRequest,
+  mode: PermissionMode
+): Option.Option<HandRefusal> => {
+  if (isReadOnlyMode(mode)) {
+    return Option.some("read_only");
+  }
+
+  if (Option.isSome(request.doneWhen)) {
+    return Option.some("done_when");
+  }
+
+  if (Option.isSome(request.model)) {
+    return Option.some("model");
+  }
+
+  if (request.workspace === "worktree") {
+    return Option.some("worktree");
+  }
+
+  return Option.map(request.budget, () => "budget" as const);
+};
+
+const handSendRefusalOf = (
+  request: SendToSubagentRequest,
+  child: ThreadRecord
+): Option.Option<HandSendRefusal> => {
+  if (request.freshContext) {
+    return Option.some("fresh_context");
+  }
+
+  if (Option.isSome(request.model)) {
+    return Option.some("model");
+  }
+
+  if (Option.isSome(request.outputSchema)) {
+    return Option.some("output_schema");
+  }
+
+  return isReadOnlyMode(child.permissions.mode)
+    ? Option.some("read_only")
+    : Option.none();
+};
+
 const unnumbered = (outcome: SubagentQueueOutcome): QueueChanged => ({
   outcome,
   newItem: Option.none(),
@@ -443,6 +496,7 @@ export const SubagentOperationsLive = Layer.effect(
   Effect.gen(function* () {
     const access = yield* DomainAccess;
     const harnessAccess = yield* HarnessAccess;
+    const handAccess = yield* HandAccess;
     const catalog = yield* ModelCatalogPort;
     const registry = yield* ProviderRegistry;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -541,12 +595,42 @@ export const SubagentOperationsLive = Layer.effect(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner)
       );
 
+    const placeChecked = Effect.fn("SubagentOperations.placeChecked")(
+      function* (
+        request: SpawnSubagentRequest,
+        place: HandFolder,
+        mode: PermissionMode
+      ) {
+        const { names } = yield* handAccess.hands;
+
+        if (!names.includes(place.hand)) {
+          return yield* new SubagentHandUnknown({
+            hand: place.hand,
+            known: names,
+          });
+        }
+
+        const reason = handRefusalOf(request, mode);
+
+        return Option.isSome(reason)
+          ? yield* new SubagentHandRefused({
+              hand: place.hand,
+              reason: reason.value,
+            })
+          : place;
+      }
+    );
+
     const workspaceFor = Effect.fn("SubagentOperations.workspaceFor")(
       function* (
         request: SpawnSubagentRequest,
         parent: ThreadRecord,
         project: ProjectState
       ) {
+        if (Option.isSome(request.place)) {
+          return request.place.value;
+        }
+
         if (
           isScratchProject(project) ||
           parent.workspace._tag === "ScratchDir"
@@ -625,7 +709,10 @@ export const SubagentOperationsLive = Layer.effect(
           () => request.model
         );
 
-        if (Option.isNone(child) || Option.isNone(model)) {
+        if (
+          Option.isNone(child) ||
+          (Option.isNone(model) && Option.isNone(request.place))
+        ) {
           return yield* unavailable(
             "spawn",
             true
@@ -635,8 +722,9 @@ export const SubagentOperationsLive = Layer.effect(
         return {
           childThreadId: request.childThreadId,
           title: Option.getOrElse(child.value.title, () => request.title),
-          model: model.value,
+          model,
           workspaceKind: child.value.workspace._tag,
+          place: handFolderOf(child.value.workspace),
           mode: child.value.permissions.mode,
           status,
         } satisfies SubagentSpawnDetails;
@@ -712,6 +800,10 @@ export const SubagentOperationsLive = Layer.effect(
           });
         }
 
+        if (Option.isSome(request.place)) {
+          yield* placeChecked(request, request.place.value, modes.mode);
+        }
+
         const readOnly = readOnlySpawnProblem(
           modes.mode,
           request.workspace === "worktree" ? "GitWorktree" : "ProjectCheckout",
@@ -753,6 +845,16 @@ export const SubagentOperationsLive = Layer.effect(
             doneWhen: request.doneWhen,
           }),
           request.commandId
+        ).pipe(
+          Effect.catchTag("InvalidHandSpawn", (refused) =>
+            Option.match(request.place, {
+              onNone: () => Effect.die(refused),
+              onSome: ({ hand }) =>
+                Effect.fail(
+                  new SubagentHandRefused({ hand, reason: refused.reason })
+                ),
+            })
+          )
         );
 
         return yield* spawnDetails(request, status);
@@ -1033,25 +1135,78 @@ export const SubagentOperationsLive = Layer.effect(
           );
     });
 
-    const sendChecked = Effect.fn("SubagentOperations.sendChecked")(function* (
-      request: SendToSubagentRequest
+    const sendToHand = Effect.fn("SubagentOperations.sendToHand")(function* (
+      request: SendToSubagentRequest,
+      child: ThreadRecord,
+      { hand }: HandFolder
     ) {
-      const child = yield* ownedChild(
-        request.callerThreadId,
-        request.childThreadId
-      );
+      const threadId = request.childThreadId;
+      const onHand = (reason: HandSendRefusal) =>
+        new SubagentOnHand({ threadId, hand, reason });
+      const sent = (delivery: SubagentSendDetails["delivery"]) =>
+        ({
+          childThreadId: threadId,
+          title: child.title,
+          delivery,
+          model: Option.none(),
+          freshContext: false,
+        }) satisfies SubagentSendDetails;
+      const restarting = request.mode === "restart";
+      const reason = handSendRefusalOf(request, child);
 
-      if (child.archived) {
-        return yield* new SubagentArchived({ threadId: request.childThreadId });
+      if (Option.isSome(reason)) {
+        return yield* onHand(reason.value);
       }
 
-      yield* readOnlyReach(
-        "send",
-        request.callerThreadId,
-        child,
-        request.childThreadId
-      );
+      const hands = yield* handAccess.hands;
+      const { runs } = yield* hands.threadOf(threadId);
 
+      if (runs.some((run) => run.requestId === request.requestId)) {
+        return sent(restarting ? "restarted" : "started");
+      }
+
+      const inMotion = yield* isInMotion(threadId, child);
+
+      if (inMotion && !restarting) {
+        return yield* onHand("working");
+      }
+
+      const restarted =
+        inMotion && hasRecordedRun(child)
+          ? yield* stopForRestart(request, child)
+          : false;
+
+      if (!restarted && (yield* aheadOfBrief(threadId, child))) {
+        return yield* unavailable(
+          "send",
+          true
+        )("the subagent has not started on its brief yet");
+      }
+
+      const reserved = yield* reserveSlot(threadId);
+      const release = reserved ? releaseSlot(threadId) : Effect.void;
+      const { outcome } = yield* hands
+        .send({
+          threadId,
+          requestId: request.requestId,
+          text: request.message,
+          from: "brain",
+        })
+        .pipe(Effect.tapError(() => release));
+
+      if (outcome === "admitted" || outcome === "known") {
+        return sent(restarted ? "restarted" : "started");
+      }
+
+      yield* release;
+
+      return yield* onHand(outcome === "busy" ? "working" : "read_only");
+    });
+
+    const sendHere = Effect.fn("SubagentOperations.sendHere")(function* (
+      request: SendToSubagentRequest,
+      child: ThreadRecord
+    ) {
       const sent = (delivery: SubagentSendDetails["delivery"]) =>
         ({
           childThreadId: request.childThreadId,
@@ -1148,10 +1303,36 @@ export const SubagentOperationsLive = Layer.effect(
       );
     });
 
+    const sendChecked = Effect.fn("SubagentOperations.sendChecked")(function* (
+      request: SendToSubagentRequest
+    ) {
+      const child = yield* ownedChild(
+        request.callerThreadId,
+        request.childThreadId
+      );
+
+      if (child.archived) {
+        return yield* new SubagentArchived({ threadId: request.childThreadId });
+      }
+
+      yield* readOnlyReach(
+        "send",
+        request.callerThreadId,
+        child,
+        request.childThreadId
+      );
+
+      return yield* child.workspace._tag === "HandFolder"
+        ? sendToHand(request, child, child.workspace)
+        : sendHere(request, child);
+    });
+
     const send = (request: SendToSubagentRequest) =>
       sendChecked(request).pipe(
         Effect.catchTags({
           ThreadNotOpen: unavailable("send", true),
+          NotOnHand: unavailable("send", false),
+          HandChoosesModel: unavailable("send", false),
           NoModelConfigured: unavailable("send", false),
           ModelUnresolved: unavailable("send", false),
           PiDurableError: unavailable("send", true),
@@ -1190,6 +1371,18 @@ export const SubagentOperationsLive = Layer.effect(
     ) {
       if (Option.isNone(child.run.runId)) {
         return NO_RUN_OUTCOME;
+      }
+
+      if (child.workspace._tag === "HandFolder") {
+        const hands = yield* handAccess.hands;
+
+        return yield* hands
+          .outcomeOf(childThreadId, child.run.runId.value)
+          .pipe(
+            Effect.catchTag(["ThreadNotOpen", "NotOnHand"], () =>
+              Effect.succeed(NO_RUN_OUTCOME)
+            )
+          );
       }
 
       const pi = yield* harnessAccess.harness;
@@ -1290,6 +1483,10 @@ export const SubagentOperationsLive = Layer.effect(
           childThreadId: request.childThreadId,
           title: child.title,
           alreadyStopped,
+          hand: Option.map(
+            handFolderOf(child.workspace),
+            (place) => place.hand
+          ),
         }) satisfies SubagentStopDetails;
 
       if (!isLive(child)) {

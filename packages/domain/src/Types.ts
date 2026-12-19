@@ -324,6 +324,7 @@ export const WorkspaceKind = Schema.Literals([
   "ProjectCheckout",
   "GitWorktree",
   "ScratchDir",
+  "HandFolder",
 ]);
 
 export type WorkspaceKind = typeof WorkspaceKind.Type;
@@ -334,27 +335,70 @@ export const WorkspacePath = TrimmedNonEmptyString.check(
   Schema.isMaxLength(4096)
 );
 
+const ProjectCheckout = Schema.TaggedStruct("ProjectCheckout", {
+  branch: Schema.OptionFromNullOr(BranchName),
+  path: Schema.OptionFromOptionalNullOr(WorkspacePath, {
+    onNoneEncoding: null,
+  }),
+});
+
+const GitWorktree = Schema.TaggedStruct("GitWorktree", {
+  baseRef: BranchName,
+  branch: Schema.OptionFromNullOr(BranchName),
+  path: Schema.OptionFromNullOr(WorkspacePath),
+});
+
+const ScratchDir = Schema.TaggedStruct("ScratchDir", {
+  path: Schema.OptionFromNullOr(WorkspacePath),
+});
+
+export const HandName = Schema.String.check(
+  Schema.isPattern(/^[a-z0-9][a-z0-9-]{0,31}$/u)
+).pipe(Schema.brand("HandName"));
+
+export type HandName = typeof HandName.Type;
+
+export const HandPath = Schema.String.check(
+  Schema.isPattern(/^\/[^\0\n\r]*$/u),
+  Schema.isMaxLength(1024)
+).pipe(Schema.brand("HandPath"));
+
+export type HandPath = typeof HandPath.Type;
+
+export const HandFolder = Schema.TaggedStruct("HandFolder", {
+  hand: HandName,
+  folder: HandPath,
+});
+
+export type HandFolder = typeof HandFolder.Type;
+
+export const LocalWorkspace = Schema.Union([
+  ProjectCheckout,
+  GitWorktree,
+  ScratchDir,
+]);
+
+export type LocalWorkspace = typeof LocalWorkspace.Type;
+
 export const Workspace = Schema.Union([
-  Schema.TaggedStruct("ProjectCheckout", {
-    branch: Schema.OptionFromNullOr(BranchName),
-    path: Schema.OptionFromOptionalNullOr(WorkspacePath, {
-      onNoneEncoding: null,
-    }),
-  }),
-  Schema.TaggedStruct("GitWorktree", {
-    baseRef: BranchName,
-    branch: Schema.OptionFromNullOr(BranchName),
-    path: Schema.OptionFromNullOr(WorkspacePath),
-  }),
-  Schema.TaggedStruct("ScratchDir", {
-    path: Schema.OptionFromNullOr(WorkspacePath),
-  }),
+  ProjectCheckout,
+  GitWorktree,
+  ScratchDir,
+  HandFolder,
 ]);
 
 export type Workspace = typeof Workspace.Type;
 
+export const handFolderOf = (workspace: Workspace): Option.Option<HandFolder> =>
+  workspace._tag === "HandFolder" ? Option.some(workspace) : Option.none();
+
+export const localWorkspaceOf = (
+  workspace: Workspace
+): Option.Option<LocalWorkspace> =>
+  workspace._tag === "HandFolder" ? Option.none() : Option.some(workspace);
+
 export const workspaceFolderOf = (
-  workspace: Workspace,
+  workspace: LocalWorkspace,
   projectRoot: Option.Option<string>
 ): Option.Option<string> =>
   Option.orElse(workspace.path, () =>
@@ -363,7 +407,7 @@ export const workspaceFolderOf = (
 
 const isStartingOrOnPeer = (
   lineage: Option.Option<ThreadLineage>,
-  workspace: Workspace
+  workspace: LocalWorkspace
 ): boolean =>
   Option.isNone(workspace.path) &&
   Option.exists(lineage, ({ relation }) => relation === "subagent");
@@ -378,7 +422,7 @@ export const threadFolderOf = (
   },
   projectRoot: Option.Option<string>
 ): Option.Option<string> =>
-  isStartingOrOnPeer(lineage, workspace)
+  workspace._tag === "HandFolder" || isStartingOrOnPeer(lineage, workspace)
     ? Option.none()
     : workspaceFolderOf(workspace, projectRoot);
 
@@ -608,7 +652,7 @@ export const SubagentBriefPayload = Schema.TaggedStruct("subagent_brief", {
   model: Schema.OptionFromNullOr(ModelSpec),
   mode: PermissionMode,
   budget: Budget,
-  workspace: Workspace,
+  workspace: LocalWorkspace,
 });
 
 export type SubagentBriefPayload = typeof SubagentBriefPayload.Type;
@@ -734,11 +778,21 @@ export type ToolGateDecision = typeof ToolGateDecision.Type;
 
 export const APPROVE_STEP_TOOL = "approve";
 
+export const HAND_COMMAND_TOOL = "hand_command";
+
+export const HAND_EDIT_TOOL = "hand_edit";
+
+const ASKED_EVERY_TIME: ReadonlySet<string> = new Set([
+  APPROVE_STEP_TOOL,
+  HAND_COMMAND_TOOL,
+  HAND_EDIT_TOOL,
+]);
+
 export const toolGateOffers = (
   toolName: string,
   decision: ToolGateDecision
 ): boolean =>
-  toolName !== APPROVE_STEP_TOOL ||
+  !ASKED_EVERY_TIME.has(toolName) ||
   decision === "accept_once" ||
   decision === "decline";
 

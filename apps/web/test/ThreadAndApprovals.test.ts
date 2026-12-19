@@ -1,5 +1,13 @@
 import { CriterionId, ThreadId, WorkflowId } from "@cairn/domain/Ids";
-import { ScriptHash, ToolName } from "@cairn/domain/Types";
+import {
+  DisplayText,
+  HAND_COMMAND_TOOL,
+  HAND_EDIT_TOOL,
+  HandName,
+  HandPath,
+  ScriptHash,
+  ToolName,
+} from "@cairn/domain/Types";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { Component } from "effect/ui";
@@ -22,7 +30,10 @@ import {
   SidePanelEvents,
   SidePanelNoDeps,
 } from "../src/features/thread/SidePanel.ts";
-import { HeaderAction } from "../src/features/thread/ThreadHeader.ts";
+import {
+  HeaderAction,
+  showsChanges,
+} from "../src/features/thread/ThreadHeader.ts";
 import {
   ThreadViewEvents,
   ThreadViewNoDeps,
@@ -322,6 +333,44 @@ describe("the thread transcript", () => {
     })
   );
 
+  it.effect("shows a hand's own words for a lost run, and no Continue", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(RunBannerNoDeps, {
+        brainId: BRAIN_A,
+        threadId: THREAD,
+      });
+
+      s.loaded(
+        "detail",
+        detailOf(
+          threadRecord({
+            workspace: {
+              _tag: "HandFolder",
+              hand: HandName.make("mac"),
+              folder: HandPath.make("/Users/me/beds"),
+            },
+            run: {
+              activity: "failed",
+              runId: Option.none(),
+              errorClass: Option.some("unknown"),
+              errorDetail: Option.some(
+                DisplayText.make("Outcome unknown. mac has no record of it.")
+              ),
+              startedAt: Option.none(),
+              endedAt: Option.none(),
+            },
+          })
+        )
+      )
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(
+          "How this thread's last run ended is not known. Outcome unknown. mac has no record of it."
+        )
+        .expect(button("Continue"))
+        .toBeAbsent();
+    })
+  );
+
   it.effect("opens the side panel from the header", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
@@ -398,6 +447,76 @@ describe("approval cards", () => {
       );
     })
   );
+
+  it.effect("shows a hand's command and offers no answer past it", () =>
+    Effect.gen(function* () {
+      const gate = approvalLine(
+        "approval-hand",
+        approvalOf({
+          _tag: "tool_gate",
+          toolName: HAND_COMMAND_TOOL,
+          summary: "make dig\n\nmake water\n\nOn mac, in /Users/me/beds.",
+        })
+      );
+      const s = yield* HtmlScene.make(ApprovalCardNoDeps, {
+        threadId: THREAD,
+        approvalId: gate.approvalId,
+        approval: gate.approval,
+      });
+
+      s.expect(HtmlLocator.role("group", { name: "Let the hand run this?" }))
+        .toExist()
+        .expect(Locator.attr("data-slot", "gated-work"))
+        .toHaveText("make dig make water")
+        .expect(button("Allow for this thread"))
+        .toBeAbsent()
+        .expect(button("Always allow"))
+        .toBeAbsent()
+        .click(button("Allow once"))
+        .expectExact(CairnUi.AnswerToolApproval);
+
+      s.resolve(CairnUi.AnswerToolApproval, RECEIPT).emitted(
+        ApprovalCardEvents.Answered({ approvalId: gate.approvalId })
+      );
+    })
+  );
+
+  it.effect("shows where a hand's edit goes apart from the change itself", () =>
+    Effect.gen(function* () {
+      const gate = approvalLine(
+        "approval-hand-edit",
+        approvalOf({
+          _tag: "tool_gate",
+          toolName: HAND_EDIT_TOOL,
+          summary:
+            "Moves a.txt to /Users/me/b.txt\n\nupdate a.txt\n+one\n\n+two\n\nOn mac, in /Users/me/beds.",
+        })
+      );
+      const s = yield* HtmlScene.make(ApprovalCardNoDeps, {
+        threadId: THREAD,
+        approvalId: gate.approvalId,
+        approval: gate.approval,
+      });
+
+      s.expect(Locator.attr("data-slot", "gated-facts"))
+        .toHaveText("Moves a.txt to /Users/me/b.txt")
+        .expect(Locator.attr("data-slot", "gated-work"))
+        .toHaveText("update a.txt +one +two");
+    })
+  );
+
+  it("offers no changes panel for a thread on a hand", () => {
+    const onHand = threadRecord({
+      workspace: {
+        _tag: "HandFolder",
+        hand: HandName.make("mac"),
+        folder: HandPath.make("/Users/me/beds"),
+      },
+    });
+
+    assert.isTrue(showsChanges(Option.some(threadRecord())));
+    assert.isFalse(showsChanges(Option.some(onHand)));
+  });
 
   const launch = approvalLine(
     "approval-launch",

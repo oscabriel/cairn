@@ -177,7 +177,8 @@ const spawnOutcome = (
 ): SubagentSpawnDetails => ({
   childThreadId: request.childThreadId,
   title: request.title,
-  model: Option.getOrElse(request.model, () => PARENT_MODEL),
+  model: Option.orElse(request.model, () => Option.some(PARENT_MODEL)),
+  place: request.place,
   workspaceKind:
     request.workspace === "worktree" ? "GitWorktree" : "ProjectCheckout",
   mode: Option.getOrElse(request.mode, () => "auto" as const),
@@ -218,6 +219,7 @@ const defaultsOf = (spawned: Ref.Ref<ReadonlySet<ThreadId>>): Operations => ({
       childThreadId: request.childThreadId,
       title: Option.some("Read the parser"),
       alreadyStopped: false,
+      hand: Option.none(),
     }),
   reply: (request) =>
     Effect.succeed({ approvalId: request.approvalId, childThreadId: CHILD }),
@@ -1185,6 +1187,7 @@ describe(SubagentTools, () => {
               childThreadId: request.childThreadId,
               title: Option.none(),
               alreadyStopped: true,
+              hand: Option.none(),
             }),
         }));
         const already = yield* callTool(

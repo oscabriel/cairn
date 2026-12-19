@@ -11,7 +11,9 @@ import {
 import { Settings } from "../aggregates/Settings.ts";
 import {
   CannotSpawnSubagent,
+  handSpawnProblem,
   InvalidBudget,
+  InvalidHandSpawn,
   InvalidModeCeiling,
   InvalidReadOnlySpawn,
   LaunchRequested,
@@ -64,6 +66,7 @@ export class SpawnSubagent extends Domain.Command(
       CannotSpawnSubagent,
       InvalidModeCeiling,
       InvalidReadOnlySpawn,
+      InvalidHandSpawn,
       InvalidBudget,
       ModelRequired,
       CapacityFull,
@@ -72,7 +75,7 @@ export class SpawnSubagent extends Domain.Command(
   },
   {
     description:
-      "A working top-level thread starts a subagent on its own, with no Go: claim a live slot and launch the child under it with its brief, in one commit. The child runs on the named model, else its parent's, else the last used model, in a mode no wider than its parent's. A child started read only, or under a read-only parent, keeps read only as its ceiling, so nobody widens it later; it takes no worktree and no done-when command. Refused while the parent is not working or is stopping, from a thread that is itself a child, and when no slot or model is free. The brain sends it on a thread's behalf; no device or peer may.",
+      "A working top-level thread starts a subagent on its own, with no Go: claim a live slot and launch the child under it with its brief, in one commit. The child runs on the named model, else its parent's, else the last used model, in a mode no wider than its parent's. A child started read only, or under a read-only parent, keeps read only as its ceiling, so nobody widens it later; it takes no worktree and no done-when command. A child placed in a folder on a hand runs on the model that hand's agent is set to, so it names none, is never read only and takes no done-when command. Refused while the parent is not working or is stopping, from a thread that is itself a child, and when no slot or model is free. The brain sends it on a thread's behalf; no device or peer may.",
   }
 ) {}
 
@@ -148,12 +151,15 @@ export class SpawnSubagentDecision extends Domain.Decision(SpawnSubagent, {
       });
     }
 
-    const model = Option.orElse(
-      Option.orElse(command.model, () => parent.model),
-      () => settings.state.lastUsedModel
-    );
+    const onHand = command.workspace._tag === "HandFolder";
+    const model = onHand
+      ? Option.none()
+      : Option.orElse(
+          Option.orElse(command.model, () => parent.model),
+          () => settings.state.lastUsedModel
+        );
 
-    if (Option.isNone(model)) {
+    if (Option.isNone(model) && !onHand) {
       return yield* new ModelRequired({ threadId: command.childThreadId });
     }
 
@@ -170,6 +176,14 @@ export class SpawnSubagentDecision extends Domain.Decision(SpawnSubagent, {
       parent.permissions.mode,
       Option.getOrElse(command.mode, () => parent.permissions.mode)
     );
+    const misplaced = onHand
+      ? handSpawnProblem(modes.mode, command.doneWhen, command.model)
+      : Option.none();
+
+    if (Option.isSome(misplaced)) {
+      return yield* misplaced.value;
+    }
+
     const readOnly = readOnlySpawnProblem(
       modes.mode,
       command.workspace._tag,

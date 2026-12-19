@@ -1,6 +1,6 @@
 import { Thread } from "@cairn/domain/aggregates/Thread";
 import type { ThreadId } from "@cairn/domain/Ids";
-import { threadFolderOf } from "@cairn/domain/Types";
+import { localWorkspaceOf, threadFolderOf } from "@cairn/domain/Types";
 import { Context, Effect, Layer, Option } from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
@@ -35,9 +35,11 @@ export class ThreadFolders extends Context.Service<
 
         return threadFolderOf(
           thread,
-          Option.isSome(thread.workspace.path)
-            ? Option.none()
-            : yield* roots.recorded(thread.projectId)
+          Option.exists(localWorkspaceOf(thread.workspace), ({ path }) =>
+            Option.isNone(path)
+          )
+            ? yield* roots.recorded(thread.projectId)
+            : Option.none()
         );
       });
 

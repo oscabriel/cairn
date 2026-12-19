@@ -3,6 +3,8 @@ import { ApprovalId, ThreadId } from "@cairn/domain/Ids";
 import {
   AcceptDecision,
   BriefDecision,
+  HAND_COMMAND_TOOL,
+  HAND_EDIT_TOOL,
   LaunchDecision,
   ToolGateDecision,
   toolGateOffers,
@@ -127,6 +129,16 @@ export const BUDGET_UNREADABLE = "Write the budget in dollars, such as 12.50.";
 const budgetUnreadable = (model: ApprovalCardModel, base: Budget): boolean =>
   model.budget.trim() !== "" && Option.isNone(budgetOverride(model, base));
 
+const HAND_TITLE: Readonly<Record<string, string>> = {
+  [HAND_COMMAND_TOOL]: "Let the hand run this?",
+  [HAND_EDIT_TOOL]: "Let the hand make this change?",
+};
+
+const titleOfKind = (approval: RequestedApproval): string =>
+  approval.payload._tag === "tool_gate"
+    ? (HAND_TITLE[approval.payload.toolName] ?? TITLE.tool_gate)
+    : TITLE[approval.kind];
+
 const TITLE: Readonly<Record<RequestedApproval["kind"], string>> = {
   tool_gate: "Allow a tool?",
   subagent_brief: "Start a subagent?",
@@ -145,8 +157,56 @@ export const SECRET_HINT =
 const heldByParent = (approval: RequestedApproval): boolean =>
   approval.kind === "question" && approval.route === "parent";
 
+interface HandWork {
+  readonly facts: string;
+  readonly work: string;
+  readonly where: string;
+}
+
+const handWorkOf = (toolName: string, summary: string): HandWork => {
+  const first = toolName === HAND_EDIT_TOOL ? summary.indexOf("\n\n") : -1;
+  const facts = first === -1 ? "" : summary.slice(0, first);
+  const rest = first === -1 ? summary : summary.slice(first + 2);
+  const at = rest.lastIndexOf("\n\n");
+
+  return at === -1
+    ? { facts, work: first === -1 ? rest : "", where: first === -1 ? "" : rest }
+    : { facts, work: rest.slice(0, at), where: rest.slice(at + 2) };
+};
+
+const gatedWork = (
+  h: Html.H<ApprovalCardMessage>,
+  toolName: string,
+  summary: string
+) => {
+  if (toolName !== HAND_COMMAND_TOOL && toolName !== HAND_EDIT_TOOL) {
+    return [h.p.children(summary)];
+  }
+
+  const { facts, work, where } = handWorkOf(toolName, summary);
+
+  return [
+    facts !== "" &&
+      h.p
+        .attr("data-slot", "gated-facts")
+        .class(
+          "mb-(--space-2) whitespace-pre-wrap wrap-anywhere font-medium text-ink-1"
+        )
+        .children(facts),
+    work !== "" &&
+      h.pre
+        .attr("data-slot", "gated-work")
+        .class(
+          "mb-(--space-2) max-h-80 overflow-auto rounded-(--radius-small) bg-select-1 px-3 py-2 whitespace-pre-wrap break-words font-(family-name:--font-code) text-ink-1",
+          TYPE.small
+        )
+        .children(work),
+    h.p.class("whitespace-pre-wrap break-words").children(where),
+  ];
+};
+
 export const approvalTitle = (approval: RequestedApproval): string =>
-  heldByParent(approval) ? "Asked its parent" : TITLE[approval.kind];
+  heldByParent(approval) ? "Asked its parent" : titleOfKind(approval);
 
 const ApprovalCardDef = Html.component({
   name: "ApprovalCard",
@@ -682,7 +742,7 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
 
     const body = Match.valueTags(payload, {
       tool_gate: (shown) => [
-        h.p.children(shown.summary),
+        ...gatedWork(h, shown.toolName, shown.summary),
         RecordLines(h, [["Tool", shown.toolName]]),
         noteField(h, model, "Note (optional)"),
       ],

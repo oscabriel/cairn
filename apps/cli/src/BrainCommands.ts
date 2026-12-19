@@ -182,6 +182,7 @@ const overlay = (file: BrainFile, patch: BrainSettingsPatch): BrainFile => ({
     patch.autoResumeLimited,
     () => file.autoResumeLimited
   ),
+  hands: Option.orElse(patch.hands, () => file.hands),
 });
 
 const hasAnySetting = (patch: BrainSettingsPatch): boolean =>

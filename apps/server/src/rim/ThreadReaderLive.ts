@@ -139,7 +139,7 @@ const titleHolds = (thread: ListedThread, filter: Option.Option<string>) =>
 const readable = (caller: Caller, record: ThreadRecord) =>
   !record.deleted &&
   record.projectId === caller.projectId &&
-  mayCommandThreadFrom(caller.actor, record.origin);
+  mayCommandThreadFrom(caller.actor, record);
 
 const unavailable =
   (operation: ThreadReadOperation, retryable: boolean) => (cause: unknown) =>
@@ -304,7 +304,7 @@ export const ThreadReaderLive = Layer.effect(
 
       if (
         target._tag !== "Thread" ||
-        !mayCommandThreadFrom(caller.actor, target.origin)
+        !mayCommandThreadFrom(caller.actor, target)
       ) {
         return yield* new ThreadReadRefused({
           threadId: request.threadId,

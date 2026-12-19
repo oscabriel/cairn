@@ -51,7 +51,7 @@ import type {
   SpendReceipt,
   Spent,
   ThreadLineage,
-  Workspace,
+  LocalWorkspace,
   WorkflowEnvelope,
 } from "../src/Types.ts";
 
@@ -110,18 +110,18 @@ export const peerActor: Actor = { _tag: "PeerBrain", brainId: PEER };
 
 export const systemActor: Actor = { _tag: "System", name: "test" };
 
-export const checkout: Workspace = {
+export const checkout: LocalWorkspace = {
   _tag: "ProjectCheckout",
   branch: Option.none(),
   path: Option.none(),
 };
 
-export const scratchDir: Workspace = {
+export const scratchDir: LocalWorkspace = {
   _tag: "ScratchDir",
   path: Option.none(),
 };
 
-export const worktree: Workspace = {
+export const worktree: LocalWorkspace = {
   _tag: "GitWorktree",
   baseRef: "main",
   branch: Option.none(),
@@ -279,7 +279,7 @@ export const brief = (
     readonly model: Option.Option<ModelSpec>;
     readonly mode: PermissionMode;
     readonly budget: Budget;
-    readonly workspace: Workspace;
+    readonly workspace: LocalWorkspace;
   }> = {}
 ): ApprovalPayload => ({
   _tag: "subagent_brief",

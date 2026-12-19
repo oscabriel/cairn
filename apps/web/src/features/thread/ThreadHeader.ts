@@ -529,7 +529,11 @@ const narrowHidden = <Msg>(h: Html.H<Msg>, word: string) =>
   h.span.class("@max-2xl/header:sr-only").children(word);
 
 export const showsChanges = (thread: Option.Option<ThreadRecord>): boolean =>
-  Option.exists(thread, (shown) => shown.workspace._tag !== "ScratchDir");
+  Option.exists(
+    thread,
+    ({ workspace }) =>
+      workspace._tag !== "ScratchDir" && workspace._tag !== "HandFolder"
+  );
 
 export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
   const parentId = Option.flatMap(input.thread, (shown) =>

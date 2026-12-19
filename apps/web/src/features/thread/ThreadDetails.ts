@@ -1,5 +1,6 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { handFolderOf } from "@cairn/domain/Types";
 import type { ChildLine } from "@cairn/domain/views/ThreadDetailView";
 import { Match, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -96,6 +97,7 @@ export const workspaceWord = (thread: ThreadRecord): string =>
     ProjectCheckout: () => "Project checkout",
     GitWorktree: ({ baseRef }) => `Worktree from ${baseRef}`,
     ScratchDir: () => "Scratch folder",
+    HandFolder: ({ hand }) => `On ${hand}`,
   });
 
 export const branchOf = (thread: ThreadRecord): Option.Option<string> =>
@@ -103,7 +105,23 @@ export const branchOf = (thread: ThreadRecord): Option.Option<string> =>
     ProjectCheckout: ({ branch }) => branch,
     GitWorktree: ({ branch }) => branch,
     ScratchDir: () => Option.none(),
+    HandFolder: () => Option.none(),
   });
+
+const branchText = (thread: ThreadRecord): string =>
+  Option.match(handFolderOf(thread.workspace), {
+    onNone: () => Option.getOrElse(branchOf(thread), () => "No branch"),
+    onSome: ({ hand }) => `Not read from ${hand}`,
+  });
+
+const folderOfThread = (
+  thread: ThreadRecord,
+  folder: Option.Option<string>
+): Option.Option<string> =>
+  Option.orElse(
+    Option.map(handFolderOf(thread.workspace), (place): string => place.folder),
+    () => folder
+  );
 
 const TONE_FILL: Readonly<Record<ContextTone, string>> = {
   calm: "bg-ink-3",
@@ -187,8 +205,8 @@ const workspaceSection = (
   section(h, "Workspace", [
     h.dl.class("flex flex-col gap-1").children(
       row(h, "Workspace", [workspaceWord(thread)]),
-      row(h, "Branch", [Option.getOrElse(branchOf(thread), () => "No branch")]),
-      Option.match(folder, {
+      row(h, "Branch", [branchText(thread)]),
+      Option.match(folderOfThread(thread, folder), {
         onNone: () => row(h, "Folder", ["None on this brain"]),
         onSome: (at) =>
           h.div
@@ -214,7 +232,11 @@ const modelSection = (
     h.dl.class("flex flex-col gap-1").children(
       row(h, "Model", [
         Option.match(parsed, {
-          onNone: () => "Brain default",
+          onNone: () =>
+            Option.match(handFolderOf(thread.workspace), {
+              onNone: () => "Brain default",
+              onSome: ({ hand }) => `Codex, as set up on ${hand}`,
+            }),
           onSome: (shown) =>
             h.span
               .attr("title", shown.spec)

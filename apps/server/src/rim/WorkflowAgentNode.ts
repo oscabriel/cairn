@@ -29,10 +29,10 @@ import {
   Title,
 } from "@cairn/domain/Types";
 import type {
+  LocalWorkspace,
   NodeStatus,
   PermissionMode,
   RunFailureClass,
-  Workspace,
 } from "@cairn/domain/Types";
 import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
 import type { NodeCall, NodeOutcome } from "@cairn/harness/codemode/Codemode";
@@ -171,7 +171,7 @@ const opened = (child: Option.Option<ThreadRecord>): boolean =>
       thread.run.activity === "stopped"
   );
 
-const childWorkspaceOf = (parent: ThreadRecord): Workspace =>
+const childWorkspaceOf = (parent: ThreadRecord): LocalWorkspace =>
   parent.workspace._tag === "ScratchDir"
     ? { _tag: "ScratchDir", path: Option.none() }
     : { _tag: "ProjectCheckout", branch: Option.none(), path: Option.none() };

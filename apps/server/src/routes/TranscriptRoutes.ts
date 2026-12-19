@@ -10,8 +10,9 @@ import type { ThreadState } from "@cairn/domain/aggregates/Thread";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
 import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
+import { StartSubagent } from "@cairn/domain/sagas/StartSubagent";
 import { MESSAGE_TEXT_MAX_LENGTH } from "@cairn/domain/Types";
-import type { PreparedAttachment } from "@cairn/domain/Types";
+import type { HandFolder, PreparedAttachment } from "@cairn/domain/Types";
 import {
   compactRequestOf,
   SlashCommandList,
@@ -53,6 +54,7 @@ import { Socket } from "effect/socket";
 
 import { AuthGate } from "../auth/AuthGate.ts";
 import { hexOf } from "../auth/Tokens.ts";
+import { Hands } from "../hand/Hands.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { makeBackgroundRoutes } from "./BackgroundRoutes.ts";
 import { actorOf, requestOriginAllowed } from "./Guard.ts";
@@ -336,6 +338,13 @@ const continued = (
     )
   );
 
+type ThreadOnHand = Extract<ThreadState, { readonly _tag: "Thread" }> & {
+  readonly workspace: HandFolder;
+};
+
+const onHand = (state: ThreadState): state is ThreadOnHand =>
+  state._tag === "Thread" && state.workspace._tag === "HandFolder";
+
 export const makeTranscriptRoutes = Effect.gen(function* () {
   const gate = yield* AuthGate;
   const access = yield* DomainAccess;
@@ -349,6 +358,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
   const toolsRoutes = yield* makeThreadToolsRoutes;
 
   const guardThread = guardThreadWith(access);
+  const hands = yield* Hands;
 
   const readThread = (threadId: ThreadId) =>
     access.run(
@@ -358,6 +368,26 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         return yield* threads.get(threadId);
       })
     );
+
+  const isAheadOfBrief = Effect.fn("TranscriptRoutes.isAheadOfBrief")(
+    function* (threadId: ThreadId) {
+      const { runs } = yield* hands.threadOf(threadId);
+
+      if (runs.length > 0) {
+        return false;
+      }
+
+      const launch = yield* access.run(
+        Effect.gen(function* () {
+          const starts = yield* StartSubagent;
+
+          return yield* starts.get(threadId).status;
+        })
+      );
+
+      return launch._tag === "NotStarted" || launch._tag === "Running";
+    }
+  );
 
   const holdsQueue = (threadId: ThreadId) =>
     pi.listQueued(threadId).pipe(
@@ -686,6 +716,107 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
     );
   });
 
+  const messageToHand = (
+    threadId: ThreadId,
+    state: ThreadOnHand,
+    body: MessageRequest,
+    requestId: RequestId
+  ): RouteEffect => {
+    const { hand } = state.workspace;
+
+    if (state.archived) {
+      return Effect.succeed(
+        refuse(
+          409,
+          "thread_archived",
+          "This thread is archived, so it takes no message. Unarchive it, then send."
+        )
+      );
+    }
+
+    if (body.continue === true) {
+      return Effect.succeed(
+        refuse(
+          409,
+          "on_a_hand",
+          `This thread's agent runs on ${hand}, and Cairn does not start its last turn again by itself. Send a message that says what to do next.`
+        )
+      );
+    }
+
+    if ((body.attachments ?? []).length > 0) {
+      return Effect.succeed(
+        refuse(
+          409,
+          "on_a_hand",
+          `This thread's agent runs on ${hand}, which takes no attachments. Put the files there and name them in the message.`
+        )
+      );
+    }
+
+    if (Option.isSome(compactRequestOf(body.text))) {
+      return Effect.succeed(
+        refuse(
+          409,
+          "on_a_hand",
+          `This thread's agent runs on ${hand} and keeps its own conversation there, so Cairn cannot compact it.`
+        )
+      );
+    }
+
+    return isAheadOfBrief(threadId).pipe(
+      Effect.flatMap((ahead) =>
+        ahead
+          ? Effect.succeed(
+              refuse(
+                409,
+                "thread_not_open",
+                "This thread has not started on its brief yet. Send again once it has."
+              )
+            )
+          : hands
+              .send({ threadId, requestId, text: body.text, from: "user" })
+              .pipe(
+                Effect.map((admission) => {
+                  switch (admission.outcome) {
+                    case "admitted":
+                    case "known": {
+                      return acceptedTurn(requestId);
+                    }
+                    case "busy": {
+                      return refuse(
+                        409,
+                        "thread_busy",
+                        `This thread's agent on ${hand} takes a message only between runs. Wait for its run to end, or stop it first.`
+                      );
+                    }
+                    case "read_only": {
+                      return refuse(
+                        409,
+                        "read_only",
+                        `This thread is read only, which is not supported on the hand ${hand} yet. Choose a wider mode to send it a message.`
+                      );
+                    }
+                    default: {
+                      return admission.outcome satisfies never;
+                    }
+                  }
+                })
+              )
+      ),
+      Effect.catchTag("ThreadNotOpen", () =>
+        Effect.succeed(
+          refuse(409, "thread_not_open", "This thread has not started yet.")
+        )
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("could not send a message to a hand", cause).pipe(
+          Effect.as(refuse(500, "submit_failed"))
+        )
+      )
+    );
+  };
+
   const message = (request: Request, threadId: ThreadId): RouteEffect =>
     Effect.gen(function* () {
       const actor = yield* actorOf(gate, request, "any");
@@ -734,6 +865,16 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
             }
 
             const state = yield* readThread(threadId);
+
+            if (onHand(state)) {
+              return yield* messageToHand(
+                threadId,
+                state,
+                body.value,
+                requestId
+              );
+            }
+
             const held = yield* holdsQueue(threadId);
             const refusal = Option.orElse(launchRefusalOf(state), () =>
               continueRefusalOf(state, held)
@@ -822,10 +963,15 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
 
       return yield* guardThread(actor.success, threadId, () =>
         Effect.gen(function* () {
-          const refusal = launchRefusalOf(yield* readThread(threadId));
+          const state = yield* readThread(threadId);
+          const refusal = launchRefusalOf(state);
 
           if (Option.isSome(refusal)) {
             return refusal.value;
+          }
+
+          if (onHand(state)) {
+            return yield* messageToHand(threadId, state, body.value, requestId);
           }
 
           const claimed = yield* claimAll(threadId, requestId, attachmentIds);

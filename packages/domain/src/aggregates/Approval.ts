@@ -337,7 +337,7 @@ export const answeredBy = Effect.fn("Approval.answeredBy")(function* (
   answer: ApprovalAnswer,
   claimed: Option.Option<Decider>
 ) {
-  yield* commandThreadFrom(approval.origin);
+  yield* commandThreadFrom(approval);
 
   const decider = yield* deciderFor(claimed);
   const answered = answerFor(approvalId, approval, answer, decider);
@@ -420,7 +420,7 @@ export class Approval extends Domain.Aggregate(
             return yield* pending;
           }
 
-          yield* commandThreadFrom(pending.origin);
+          yield* commandThreadFrom(pending);
 
           const decider = yield* deciderFor(command.decider);
           const actor = yield* CurrentActor;

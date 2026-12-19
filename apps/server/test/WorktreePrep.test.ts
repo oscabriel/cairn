@@ -12,7 +12,7 @@ import path from "node:path";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { WorkspacePort } from "@cairn/domain/Ports";
 import { BranchName } from "@cairn/domain/Types";
-import type { Workspace } from "@cairn/domain/Types";
+import type { LocalWorkspace } from "@cairn/domain/Types";
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Clock, Context, Duration, Effect, Exit, Layer, Option } from "effect";
@@ -72,7 +72,7 @@ const writeScript = (root: string, body: string, executable = true) => {
   chmodSync(script, executable ? 0o755 : 0o644);
 };
 
-const worktreeOf = (baseRef: string): Workspace => ({
+const worktreeOf = (baseRef: string): LocalWorkspace => ({
   _tag: "GitWorktree",
   baseRef: BranchName.make(baseRef),
   branch: Option.none(),
@@ -136,10 +136,10 @@ const prepareWorktree = Effect.fnUntraced(function* (
   return yield* prepareWith(port, baseRef);
 });
 
-const pathOf = (workspace: Workspace): string =>
+const pathOf = (workspace: LocalWorkspace): string =>
   Option.getOrThrow(workspace.path);
 
-const branchOf = (workspace: Workspace): string =>
+const branchOf = (workspace: LocalWorkspace): string =>
   Option.getOrThrow(
     workspace._tag === "ScratchDir" ? Option.none() : workspace.branch
   );

@@ -44,7 +44,7 @@ import {
   NO_LIMIT_BUDGET,
   Title,
 } from "@cairn/domain/Types";
-import type { PermissionMode, Workspace } from "@cairn/domain/Types";
+import type { LocalWorkspace, PermissionMode } from "@cairn/domain/Types";
 import { SettingsView } from "@cairn/domain/views/SettingsView";
 import { durable } from "@cairn/harness/pi/Durable";
 import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
@@ -101,7 +101,7 @@ const CHILD = ThreadId.make("subagent-ops-child");
 
 const CHILD_ANSWER = "The child is done.";
 
-const projectCheckout: Workspace = {
+const projectCheckout: LocalWorkspace = {
   _tag: "ProjectCheckout",
   branch: Option.none(),
   path: Option.none(),
@@ -214,7 +214,7 @@ const addProject = (world: World, projectId: ProjectId, root: string) =>
 
 interface LaunchOptions {
   readonly projectId?: ProjectId;
-  readonly workspace?: Workspace;
+  readonly workspace?: LocalWorkspace;
   readonly mode?: PermissionMode;
 }
 
@@ -314,6 +314,7 @@ const spawnRequest = (
     task: BriefText.make("Read README and say what it holds."),
     model: Option.none(),
     workspace: "project",
+    place: Option.none(),
     mode: Option.none(),
     budget: Option.none(),
     doneWhen: Option.none(),
@@ -465,8 +466,9 @@ describe("SubagentOperationsLive.spawn", () => {
           first: {
             childThreadId: CHILD,
             title: "Look around",
-            model: FAUX_MODEL,
+            model: Option.some(FAUX_MODEL),
             workspaceKind: "ProjectCheckout",
+            place: Option.none(),
             mode: "full-access",
             status: "starting",
           },

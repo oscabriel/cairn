@@ -203,7 +203,7 @@ describe("Prove.report on the aggregates", () => {
           UnarchiveThread: "Proved",
           DeleteChildThread: "Proved",
           CompactWhenIdle: "Proved",
-          ArmLimitResume: "Unknown: ArmLimitResume has more than 4096 paths",
+          ArmLimitResume: "Proved",
           DisarmLimitResume: "Proved",
           RecordLimitResume:
             "Unknown: RecordLimitResume has more than 4096 paths",

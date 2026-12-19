@@ -54,7 +54,7 @@ export class MarkThreadVisitedDecision extends Domain.Decision(
         return yield* present;
       }
 
-      yield* commandThreadFrom(present.origin);
+      yield* commandThreadFrom(present);
 
       const { runId } = present.run;
 

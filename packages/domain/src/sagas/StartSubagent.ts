@@ -245,7 +245,10 @@ export const StartSubagentLive = StartSubagent.toLayer(
           return yield* abandon(payload.key);
         }
 
-        yield* markLaunched(payload.key, payload.workspace);
+        yield* markLaunched(payload.key, {
+          ...payload.workspace,
+          path: Option.none(),
+        });
 
         const delegated = yield* Effect.result(
           delegateToPeer(payload, brainId)

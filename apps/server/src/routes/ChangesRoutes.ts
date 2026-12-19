@@ -71,7 +71,7 @@ const noFolder = (): Response =>
   refuse(
     409,
     "no_folder",
-    "This thread has no folder yet. Wait for it to launch, then open Changes again."
+    "This thread has no folder on this brain. If it is still launching, wait, then open Changes again."
   );
 
 const badRange = (): Response =>

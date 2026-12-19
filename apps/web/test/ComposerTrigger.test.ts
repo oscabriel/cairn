@@ -11,6 +11,7 @@ import {
   fileMentionOf,
 } from "../src/features/thread/ComposerTrigger.ts";
 import type { ComposerTrigger } from "../src/features/thread/ComposerTrigger.ts";
+import { BrainRequestFailed } from "../src/queries/BrainHttp.ts";
 
 const triggerOf = (text: string, caret = text.length) =>
   Option.match(composerTriggerOf(text, caret), {
@@ -142,5 +143,21 @@ describe("a file mention", () => {
         }),
       ]
     );
+  });
+
+  it("says why a thread's folder cannot be searched once a file has taken its place", () => {
+    const refused = AsyncResult.fail(
+      new BrainRequestFailed({
+        operation: "searchPaths",
+        reason: "refused",
+        status: Option.some(409),
+        code: Option.some("not_a_directory"),
+        detail: Option.none(),
+      })
+    );
+
+    assert.deepInclude(pathMenuOf(PATH_TRIGGER, refused), {
+      notice: Option.some("This thread's folder is now a file."),
+    });
   });
 });

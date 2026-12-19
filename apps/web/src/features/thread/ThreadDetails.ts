@@ -105,11 +105,6 @@ export const branchOf = (thread: ThreadRecord): Option.Option<string> =>
     ScratchDir: () => Option.none(),
   });
 
-export const folderOf = (
-  thread: ThreadRecord,
-  root: Option.Option<string>
-): Option.Option<string> => Option.orElse(thread.workspace.path, () => root);
-
 const TONE_FILL: Readonly<Record<ContextTone, string>> = {
   calm: "bg-ink-3",
   warning: "bg-tone-waiting",
@@ -187,31 +182,27 @@ const threadButton = (
 const workspaceSection = (
   h: Html.H<ThreadDetailsMessage>,
   thread: ThreadRecord,
-  root: Option.Option<string>
-) => {
-  const folder = folderOf(thread, root);
-
-  return section(h, "Workspace", [
-    h.dl
-      .class("flex flex-col gap-1")
-      .children(
-        row(h, "Workspace", [workspaceWord(thread)]),
-        row(h, "Branch", [
-          Option.getOrElse(branchOf(thread), () => "No branch"),
-        ]),
-        Option.isSome(folder) &&
+  folder: Option.Option<string>
+) =>
+  section(h, "Workspace", [
+    h.dl.class("flex flex-col gap-1").children(
+      row(h, "Workspace", [workspaceWord(thread)]),
+      row(h, "Branch", [Option.getOrElse(branchOf(thread), () => "No branch")]),
+      Option.match(folder, {
+        onNone: () => row(h, "Folder", ["None on this brain"]),
+        onSome: (at) =>
           h.div
             .class("flex flex-col gap-0.5", TYPE.small)
             .children(
               h.dt.class("text-ink-3").children("Folder"),
               h.dd
-                .attr("title", folder.value)
+                .attr("title", at)
                 .class("break-all text-ink-1", "font-(family-name:--font-code)")
-                .children(folder.value)
-            )
-      ),
+                .children(at)
+            ),
+      })
+    ),
   ]);
-};
 
 const modelSection = (
   h: Html.H<ThreadDetailsMessage>,

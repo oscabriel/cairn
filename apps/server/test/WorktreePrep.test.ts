@@ -87,8 +87,10 @@ const workspacePort = Effect.fnUntraced(function* (
   const roots = Layer.succeed(
     ProjectRoots,
     ProjectRoots.of({
-      rootOf: (projectId) =>
-        projectId === PROJECT ? Option.some(root) : Option.none(),
+      recorded: (projectId) =>
+        Effect.succeed(
+          projectId === PROJECT ? Option.some(root) : Option.none()
+        ),
       lookup: (projectId) =>
         Effect.succeed(
           projectId === PROJECT ? Option.some(root) : Option.none()

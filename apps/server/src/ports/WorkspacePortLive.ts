@@ -234,7 +234,7 @@ const makeWorkspaces = Effect.gen(function* () {
       return yield* prepareScratch(request);
     }
 
-    const root = yield* roots.lookup(request.projectId);
+    const root = yield* roots.recorded(request.projectId);
 
     if (Option.isNone(root)) {
       return yield* failure(request.threadId, "not_a_repository", false)();

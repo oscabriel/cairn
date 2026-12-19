@@ -1,5 +1,5 @@
 import { Thread } from "@cairn/domain/aggregates/Thread";
-import type { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import type { ThreadId } from "@cairn/domain/Ids";
 import { DoneWhenPort } from "@cairn/domain/Ports";
 import type { DoneWhenCheck, DoneWhenRequest } from "@cairn/domain/Ports";
 import { DisplayText } from "@cairn/domain/Types";
@@ -8,12 +8,20 @@ import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
 import { sanitizedEnvironment } from "@cairn/harness/tools/CodingTools";
 import { modeOutcome } from "@cairn/harness/tools/ToolAction";
 import type { GateOutcome } from "@cairn/harness/tools/ToolAction";
-import { Context, Duration, Effect, Layer, Option, Stream } from "effect";
+import {
+  Context,
+  Duration,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Stream,
+} from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
+import { ThreadFolders } from "../workspace/ThreadFolders.ts";
 import { PeerPlacements } from "./PeerDelegationPortLive.ts";
-import { ProjectRoots } from "./ProjectRoots.ts";
 
 export const DONE_WHEN_TIMEOUT = Duration.minutes(5);
 
@@ -64,13 +72,22 @@ export const heldByMode = (
     })
   );
 
+const notRun = (detail: string): Option.Option<DoneWhenCheck> =>
+  Option.some({
+    status: "not_run",
+    detail: Option.some(
+      DisplayText.make(detail.slice(-DONE_WHEN_DETAIL_CHARS))
+    ),
+  });
+
 export const DoneWhenPortLive = Layer.effect(
   DoneWhenPort,
   Effect.gen(function* () {
     const commands = yield* DoneWhenCommands;
     const timeout = yield* DoneWhenTimeout;
     const access = yield* DomainAccess;
-    const roots = yield* ProjectRoots;
+    const folders = yield* ThreadFolders;
+    const fs = yield* FileSystem.FileSystem;
     const placements = yield* PeerPlacements;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
@@ -91,21 +108,6 @@ export const DoneWhenPortLive = Layer.effect(
           ),
           Effect.orElseSucceed(() => Option.none())
         );
-
-    const cwdOf = Effect.fn("DoneWhenPort.cwdOf")(function* (
-      request: DoneWhenRequest,
-      thread: Option.Option<{ readonly projectId: ProjectId }>
-    ) {
-      const { workspace } = request;
-
-      if (workspace._tag !== "ProjectCheckout") {
-        return workspace.path;
-      }
-
-      return Option.isSome(thread)
-        ? yield* roots.lookup(thread.value.projectId)
-        : Option.none<string>();
-    });
 
     const runCheck = Effect.fn("DoneWhenPort.runCheck")(function* (
       command: string,
@@ -159,18 +161,19 @@ export const DoneWhenPortLive = Layer.effect(
           return held;
         }
 
-        const cwd = yield* cwdOf(request, thread);
+        const folder = yield* folders.folderOf(request.threadId);
 
-        if (Option.isNone(cwd)) {
-          return Option.some<DoneWhenCheck>({
-            status: "not_run",
-            detail: Option.some(
-              DisplayText.make("The workspace has no directory to run in.")
-            ),
-          });
+        if (Option.isNone(folder)) {
+          return notRun("The thread has no folder on this brain to run in.");
         }
 
-        const outcome = yield* runCheck(command.value, cwd.value).pipe(
+        if (!(yield* fs.exists(folder.value))) {
+          return notRun(
+            `The thread's folder ${folder.value} is gone from the brain's host.`
+          );
+        }
+
+        const outcome = yield* runCheck(command.value, folder.value).pipe(
           Effect.timeoutOption(timeout)
         );
 

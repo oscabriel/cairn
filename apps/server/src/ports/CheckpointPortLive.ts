@@ -25,6 +25,7 @@ import {
 } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
+import { ThreadFolders } from "../workspace/ThreadFolders.ts";
 import { failureLine, firstLine, GIT_ENV, runGit as runGitIn } from "./Git.ts";
 import type { GitEnvironment } from "./Git.ts";
 import { PeerPlacements } from "./PeerDelegationPortLive.ts";
@@ -589,6 +590,7 @@ export const CheckpointPortLive = Layer.effect(
     const timeout = yield* CheckpointTimeout;
     const environment = yield* CheckpointEnvironment;
     const placements = yield* PeerPlacements;
+    const folders = yield* ThreadFolders;
     const services = Context.add(
       yield* Effect.context<
         ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
@@ -607,7 +609,9 @@ export const CheckpointPortLive = Layer.effect(
         } satisfies CheckpointOutcome;
       }
 
-      const folder = request.workspace.path;
+      const folder = Option.isSome(request.workspace.path)
+        ? request.workspace.path
+        : yield* folders.folderOf(request.threadId);
 
       if (Option.isNone(folder)) {
         return {

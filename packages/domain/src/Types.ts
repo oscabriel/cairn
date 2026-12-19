@@ -353,6 +353,35 @@ export const Workspace = Schema.Union([
 
 export type Workspace = typeof Workspace.Type;
 
+export const workspaceFolderOf = (
+  workspace: Workspace,
+  projectRoot: Option.Option<string>
+): Option.Option<string> =>
+  Option.orElse(workspace.path, () =>
+    workspace._tag === "ProjectCheckout" ? projectRoot : Option.none<string>()
+  );
+
+const isStartingOrOnPeer = (
+  lineage: Option.Option<ThreadLineage>,
+  workspace: Workspace
+): boolean =>
+  Option.isNone(workspace.path) &&
+  Option.exists(lineage, ({ relation }) => relation === "subagent");
+
+export const threadFolderOf = (
+  {
+    lineage,
+    workspace,
+  }: {
+    readonly lineage: Option.Option<ThreadLineage>;
+    readonly workspace: Workspace;
+  },
+  projectRoot: Option.Option<string>
+): Option.Option<string> =>
+  isStartingOrOnPeer(lineage, workspace)
+    ? Option.none()
+    : workspaceFolderOf(workspace, projectRoot);
+
 export const AttachmentKind = Schema.Literals([
   "image",
   "text",

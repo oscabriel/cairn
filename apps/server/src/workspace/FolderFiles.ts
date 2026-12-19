@@ -359,6 +359,10 @@ export class FolderFiles extends Context.Service<
       root: string,
       requested: string
     ): Effect.Effect<ConfinedPath, FolderFileRefused>;
+    directory(
+      root: string,
+      requested: string
+    ): Effect.Effect<ConfinedPath, FolderFileRefused>;
     read(
       root: string,
       requested: string
@@ -564,19 +568,12 @@ export class FolderFiles extends Context.Service<
         });
       });
 
-      const list = Effect.fn("FolderFiles.list")(function* (
+      const directory = Effect.fn("FolderFiles.directory")(function* (
         root: string,
         requested: string
       ) {
         const folder = yield* confine(root, requested);
         const shown = shownOf(folder.relative);
-        const realRoot = yield* fs
-          .realPath(root)
-          .pipe(
-            Effect.mapError(() =>
-              refused("not_found", root, `The thread's folder ${root} is gone.`)
-            )
-          );
         const info = yield* fs
           .stat(folder.real)
           .pipe(
@@ -593,6 +590,22 @@ export class FolderFiles extends Context.Service<
           );
         }
 
+        return folder;
+      });
+
+      const list = Effect.fn("FolderFiles.list")(function* (
+        root: string,
+        requested: string
+      ) {
+        const folder = yield* directory(root, requested);
+        const shown = shownOf(folder.relative);
+        const realRoot = yield* fs
+          .realPath(root)
+          .pipe(
+            Effect.mapError(() =>
+              refused("not_found", root, `The thread's folder ${root} is gone.`)
+            )
+          );
         const entries = yield* fs
           .readDirectoryEntries(folder.real)
           .pipe(
@@ -705,7 +718,14 @@ export class FolderFiles extends Context.Service<
         } satisfies ServedFile;
       }, Effect.scoped);
 
-      return FolderFiles.of({ confine, read, list, servable, serve });
+      return FolderFiles.of({
+        confine,
+        directory,
+        read,
+        list,
+        servable,
+        serve,
+      });
     })
   );
 }

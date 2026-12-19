@@ -19,7 +19,12 @@ import {
   BrainId,
   ThreadId,
 } from "@cairn/domain/Ids";
-import { AttachmentRef, ModelSpec, Title } from "@cairn/domain/Types";
+import {
+  AttachmentRef,
+  ModelSpec,
+  threadFolderOf,
+  Title,
+} from "@cairn/domain/Types";
 import type { CheckpointLine } from "@cairn/domain/views/ChangedFilesView";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
@@ -493,7 +498,7 @@ const ThreadViewDef = Html.component({
       query: CairnUi.ChangedFilesView,
       args: ({ props, queries }) =>
         Option.isSome(
-          threadFolderOf(threadOf(queries.detail), props.projectRoot)
+          shownFolderOf(threadOf(queries.detail), props.projectRoot)
         )
           ? { key: props.threadId }
           : undefined,
@@ -1787,15 +1792,11 @@ const workspaceLabel = (thread: ThreadRecord): string =>
     ScratchDir: () => "Scratch",
   });
 
-export const threadFolderOf = (
+const shownFolderOf = (
   thread: Option.Option<ThreadRecord>,
   projectRoot: Option.Option<string>
 ): Option.Option<string> =>
-  Option.flatMap(thread, ({ workspace }) =>
-    Option.orElse(workspace.path, () =>
-      workspace._tag === "ProjectCheckout" ? projectRoot : Option.none()
-    )
-  );
+  Option.flatMap(thread, (shown) => threadFolderOf(shown, projectRoot));
 
 const panelKeysOf = (props: ThreadViewProps): PanelKeys => {
   if (props.keyboardScope === "overlay") {
@@ -2787,7 +2788,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         !shown.archived &&
         shown.workspace._tag !== "ScratchDir"
     );
-    const folder = threadFolderOf(thread, props.projectRoot);
+    const folder = shownFolderOf(thread, props.projectRoot);
     const link = shownLink(props, h.reads.openedLink);
     const transcriptState = transcriptOf(h.queries.transcript);
     const history = Option.match(transcriptState, {
@@ -3070,7 +3071,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                   threadId: props.threadId,
                   root: folder,
                   initial: props.panel,
-                  changes: showsChanges(thread),
+                  changes: Option.isSome(folder) && showsChanges(thread),
                   goal: Option.isSome(goal),
                   terminal: opensTerminal(thread, folder),
                   keys: panelKeysOf(props),

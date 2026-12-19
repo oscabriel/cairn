@@ -295,6 +295,7 @@ export const mentionsOf = (
 const SEARCH_REFUSALS: Readonly<Record<string, string>> = {
   no_folder: "This thread has no folder to search.",
   not_found: "This thread's folder is missing.",
+  not_a_directory: "This thread's folder is now a file.",
   unreadable: "This thread's folder could not be read.",
 };
 

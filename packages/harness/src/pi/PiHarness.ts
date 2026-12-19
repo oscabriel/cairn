@@ -285,16 +285,10 @@ const userDataOf = (stamp: UserStamp) => ({
 
 const encodeAttachmentRef = Schema.encodeSync(AttachmentRef);
 
-export const workspaceCwd = (spec: ConversationSpec): Option.Option<string> => {
-  const { workspace } = spec;
-
-  return workspace.path;
-};
-
 export class ConversationCwd extends Context.Reference<
-  (spec: ConversationSpec) => Option.Option<string>
+  (spec: ConversationSpec) => Effect.Effect<Option.Option<string>>
 >("cairn/harness/pi/PiHarness/ConversationCwd", {
-  defaultValue: () => workspaceCwd,
+  defaultValue: () => (spec) => Effect.succeed(spec.workspace.path),
 }) {}
 
 export interface SubmittedTurn {
@@ -1540,16 +1534,26 @@ export class PiHarness extends Context.Service<
         });
       });
 
-      const rebind = (conversationId: ConversationId, spec: ConversationSpec) =>
-        durable("rebind", async (context) => {
+      const rebind = Effect.fn("PiHarness.rebind")(function* (
+        conversationId: ConversationId,
+        spec: ConversationSpec
+      ) {
+        const cwd = yield* cwdOf(spec);
+
+        yield* durable("rebind", async (context) => {
           await harness.commit(async (tx) => {
             const thread = await tx.doc(ThreadDoc, conversationId);
             const agent = await tx.doc(AgentDoc, conversationId);
 
             writeThreadDoc(thread, spec);
             scopeRoleTools(agent, spec.role);
+
+            if (Option.isSome(cwd)) {
+              agent.cwd = cwd.value;
+            }
           }, context);
         });
+      });
 
       const rebindRole = Effect.fn("PiHarness.rebindRole")(function* (
         binding: RoleRebind
@@ -1580,7 +1584,7 @@ export class PiHarness extends Context.Service<
             spec.threadId,
             yield* modelOf(spec)
           );
-          const cwd = cwdOf(spec);
+          const cwd = yield* cwdOf(spec);
           const created = yield* durable(
             "create-conversation",
             async (context) =>
@@ -2496,7 +2500,7 @@ export class PiHarness extends Context.Service<
           const model = Option.isSome(spec.model)
             ? Option.some(yield* namedModel(spec.model.value))
             : Option.none<ChosenModel>();
-          const cwd = cwdOf(spec);
+          const cwd = yield* cwdOf(spec);
           const forked = yield* durable(
             "fork",
             async (context) =>
@@ -2509,10 +2513,7 @@ export class PiHarness extends Context.Service<
                       onNone: () => ({}),
                       onSome: modelChange,
                     }),
-                    ...Option.match(cwd, {
-                      onNone: () => ({}),
-                      onSome: (path) => ({ cwd: path }),
-                    }),
+                    cwd: Option.getOrNull(cwd),
                   },
                   init: bindThread(spec),
                 },

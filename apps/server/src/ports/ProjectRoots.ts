@@ -1,9 +1,11 @@
+import { Project } from "@cairn/domain/aggregates/Project";
 import { BRAIN_KEY } from "@cairn/domain/Ids";
 import type { ProjectId } from "@cairn/domain/Ids";
 import type { ConversationSpec } from "@cairn/domain/Ports";
+import { workspaceFolderOf } from "@cairn/domain/Types";
 import { ShellSidebarView } from "@cairn/domain/views/ShellSidebarView";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
-import { ConversationCwd, workspaceCwd } from "@cairn/harness/pi/PiHarness";
+import { ConversationCwd } from "@cairn/harness/pi/PiHarness";
 import { Context, Effect, Layer, Option, Stream } from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
@@ -11,7 +13,7 @@ import { DomainAccess } from "../model/DomainAccess.ts";
 export class ProjectRoots extends Context.Service<
   ProjectRoots,
   {
-    rootOf(projectId: ProjectId): Option.Option<string>;
+    recorded(projectId: ProjectId): Effect.Effect<Option.Option<string>>;
     lookup(projectId: ProjectId): Effect.Effect<Option.Option<string>>;
   }
 >()("cairn/server/ports/ProjectRoots") {
@@ -51,6 +53,18 @@ export class ProjectRoots extends Context.Service<
               ),
         });
 
+      const recorded = (projectId: ProjectId) =>
+        access.run(
+          Effect.gen(function* () {
+            const projects = yield* Project;
+            const project = yield* projects.get(Project.ref(projectId));
+
+            return project._tag === "Absent"
+              ? Option.none<string>()
+              : Option.some<string>(project.root);
+          })
+        );
+
       yield* access
         .run(
           Effect.gen(function* () {
@@ -65,7 +79,7 @@ export class ProjectRoots extends Context.Service<
         .pipe(Effect.forkScoped);
 
       return ProjectRoots.of({
-        rootOf: (projectId) => Option.fromUndefinedOr(roots.get(projectId)),
+        recorded,
         lookup,
       });
     })
@@ -76,12 +90,14 @@ export class ProjectRoots extends Context.Service<
     Effect.gen(function* () {
       const roots = yield* ProjectRoots;
 
-      return (spec: ConversationSpec): Option.Option<string> =>
-        spec.workspace._tag === "ProjectCheckout"
-          ? Option.orElse(workspaceCwd(spec), () =>
-              roots.rootOf(spec.projectId)
-            )
-          : workspaceCwd(spec);
+      return Effect.fnUntraced(function* (spec: ConversationSpec) {
+        return Option.isSome(spec.workspace.path)
+          ? spec.workspace.path
+          : workspaceFolderOf(
+              spec.workspace,
+              yield* roots.recorded(spec.projectId)
+            );
+      });
     })
   );
 }

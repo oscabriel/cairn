@@ -337,10 +337,9 @@ const portsLayer = Layer.mergeAll(
   PushPortLive,
   PeerModelCatalogLive,
   TitlePortLive,
-  JudgePortLive.pipe(
-    Layer.provide(JudgeWorkLive.pipe(Layer.provide(ThreadFolders.layer)))
-  )
+  JudgePortLive.pipe(Layer.provide(JudgeWorkLive))
 ).pipe(
+  Layer.provide(ThreadFolders.layer),
   Layer.provideMerge(
     Layer.mergeAll(
       LocalModels.layer,

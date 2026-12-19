@@ -28,6 +28,7 @@ import {
   scratchIndexName,
 } from "../src/ports/CheckpointPortLive.ts";
 import { PeerPlacements } from "../src/ports/PeerDelegationPortLive.ts";
+import { ThreadFolders } from "../src/workspace/ThreadFolders.ts";
 import { tempDir, testLimit } from "./TestKit.ts";
 
 const CAPTURE_LIMIT = testLimit(30_000);
@@ -108,6 +109,11 @@ const peerPlacements = Layer.succeed(
   })
 );
 
+const noOtherFolder = Layer.succeed(
+  ThreadFolders,
+  ThreadFolders.of({ folderOf: () => Effect.succeedNone })
+);
+
 const checkpointPort = Effect.fnUntraced(function* (
   timeout: Duration.Duration = CHECKPOINT_TIMEOUT,
   environment: Option.Option<Readonly<Record<string, string>>> = Option.none()
@@ -118,6 +124,7 @@ const checkpointPort = Effect.fnUntraced(function* (
         Layer.provide(
           Layer.mergeAll(
             peerPlacements,
+            noOtherFolder,
             Layer.succeed(CheckpointTimeout, timeout),
             Option.match(environment, {
               onNone: () => Layer.empty,

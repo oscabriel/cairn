@@ -1,4 +1,6 @@
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { BranchName, WorkspacePath } from "@cairn/domain/Types";
+import type { Workspace } from "@cairn/domain/Types";
 import { shellSidebarOf } from "@cairn/domain/views/ShellSidebarView";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
@@ -33,6 +35,7 @@ import {
   SideThreadMessage,
   SideThreadNoDeps,
 } from "../src/features/thread/SideThread.ts";
+import { TerminalDrawerNoDeps } from "../src/features/thread/terminal/TerminalDrawer.ts";
 import {
   contextWindowOf,
   ThreadDetailsEvents,
@@ -691,7 +694,7 @@ describe("the thread details tab", () => {
         const s = yield* HtmlScene.make(ThreadDetailsNoDeps, {
           brainId: BRAIN_A,
           threadId: THREAD,
-          root: Option.some(ROOT),
+          root: Option.some("/home/gardener/worktrees/beds"),
         });
 
         s.loaded(
@@ -741,6 +744,23 @@ describe("the thread details tab", () => {
           ThreadDetailsEvents.OpenedThread({ threadId: CHILD })
         );
       })
+  );
+
+  it.effect("says when the thread has no folder here", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadDetailsNoDeps, {
+        brainId: BRAIN_A,
+        threadId: CHILD,
+        root: Option.none(),
+      });
+
+      s.loaded("detail", detailOf(childLine.thread))
+        .loaded("transcript", asked(CHILD))
+        .expect(Locator.text("Project checkout"))
+        .toExist()
+        .expect(Locator.text("None on this brain"))
+        .toExist();
+    })
   );
 
   it.effect("says when the context has not been measured yet", () =>
@@ -841,5 +861,76 @@ describe("the thread details tab", () => {
         ThreadDetailsEvents.OpenedThread({ threadId: CHILD })
       ).emitted(SidePanelEvents.OpenedThread({ threadId: CHILD }));
     })
+  );
+});
+
+describe("the folder a thread's view works in", () => {
+  const RECORDED = "/home/gardener/recorded";
+  const recorded = Option.some(WorkspacePath.make(RECORDED));
+  const none = Option.none<typeof WorkspacePath.Type>();
+  const subagent = childLine.thread.lineage;
+  const topLevel = Option.none();
+
+  const checkoutAt = (at: typeof none): Workspace => ({
+    _tag: "ProjectCheckout",
+    branch: Option.none(),
+    path: at,
+  });
+
+  const worktreeAt = (at: typeof none): Workspace => ({
+    _tag: "GitWorktree",
+    baseRef: BranchName.make("main"),
+    branch: Option.none(),
+    path: at,
+  });
+
+  const scratchAt = (at: typeof none): Workspace => ({
+    _tag: "ScratchDir",
+    path: at,
+  });
+
+  it.effect.each([
+    ["a peer-run subagent's checkout", subagent, checkoutAt(none), null],
+    ["a subagent's unprepared worktree", subagent, worktreeAt(none), null],
+    ["an unprepared scratch folder", topLevel, scratchAt(none), null],
+    ["a local subagent's checkout", subagent, checkoutAt(recorded), RECORDED],
+    ["a prepared worktree", subagent, worktreeAt(recorded), RECORDED],
+    ["a prepared scratch folder", topLevel, scratchAt(recorded), RECORDED],
+    ["a top-level checkout", topLevel, checkoutAt(recorded), RECORDED],
+    ["a top-level checkout with no path", topLevel, checkoutAt(none), ROOT],
+  ] as const)(
+    "is one for the panel, its details and the terminal: %s",
+    ([, lineage, workspace, folder]) =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ThreadViewNoDeps, {
+          ...threadProps,
+          projectRoot: Option.some(ROOT),
+        });
+
+        s.loaded("detail", detailOf(threadRecord({ lineage, workspace })))
+          .loaded("goal", NO_GOAL)
+          .keepPending("sidebar")
+          .loaded("transcript", asked(THREAD))
+          .expectMount(ObserveList({ id: `transcript-${THREAD}` }));
+
+        if (folder !== null) {
+          s.keepPending("checkpoints");
+        }
+
+        const has = folder !== null;
+
+        expect(
+          Scene.children(s.view, SidePanelNoDeps).map(({ props }) => props)
+        ).toMatchObject([
+          {
+            root: Option.fromNullishOr(folder),
+            terminal: has,
+            changes: has && workspace._tag !== "ScratchDir",
+          },
+        ]);
+        expect(
+          Scene.children(s.view, TerminalDrawerNoDeps).map(({ props }) => props)
+        ).toMatchObject([{ available: has }]);
+      })
   );
 });

@@ -3,6 +3,7 @@ import type { RequestedApproval } from "@cairn/domain/aggregates/Approval";
 import { checkpointRefOf, CommitId } from "@cairn/domain/aggregates/Checkpoint";
 import { ApprovalId, ThreadId } from "@cairn/domain/Ids";
 import { requestPath, threadPath } from "@cairn/domain/ThreadAddress";
+import { WorkspacePath } from "@cairn/domain/Types";
 import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
 import { shellSidebarOf } from "@cairn/domain/views/ShellSidebarView";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
@@ -849,7 +850,17 @@ describe("the room a linked request has on its thread", () => {
       s.shared(OpenedLinkKey, linkTo(WATER))
         .loaded(
           "detail",
-          detailOf(childThread, { approvals: [WATER_LINE, FENCE_LINE] })
+          detailOf(
+            {
+              ...childThread,
+              workspace: {
+                _tag: "ProjectCheckout",
+                branch: Option.none(),
+                path: Option.some(WorkspacePath.make("/home/gardener/garden")),
+              },
+            },
+            { approvals: [WATER_LINE, FENCE_LINE] }
+          )
         )
         .loaded("goal", NO_GOAL)
         .loaded(

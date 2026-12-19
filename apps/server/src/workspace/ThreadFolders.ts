@@ -1,6 +1,6 @@
 import { Thread } from "@cairn/domain/aggregates/Thread";
-import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import type { ThreadId } from "@cairn/domain/Ids";
+import { threadFolderOf } from "@cairn/domain/Types";
 import { Context, Effect, Layer, Option } from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
@@ -18,38 +18,27 @@ export class ThreadFolders extends Context.Service<
       const access = yield* DomainAccess;
       const roots = yield* ProjectRoots;
 
-      const recordOf = (threadId: ThreadId) =>
-        access
-          .run(
-            Effect.gen(function* () {
-              const threads = yield* Thread;
-              const state = yield* threads.get(threadId);
-
-              return state._tag === "Thread"
-                ? Option.some<ThreadRecord>(state)
-                : Option.none<ThreadRecord>();
-            })
-          )
-          .pipe(Effect.orElseSucceed(() => Option.none<ThreadRecord>()));
-
       const folderOf = Effect.fn("ThreadFolders.folderOf")(function* (
         threadId: ThreadId
       ) {
-        const record = yield* recordOf(threadId);
+        const thread = yield* access.run(
+          Effect.gen(function* () {
+            const threads = yield* Thread;
 
-        if (Option.isNone(record)) {
+            return yield* threads.get(threadId);
+          })
+        );
+
+        if (thread._tag !== "Thread") {
           return Option.none<string>();
         }
 
-        const { workspace, projectId } = record.value;
-
-        if (Option.isSome(workspace.path)) {
-          return Option.some<string>(workspace.path.value);
-        }
-
-        return workspace._tag === "ProjectCheckout"
-          ? yield* roots.lookup(projectId)
-          : Option.none<string>();
+        return threadFolderOf(
+          thread,
+          Option.isSome(thread.workspace.path)
+            ? Option.none()
+            : yield* roots.recorded(thread.projectId)
+        );
       });
 
       return ThreadFolders.of({ folderOf });

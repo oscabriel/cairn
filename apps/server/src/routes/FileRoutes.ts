@@ -70,7 +70,7 @@ export const noFolder = (): Response =>
   refuse(
     409,
     "no_folder",
-    "This thread has no folder yet. Wait for it to launch, then open the file again."
+    "This thread has no folder on this brain. If it is still launching, wait, then open the file again."
   );
 
 const requestedLimit = (request: Request): Option.Option<number> =>
@@ -163,6 +163,14 @@ export const makeFileRoutes = Effect.gen(function* () {
         )
     );
 
+  const whilePresent = (root: string, use: RouteEffect): RouteEffect =>
+    files.directory(root, "").pipe(
+      Effect.andThen(use),
+      Effect.catchTag("FolderFileRefused", (failure) =>
+        Effect.succeed(fileRefusal(failure))
+      )
+    );
+
   const searchIn = (request: Request, root: string): RouteEffect =>
     Effect.map(
       search.search(
@@ -174,24 +182,29 @@ export const makeFileRoutes = Effect.gen(function* () {
     );
 
   const searchThread = (request: Request, threadId: ThreadId): RouteEffect =>
-    inFolder(request, threadId, (root) => searchIn(request, root));
+    inFolder(request, threadId, (root) =>
+      whilePresent(root, searchIn(request, root))
+    );
 
   const searchContents = (request: Request, threadId: ThreadId): RouteEffect =>
     inFolder(request, threadId, (root) =>
-      contents
-        .search(root, {
-          text: Option.getOrElse(queryOf(request, "q"), () => ""),
-          caseSensitive: flagOf(request, "case"),
-          wholeWord: flagOf(request, "word"),
-          regex: flagOf(request, "regex"),
-          limit: clampContentLimit(requestedLimit(request)),
-        })
-        .pipe(
-          Effect.map((found) => json(encodeContents(found))),
-          Effect.catchTag("ContentSearchRefused", (failure) =>
-            Effect.succeed(contentRefusal(failure))
+      whilePresent(
+        root,
+        contents
+          .search(root, {
+            text: Option.getOrElse(queryOf(request, "q"), () => ""),
+            caseSensitive: flagOf(request, "case"),
+            wholeWord: flagOf(request, "word"),
+            regex: flagOf(request, "regex"),
+            limit: clampContentLimit(requestedLimit(request)),
+          })
+          .pipe(
+            Effect.map((found) => json(encodeContents(found))),
+            Effect.catchTag("ContentSearchRefused", (failure) =>
+              Effect.succeed(contentRefusal(failure))
+            )
           )
-        )
+      )
     );
 
   const searchProject = (request: Request, projectId: ProjectId): RouteEffect =>

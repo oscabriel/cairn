@@ -1568,6 +1568,63 @@ describe("settlement wakes", () => {
   );
 
   it.effect(
+    "wake a thread whose turn failed before the parent's message that releases them, which then runs behind that wake",
+    () =>
+      Effect.gen(function* () {
+        const kit = yield* startKit({ settings: NO_RETRY });
+        const { pi } = yield* kit.current;
+        const child = thread("thr_batch_brain_message");
+        const kids = [thread("thr_kid_af"), thread("thr_kid_ag")];
+        const message = "the parent asks again";
+        const model = heldModel(failedTurn, [
+          textTurn("Both read."),
+          textTurn("Asked again."),
+        ]);
+
+        yield* pi.createConversation(specOf(child, kit.dir));
+        kit.faux.setResponses(model.steps);
+
+        const turn = yield* submitUserTurn(pi, child, "req_fails", "hello");
+
+        yield* Effect.forEach(kids, (kid) =>
+          pi.deliverNote(wakeOf(child, kid, "run_1"))
+        );
+        model.release();
+        yield* pi.awaitSubmission(Option.getOrThrow(turn.submissionId));
+        yield* pi.waitForIdle(child);
+
+        const admitted = yield* pi.submitAsBrain({
+          threadId: child,
+          requestId: request("req_brain_message"),
+          text: message,
+          outputSchema: Option.none(),
+          whenBusy: "queue",
+        });
+
+        yield* pi.waitForIdle(child);
+
+        const seen: ReadonlyArray<ReadonlyArray<string>> = [
+          kids,
+          [...kids, message],
+        ];
+
+        assert.deepStrictEqual(
+          {
+            startsRun: Option.map(admitted, (found) => found.startsRun),
+            answers: answersOf(yield* pi.readEntries(child)),
+            seen: seenIn(model.requests.slice(1), [...kids, message]),
+          },
+          {
+            startsRun: Option.some(true),
+            answers: ["Both read.", "Asked again."],
+            seen,
+          }
+        );
+      }).pipe(Effect.scoped),
+    WAKE_LIMIT
+  );
+
+  it.effect(
     "stay inputs of a failed turn's held queue when the brain's steer is refused, so withdrawing one leaves the other to wake the parent before the user's next message",
     () =>
       Effect.gen(function* () {

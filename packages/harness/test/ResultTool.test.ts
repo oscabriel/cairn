@@ -44,6 +44,7 @@ import {
 } from "effect";
 import type { Schema } from "effect";
 
+import { runIdOfTask, taskIdOfRun } from "../src/pi/PiHarness.ts";
 import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
 import {
   SubagentOperations,
@@ -56,13 +57,20 @@ import type {
 } from "../src/tools/SubagentTools.ts";
 import {
   acceptedResultOf,
+  askRunForResult,
   freshRequest,
+  MAX_OWED_RUNS,
   NUDGE_TEXT,
   readResultRequest,
+  ResultRequestDoc,
   resultSchemaProblem,
+  runOwesResult,
   writeResultRequest,
 } from "../src/tools/TypedResult.ts";
-import type { ResultRequest } from "../src/tools/TypedResult.ts";
+import type {
+  ResultRequest,
+  ResultRequestState,
+} from "../src/tools/TypedResult.ts";
 import { recorder } from "./PiTestKit.ts";
 import { testLimit } from "./TestKit.ts";
 
@@ -704,6 +712,147 @@ describe("output_schema on subagent_send", () => {
         assert.isTrue(resultsOf(entries)[0]?.isError);
         assert.deepStrictEqual(seen?.asked, OWED);
         assert.deepStrictEqual(yield* requestOf(current, CHILD), OWED);
+      }).pipe(Effect.scoped),
+    RESULT_LIMIT
+  );
+});
+
+const OWING = ThreadId.make("thr_owing");
+
+const taskOf = (task: number) =>
+  Option.getOrThrow(taskIdOfRun(runIdOfTask(task)));
+
+const askRun = (
+  current: Rig,
+  task: number,
+  schema: Option.Option<Schema.JsonObject>
+) =>
+  Effect.promise(async () => {
+    await current.harness.commit(async (tx) => {
+      await askRunForResult(tx, OWING, taskOf(task), schema);
+    }, BACKGROUND_CONTEXT);
+  });
+
+const owing = (current: Rig, tasks: ReadonlyArray<number>) =>
+  Effect.forEach(tasks, (task) =>
+    Effect.promise(
+      async () =>
+        await runOwesResult(
+          current.harness,
+          OWING,
+          taskOf(task),
+          BACKGROUND_CONTEXT
+        )
+    )
+  );
+
+const storeAs = (current: Rig, change: (state: ResultRequestState) => void) =>
+  Effect.promise(async () => {
+    await current.harness.commit(async (tx) => {
+      change(await tx.doc(ResultRequestDoc, OWING, null));
+    }, BACKGROUND_CONTEXT);
+  });
+
+const TYPED = Option.some(COUNT_SCHEMA);
+
+describe("what each run of a thread owed", () => {
+  it.effect(
+    "reads a request stored before runs were kept, and keeps what its run owed once another run starts",
+    () =>
+      Effect.gen(function* () {
+        const current = yield* rig;
+
+        yield* askFor(current, OWING, COUNT_SCHEMA);
+        yield* storeAs(current, (state) => {
+          Reflect.deleteProperty(state, "firstRunTask");
+          Reflect.deleteProperty(state, "owedRuns");
+        });
+
+        const stored = yield* owing(current, [5]);
+
+        yield* askRun(current, 10, Option.none());
+
+        assert.deepStrictEqual(
+          { stored, after: yield* owing(current, [5, 10]) },
+          { stored: [true], after: [true, false] }
+        );
+      }).pipe(Effect.scoped),
+    RESULT_LIMIT
+  );
+
+  it.effect(
+    "keeps consecutive runs that owed one as one range, and no more than the newest ranges",
+    () =>
+      Effect.gen(function* () {
+        const current = yield* rig;
+        const ranges = Effect.promise(async () => {
+          const state = await current.harness.snapshot(
+            ResultRequestDoc,
+            OWING,
+            BACKGROUND_CONTEXT
+          );
+
+          return state?.owedRuns.length;
+        });
+
+        for (const task of [10, 20, 30]) {
+          yield* askRun(current, task, TYPED);
+        }
+
+        const owedByLast = yield* owing(current, [30]);
+
+        yield* askRun(current, 40, Option.none());
+
+        const joined = yield* ranges;
+
+        for (let index = 0; index < MAX_OWED_RUNS; index += 1) {
+          yield* askRun(current, 100 + index * 2, TYPED);
+          yield* askRun(current, 101 + index * 2, Option.none());
+        }
+
+        assert.deepStrictEqual(
+          {
+            owedByLast,
+            joined,
+            kept: yield* ranges,
+            newest: yield* owing(current, [
+              100,
+              101,
+              98 + MAX_OWED_RUNS * 2,
+              99 + MAX_OWED_RUNS * 2,
+            ]),
+          },
+          {
+            owedByLast: [true],
+            joined: 1,
+            kept: MAX_OWED_RUNS,
+            newest: [true, false, true, false],
+          }
+        );
+      }).pipe(Effect.scoped),
+    RESULT_LIMIT
+  );
+});
+
+describe("a result request written for no run in particular", () => {
+  it.effect(
+    "covers every run before the next, in place of what earlier requests kept",
+    () =>
+      Effect.gen(function* () {
+        const current = yield* rig;
+
+        yield* askRun(current, 10, TYPED);
+        yield* askRun(current, 20, Option.none());
+
+        const kept = yield* owing(current, [10, 20]);
+
+        yield* setRequest(current, OWING, freshRequest(Option.none()));
+        yield* askRun(current, 30, Option.none());
+
+        assert.deepStrictEqual(
+          { kept, after: yield* owing(current, [10, 20, 30]) },
+          { kept: [true, false], after: [false, false, false] }
+        );
       }).pipe(Effect.scoped),
     RESULT_LIMIT
   );

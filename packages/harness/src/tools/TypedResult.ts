@@ -39,12 +39,22 @@ import { toJsonValue } from "./SchemaParams.ts";
 
 export const RESULT_REQUEST_KIND = "cairn.result";
 
+export const MAX_OWED_RUNS = 64;
+
+interface OwedRuns {
+  [key: string]: JsonValue;
+  from: number;
+  before: number;
+}
+
 export interface ResultRequestState {
   [key: string]: JsonValue;
   schema: JsonValue;
   calls: number;
   nudgeCounted: boolean;
   accepted: boolean;
+  firstRunTask: number | null;
+  owedRuns: Array<OwedRuns>;
 }
 
 export const ResultRequestDoc = defineDocFamily<ResultRequestState, null>({
@@ -57,6 +67,8 @@ export const ResultRequestDoc = defineDocFamily<ResultRequestState, null>({
     calls: 0,
     nudgeCounted: false,
     accepted: false,
+    firstRunTask: null,
+    owedRuns: [],
   }),
   checkpointWhen: () => false,
 });
@@ -455,8 +467,50 @@ export const writeResultRequest = async (
   state.calls = request.calls;
   state.nudgeCounted = request.nudgeCounted;
   state.accepted = request.accepted;
+  state.firstRunTask = null;
+  state.owedRuns = [];
 
   return previous;
+};
+
+const owesResult = (request: ResultRequest): boolean =>
+  Option.isSome(request.schema) && !request.accepted;
+
+const firstRunOf = (state: Readonly<ResultRequestState> | undefined): number =>
+  Predicate.isNumber(state?.firstRunTask) ? state.firstRunTask : 0;
+
+const owedRunsOf = (
+  state: Readonly<ResultRequestState> | undefined
+): ReadonlyArray<OwedRuns> =>
+  Array.isArray(state?.owedRuns) ? state.owedRuns : [];
+
+const withOwedRuns = (
+  runs: ReadonlyArray<OwedRuns>,
+  next: OwedRuns
+): ReadonlyArray<OwedRuns> => {
+  const last = runs.at(-1);
+
+  return last?.before === next.from
+    ? [...runs.slice(0, -1), { from: last.from, before: next.before }]
+    : [...runs, next].slice(-MAX_OWED_RUNS);
+};
+
+export const askRunForResult = async (
+  tx: Tx,
+  threadId: ThreadId,
+  runTask: TaskId,
+  schema: Option.Option<Schema.JsonObject>
+): Promise<void> => {
+  const state = await tx.doc(ResultRequestDoc, threadId, null);
+  const from = firstRunOf(state);
+  const before = Number(runTask);
+  const owed = owedRunsOf(state).map((runs) => ({ ...runs }));
+  const previous = await writeResultRequest(tx, threadId, freshRequest(schema));
+
+  state.firstRunTask = before;
+  state.owedRuns = [
+    ...(owesResult(previous) ? withOwedRuns(owed, { from, before }) : owed),
+  ];
 };
 
 export const readResultRequest = async (
@@ -465,6 +519,23 @@ export const readResultRequest = async (
   context: ChordContext
 ): Promise<ResultRequest> =>
   requestOf(await reader.snapshot(ResultRequestDoc, threadId, context));
+
+export const runOwesResult = async (
+  reader: Pick<DocumentReader, "snapshot">,
+  threadId: ThreadId,
+  runTask: TaskId,
+  context: ChordContext
+): Promise<boolean> => {
+  const state = await reader.snapshot(ResultRequestDoc, threadId, context);
+
+  const task = Number(runTask);
+
+  return task < firstRunOf(state)
+    ? owedRunsOf(state).some(
+        ({ from, before }) => from <= task && task < before
+      )
+    : owesResult(requestOf(state));
+};
 
 const attemptsUsed = (request: ResultRequest): number =>
   request.calls + (request.nudgeCounted ? 1 : 0);

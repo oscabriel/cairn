@@ -736,7 +736,7 @@ describe("SubagentOperationsLive.queue", () => {
         const unsendable = RequestId.make("subagent-send:edit-unsendable");
         const { world, held } = yield* workingChildWorld((pi) => ({
           ...pi,
-          submitTurn: (request) =>
+          submitAsBrain: (request) =>
             request.requestId === unsendable
               ? Effect.fail(
                   new PiDurableError({
@@ -745,7 +745,7 @@ describe("SubagentOperationsLive.queue", () => {
                     cause: "test",
                   })
                 )
-              : pi.submitTurn(request),
+              : pi.submitAsBrain(request),
         }));
 
         yield* sendAsParent(world, "a", "Check the parser too.");

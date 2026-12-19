@@ -47,7 +47,15 @@ import {
   RequestId,
 } from "@cairn/domain/Ports";
 import type { RunOutcomeSummary } from "@cairn/domain/Ports";
+import {
+  firstLaunchKeyOf,
+  LaunchThread,
+} from "@cairn/domain/sagas/LaunchThread";
 import { parentAcceptsWake } from "@cairn/domain/sagas/SettleSubagent";
+import {
+  isSubagentLaunch,
+  StartSubagent,
+} from "@cairn/domain/sagas/StartSubagent";
 import type {
   SubagentQueueOutcome,
   SubagentReplyDetails,
@@ -184,28 +192,67 @@ const isLive = (thread: ThreadRecord): boolean =>
   !thread.archived &&
   (thread.run.activity === "working" || thread.run.activity === "preparing");
 
-const busyReasonOf = (
+const hasRecordedRun = (thread: ThreadRecord): boolean =>
+  Option.isSome(thread.run.runId);
+
+const needsOwnRun = (request: SendToSubagentRequest): boolean =>
+  request.freshContext || Option.isSome(request.outputSchema);
+
+const busyFor = (request: SendToSubagentRequest): SubagentBusy =>
+  new SubagentBusy({
+    threadId: request.childThreadId,
+    reason: request.freshContext ? "fresh_context" : "output_schema",
+  });
+
+const workingRefusalOf = (
   request: SendToSubagentRequest,
-  child: ThreadRecord
-): Option.Option<SubagentBusy["reason"]> => {
-  if (request.mode === "restart" || !isLive(child)) {
+  child: ThreadRecord,
+  inMotion: boolean
+): Option.Option<SubagentBusy | SubagentStillStopping> => {
+  if (request.mode === "restart" || !inMotion) {
     return Option.none();
   }
 
-  if (request.freshContext) {
-    return Option.some("fresh_context");
+  if (needsOwnRun(request)) {
+    return Option.some(busyFor(request));
   }
 
-  return Option.isSome(request.outputSchema)
-    ? Option.some("output_schema")
+  return child.stopRequested
+    ? Option.some(
+        new SubagentStillStopping({ threadId: request.childThreadId })
+      )
     : Option.none();
 };
 
-const startsRun = (
+const deliveryOf = (
+  startsRun: boolean,
+  restarted: boolean
+): SubagentSendDetails["delivery"] => {
+  if (!startsRun) {
+    return "queued";
+  }
+
+  return restarted ? "restarted" : "started";
+};
+
+const repeatedDeliveryOf = (
   request: SendToSubagentRequest,
   child: ThreadRecord
-): boolean =>
-  request.mode !== "follow_up" || request.freshContext || !isLive(child);
+): SubagentSendDetails["delivery"] => {
+  if (request.mode === "restart") {
+    return "restarted";
+  }
+
+  if (needsOwnRun(request)) {
+    return "started";
+  }
+
+  if (request.mode === "steer") {
+    return "steered";
+  }
+
+  return isLive(child) ? "queued" : "started";
+};
 
 const withParent = (approval: RequestedApproval): boolean =>
   approval.route === "parent" && Option.isNone(approval.escalation);
@@ -797,9 +844,95 @@ export const SubagentOperationsLive = Layer.effect(
       }
     );
 
+    const launchOver = (childThreadId: ThreadId, child: ThreadRecord) =>
+      access
+        .run(
+          Effect.gen(function* () {
+            const starts = yield* StartSubagent;
+            const launches = yield* LaunchThread;
+
+            return yield* isSubagentLaunch(child.lineage)
+              ? starts.get(childThreadId).status
+              : launches.get(firstLaunchKeyOf(childThreadId)).status;
+          })
+        )
+        .pipe(
+          Effect.map(
+            (launch) =>
+              launch._tag !== "NotStarted" && launch._tag !== "Running"
+          )
+        );
+
+    const diedPreparing = Effect.fn("SubagentOperations.diedPreparing")(
+      function* (childThreadId: ThreadId, child: ThreadRecord) {
+        if (
+          child.run.activity !== "preparing" ||
+          !(yield* launchOver(childThreadId, child))
+        ) {
+          return false;
+        }
+
+        const now = yield* threadState(childThreadId);
+
+        return now._tag === "Thread" && now.run.activity === "preparing";
+      }
+    );
+
+    const isInMotion = Effect.fn("SubagentOperations.isInMotion")(function* (
+      childThreadId: ThreadId,
+      child: ThreadRecord
+    ) {
+      return isLive(child) && !(yield* diedPreparing(childThreadId, child));
+    });
+
+    const holdsBrief = Effect.fn("SubagentOperations.holdsBrief")(function* (
+      childThreadId: ThreadId,
+      child: ThreadRecord
+    ) {
+      if (!isSubagentLaunch(child.lineage)) {
+        return false;
+      }
+
+      const pi = yield* harnessAccess.harness;
+
+      return yield* pi.readEntries(childThreadId).pipe(
+        Effect.map((entries) => entries.length > 0),
+        Effect.catchTag("ThreadNotOpen", () => Effect.succeed(false))
+      );
+    });
+
+    const aheadOfBrief = Effect.fn("SubagentOperations.aheadOfBrief")(
+      function* (childThreadId: ThreadId, child: ThreadRecord) {
+        return (
+          !hasRecordedRun(child) &&
+          !(yield* holdsBrief(childThreadId, child)) &&
+          !(yield* launchOver(childThreadId, child))
+        );
+      }
+    );
+
+    const settledIn = Effect.fn("SubagentOperations.settledIn")(function* (
+      childThreadId: ThreadId,
+      child: ThreadRecord
+    ) {
+      if (yield* isInMotion(childThreadId, child)) {
+        return false;
+      }
+
+      return (
+        hasRecordedRun(child) ||
+        ((yield* launchOver(childThreadId, child)) &&
+          !(yield* holdsBrief(childThreadId, child)))
+      );
+    });
+
     const settledAfterStop = (childThreadId: ThreadId) =>
       threadState(childThreadId).pipe(
-        Effect.map((state) => state._tag !== "Thread" || !isLive(state)),
+        Effect.flatMap((state) =>
+          state._tag === "Thread"
+            ? settledIn(childThreadId, state)
+            : Effect.succeed(true)
+        ),
         Effect.repeat({ until: (settled) => settled, schedule: RESTART_POLL }),
         Effect.timeoutOption(RESTART_SETTLE),
         Effect.map(Option.isSome)
@@ -807,10 +940,6 @@ export const SubagentOperationsLive = Layer.effect(
 
     const stopForRestart = Effect.fn("SubagentOperations.stopForRestart")(
       function* (request: SendToSubagentRequest, child: ThreadRecord) {
-        if (!isLive(child)) {
-          return false;
-        }
-
         if (!child.stopRequested) {
           yield* access
             .run(
@@ -891,16 +1020,17 @@ export const SubagentOperationsLive = Layer.effect(
     const alreadySent = Effect.fn("SubagentOperations.alreadySent")(function* (
       request: SendToSubagentRequest
     ) {
-      if (request.mode !== "restart" && !request.freshContext) {
-        return false;
-      }
-
       const pi = yield* harnessAccess.harness;
-
-      return yield* pi.admittedRequest(
+      const admitted = pi.admittedRequest(
         request.childThreadId,
         request.requestId
       );
+
+      return yield* request.mode === "restart" || request.freshContext
+        ? admitted
+        : admitted.pipe(
+            Effect.catchTag("ThreadNotOpen", () => Effect.succeed(false))
+          );
     });
 
     const sendChecked = Effect.fn("SubagentOperations.sendChecked")(function* (
@@ -933,7 +1063,7 @@ export const SubagentOperationsLive = Layer.effect(
       const restarting = request.mode === "restart";
 
       if (yield* alreadySent(request)) {
-        return sent(restarting ? "restarted" : "started");
+        return sent(repeatedDeliveryOf(request, child));
       }
 
       if (Option.isSome(request.model)) {
@@ -948,18 +1078,22 @@ export const SubagentOperationsLive = Layer.effect(
         }
       }
 
-      const busy = busyReasonOf(request, child);
+      const inMotion = yield* isInMotion(request.childThreadId, child);
+      const refusal = workingRefusalOf(request, child, inMotion);
 
-      if (Option.isSome(busy)) {
-        return yield* new SubagentBusy({
-          threadId: request.childThreadId,
-          reason: busy.value,
-        });
+      if (Option.isSome(refusal)) {
+        return yield* refusal.value;
       }
 
-      const restarted = restarting
-        ? yield* stopForRestart(request, child)
-        : false;
+      const restarted =
+        restarting && inMotion ? yield* stopForRestart(request, child) : false;
+
+      if (!restarted && (yield* aheadOfBrief(request.childThreadId, child))) {
+        return yield* unavailable(
+          "send",
+          true
+        )("the subagent has not started on its brief yet");
+      }
 
       if (Option.isSome(request.model)) {
         yield* switchModel(request.childThreadId, child, request.model.value);
@@ -974,14 +1108,11 @@ export const SubagentOperationsLive = Layer.effect(
         );
 
         if (!reset) {
-          return yield* new SubagentBusy({
-            threadId: request.childThreadId,
-            reason: "fresh_context",
-          });
+          return yield* busyFor(request);
         }
       }
 
-      if (request.mode === "steer" && !request.freshContext) {
+      if (request.mode === "steer" && !needsOwnRun(request)) {
         const steered = yield* pi.steerAsBrain({
           threadId: request.childThreadId,
           requestId: request.requestId,
@@ -994,19 +1125,13 @@ export const SubagentOperationsLive = Layer.effect(
       }
 
       const reserved = yield* reserveSlot(request.childThreadId);
-
-      if (startsRun(request, child)) {
-        yield* pi.askResult(request.childThreadId, request.outputSchema);
-      }
-
-      yield* pi
-        .submitTurn({
+      const admitted = yield* pi
+        .submitAsBrain({
           threadId: request.childThreadId,
           requestId: request.requestId,
-          kind: "follow_up",
-          inputKind: "brain",
-          text: Option.some(request.message),
-          attachments: [],
+          text: request.message,
+          outputSchema: request.outputSchema,
+          whenBusy: needsOwnRun(request) ? "refuse" : "queue",
         })
         .pipe(
           Effect.tapError(() =>
@@ -1014,11 +1139,13 @@ export const SubagentOperationsLive = Layer.effect(
           )
         );
 
-      if (restarted) {
-        return sent("restarted");
+      if (Option.isNone(admitted)) {
+        return yield* busyFor(request);
       }
 
-      return sent(isLive(child) ? "queued" : "started");
+      return sent(
+        deliveryOf(needsOwnRun(request) || admitted.value.startsRun, restarted)
+      );
     });
 
     const send = (request: SendToSubagentRequest) =>
@@ -1302,14 +1429,13 @@ export const SubagentOperationsLive = Layer.effect(
       }
 
       const reserved = steer ? yield* reserveSlot(childThreadId) : false;
-      const submitted = yield* pi
-        .submitTurn({
+      const admitted = yield* pi
+        .submitAsBrain({
           threadId: childThreadId,
           requestId: command.requestId,
-          kind: "follow_up",
-          inputKind: "brain",
-          text: Option.some(command.text),
-          attachments: [],
+          text: command.text,
+          outputSchema: Option.none(),
+          whenBusy: "queue",
         })
         .pipe(
           Effect.tapError(() =>
@@ -1317,7 +1443,7 @@ export const SubagentOperationsLive = Layer.effect(
           )
         );
 
-      return submitted.submissionId;
+      return Option.map(admitted, (message) => message.submissionId);
     });
 
     const editQueued = Effect.fn("SubagentOperations.editQueued")(function* (

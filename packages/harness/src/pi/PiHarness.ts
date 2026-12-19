@@ -117,9 +117,10 @@ import { scopeRoleTools } from "../tools/RoleGate.ts";
 import { toJsonValue } from "../tools/SchemaParams.ts";
 import {
   acceptedResultOf,
+  askRunForResult,
   freshRequest,
-  readResultRequest,
   RESULT_MISSING_TEXT,
+  runOwesResult,
   writeResultRequest,
 } from "../tools/TypedResult.ts";
 import type { QueueState } from "../transcript/QueueState.ts";
@@ -254,6 +255,19 @@ export interface BrainSteerRequest {
   readonly threadId: ThreadId;
   readonly requestId: RequestId;
   readonly text: string;
+}
+
+export interface BrainMessageRequest {
+  readonly threadId: ThreadId;
+  readonly requestId: RequestId;
+  readonly text: string;
+  readonly outputSchema: Option.Option<Schema.JsonObject>;
+  readonly whenBusy: "queue" | "refuse";
+}
+
+export interface AdmittedMessage {
+  readonly submissionId: SubmissionId;
+  readonly startsRun: boolean;
 }
 
 const USER_DATA = { from: "user" } as const;
@@ -1176,6 +1190,12 @@ export class PiHarness extends Context.Service<
       Option.Option<SubmissionId>,
       ThreadNotOpen | NoModelConfigured | PiDurableError
     >;
+    submitAsBrain(
+      request: BrainMessageRequest
+    ): Effect.Effect<
+      Option.Option<AdmittedMessage>,
+      ThreadNotOpen | NoModelConfigured | PiDurableError
+    >;
     resetAsBrain(
       threadId: ThreadId,
       requestId: RequestId
@@ -1874,6 +1894,56 @@ export class PiHarness extends Context.Service<
         );
       });
 
+      const submitAsBrain = Effect.fn("PiHarness.submitAsBrain")(function* (
+        request: BrainMessageRequest
+      ) {
+        const handle = yield* runnableHandleOf(request.threadId);
+        const now = yield* Clock.currentTimeMillis;
+        const draft = {
+          type: "input",
+          requestId: request.requestId,
+          content: request.text,
+          whenBusy: "followUp",
+        } as const;
+
+        return yield* durable("submit-as-brain", async (context) => {
+          await handle.commit(async (tx) => {
+            await rideBeforeSubmission(tx, handle.id, draft, now);
+          }, context);
+
+          return await handle.commit(async (tx) => {
+            const known = await tx.submissionByRequest(
+              handle.id,
+              request.requestId
+            );
+            const before = await tx.doc(LiveDoc, handle.id);
+            const startsRun = before.run === undefined;
+
+            if (
+              known === undefined &&
+              !startsRun &&
+              request.whenBusy === "refuse"
+            ) {
+              return Option.none<AdmittedMessage>();
+            }
+
+            const submissionId = await handle.admit(tx, draft);
+            const { run } = await tx.doc(LiveDoc, handle.id);
+
+            if (startsRun && run !== undefined) {
+              await askRunForResult(
+                tx,
+                request.threadId,
+                run.taskId,
+                request.outputSchema
+              );
+            }
+
+            return Option.some({ submissionId, startsRun });
+          }, context);
+        });
+      });
+
       const resetAsBrain = Effect.fn("PiHarness.resetAsBrain")(function* (
         threadId: ThreadId,
         requestId: RequestId
@@ -2494,17 +2564,13 @@ export class PiHarness extends Context.Service<
           task?.conversationId === conversationId
             ? failureOfTask(task)
             : Option.none<string>();
-        const asked = yield* durable(
+        const resultOwed = yield* durable(
           "read-result-request",
-          async (context) => await readResultRequest(harness, threadId, context)
+          async (context) =>
+            await runOwesResult(harness, threadId, taskId.value, context)
         );
 
-        return runOutcomeOf(
-          entries,
-          taskId.value,
-          failure,
-          Option.isSome(asked.schema) && !asked.accepted
-        );
+        return runOutcomeOf(entries, taskId.value, failure, resultOwed);
       });
 
       const waitForIdle = Effect.fn("PiHarness.waitForIdle")(function* (
@@ -2639,6 +2705,7 @@ export class PiHarness extends Context.Service<
         listCommands,
         steer,
         steerAsBrain,
+        submitAsBrain,
         resetAsBrain,
         askResult,
         deliverNote,

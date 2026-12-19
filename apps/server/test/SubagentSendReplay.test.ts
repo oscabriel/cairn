@@ -38,8 +38,10 @@ import {
   Context,
   DateTime,
   Effect,
+  Equal,
   Exit,
   Layer,
+  MutableRef,
   Option,
   Predicate,
 } from "effect";
@@ -59,12 +61,15 @@ const PARENT = ThreadId.make("t-replay-parent");
 
 const CHILD = ThreadId.make("subagent-replay-child");
 
+const PARENT_RUN = RunId.make("run-replay-parent");
+
 const ROUTED_ANSWERS = 80;
 
 interface World {
   readonly access: DomainAccess["Service"];
   readonly pi: PiHarness["Service"];
   readonly childSteps: Array<FauxResponseStep>;
+  readonly childRequests: MutableRef.MutableRef<number>;
   readonly ops: SubagentOperations["Service"];
 }
 
@@ -72,7 +77,10 @@ const textTurn = (text: string): AssistantMessage =>
   fauxAssistantMessage([fauxText(text)]);
 
 const routed =
-  (childSteps: Array<FauxResponseStep>): FauxResponseStep =>
+  ({
+    childSteps,
+    childRequests,
+  }: Pick<World, "childSteps" | "childRequests">): FauxResponseStep =>
   async (context, options, state, model) => {
     const role =
       getCurrentSystemMessage(context.messages)?.sections?.[ROLE_SECTION] ?? "";
@@ -80,6 +88,8 @@ const routed =
     if (!role.includes("You are a subagent in Cairn")) {
       return textTurn("ok");
     }
+
+    MutableRef.increment(childRequests);
 
     const step = childSteps.shift() ?? textTurn("ok");
 
@@ -129,10 +139,13 @@ const boot = Effect.fnUntraced(function* () {
   const faux = fauxProvider({});
   const models = createModels();
   const childSteps: Array<FauxResponseStep> = [];
+  const childRequests = MutableRef.make(0);
 
   models.setProvider(faux.provider);
   faux.setResponses(
-    Array.from({ length: ROUTED_ANSWERS }, () => routed(childSteps))
+    Array.from({ length: ROUTED_ANSWERS }, () =>
+      routed({ childSteps, childRequests })
+    )
   );
 
   const context = yield* Layer.build(
@@ -158,6 +171,7 @@ const boot = Effect.fnUntraced(function* () {
       access: Context.get(context, DomainAccess),
       pi: Context.get(context, PiHarness),
       childSteps,
+      childRequests,
       ops,
     } satisfies World,
     root,
@@ -167,6 +181,7 @@ const boot = Effect.fnUntraced(function* () {
 const childAnswers = (world: World, steps: ReadonlyArray<FauxResponseStep>) =>
   Effect.sync(() => {
     world.childSteps.splice(0, world.childSteps.length, ...steps);
+    MutableRef.set(world.childRequests, 0);
   });
 
 const threadOf = (world: World, threadId: ThreadId) =>
@@ -192,6 +207,30 @@ const activityIs = (world: World, threadId: ThreadId, working: boolean) =>
           (found.run.activity === "working" ||
             found.run.activity === "preparing") === working
       )
+  );
+
+const runIdOf = (world: World, threadId: ThreadId) =>
+  threadOf(world, threadId).pipe(
+    Effect.map(Option.flatMap((thread) => thread.run.runId))
+  );
+
+const completesRunAfter = (
+  world: World,
+  threadId: ThreadId,
+  earlier: Option.Option<RunId>
+) =>
+  eventually(
+    `${threadId} to complete ${Option.match(earlier, {
+      onNone: () => "its first run",
+      onSome: (runId) => `a run after ${runId}`,
+    })}`,
+    threadOf(world, threadId),
+    Option.exists(
+      ({ run }) =>
+        run.activity === "idle" &&
+        Option.isSome(run.endedAt) &&
+        !Equal.equals(run.runId, earlier)
+    )
   );
 
 const childWorld = Effect.fnUntraced(function* () {
@@ -247,7 +286,7 @@ const childWorld = Effect.fnUntraced(function* () {
       yield* threads.send(
         new RecordRunState({
           threadId: PARENT,
-          runId: RunId.make("run-replay-parent"),
+          runId: PARENT_RUN,
           report: { _tag: "Started", at },
         })
       );
@@ -271,8 +310,9 @@ const childWorld = Effect.fnUntraced(function* () {
     world.pi.conversationOf(CHILD).pipe(Effect.option),
     Option.isSome
   );
-  yield* activityIs(world, CHILD, false);
+  yield* completesRunAfter(world, CHILD, Option.none());
   yield* world.pi.waitForIdle(CHILD);
+  yield* completesRunAfter(world, PARENT, Option.some(PARENT_RUN));
   yield* world.pi.waitForIdle(PARENT);
 
   return world;
@@ -316,7 +356,7 @@ describe("a replayed subagent_send", () => {
         yield* activityIs(world, CHILD, true);
 
         const restart = sendRequest("restart", { mode: "restart" });
-        const sent = yield* Effect.exit(world.ops.send(restart));
+        const sent = yield* world.ops.send(restart);
 
         yield* restarted.started;
         yield* activityIs(world, CHILD, true);
@@ -328,21 +368,24 @@ describe("a replayed subagent_send", () => {
 
         const abortedRestart = yield* restarted.aborted;
 
+        yield* world.pi.waitForIdle(CHILD);
         yield* activityIs(world, CHILD, false);
 
         expect({
-          sent: deliveryOf(sent),
+          sent: sent.delivery,
           replayed: deliveryOf(replayed),
           stillWorking: Option.exists(
             working,
             (thread) => thread.run.activity === "working"
           ),
           abortedRestart,
+          childRequests: MutableRef.get(world.childRequests),
         }).toStrictEqual({
           sent: "restarted",
           replayed: "restarted",
           stillWorking: true,
           abortedRestart: false,
+          childRequests: 2,
         });
       }).pipe(Effect.scoped),
     REPLAY_LIMIT
@@ -358,7 +401,7 @@ describe("a replayed subagent_send", () => {
         yield* childAnswers(world, [fresh.response]);
 
         const request = sendRequest("fresh", { freshContext: true });
-        const sent = yield* Effect.exit(world.ops.send(request));
+        const sent = yield* world.ops.send(request);
 
         yield* fresh.started;
         yield* activityIs(world, CHILD, true);
@@ -366,12 +409,18 @@ describe("a replayed subagent_send", () => {
         const replayed = yield* Effect.exit(world.ops.send(request));
 
         yield* fresh.release;
+        yield* world.pi.waitForIdle(CHILD);
         yield* activityIs(world, CHILD, false);
 
         expect({
-          sent: deliveryOf(sent),
+          sent: sent.delivery,
           replayed: deliveryOf(replayed),
-        }).toStrictEqual({ sent: "started", replayed: "started" });
+          childRequests: MutableRef.get(world.childRequests),
+        }).toStrictEqual({
+          sent: "started",
+          replayed: "started",
+          childRequests: 1,
+        });
       }).pipe(Effect.scoped),
     REPLAY_LIMIT
   );
@@ -446,11 +495,14 @@ describe("output_schema on a subagent_send", () => {
         yield* typedRun.release;
         yield* activityIs(world, CHILD, false);
         yield* world.pi.waitForIdle(CHILD);
+
+        const typedRunId = yield* runIdOf(world, CHILD);
+
         yield* world.ops.send(sendRequest("untyped", {}));
 
         const cleared = yield* requestOf(world);
 
-        yield* activityIs(world, CHILD, false);
+        yield* completesRunAfter(world, CHILD, typedRunId);
 
         expect({ asked, cleared: cleared.schema }).toStrictEqual({
           asked: freshRequest(Option.some(COUNT_SCHEMA)),

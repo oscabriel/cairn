@@ -100,6 +100,11 @@ export interface SubagentChild {
   readonly spawnedAtMs: Option.Option<number>;
 }
 
+export interface NotePart {
+  readonly format: "markdown" | "plain";
+  readonly text: string;
+}
+
 export interface SubagentNoteLine {
   readonly kind: "settlement" | "question";
   readonly childThreadId: string;
@@ -107,8 +112,11 @@ export interface SubagentNoteLine {
   readonly word: string;
   readonly tone: Tone;
   readonly facts: ReadonlyArray<string>;
-  readonly body: string;
+  readonly body: ReadonlyArray<NotePart>;
 }
+
+export const noteBodyText = (line: SubagentNoteLine): string =>
+  line.body.map((part) => part.text).join("\n\n");
 
 export const OutboxEntry = Schema.Struct({
   requestId: Schema.String,
@@ -838,12 +846,15 @@ const OUTCOME_LOOK: Readonly<
   stopped: { word: "stopped", tone: "neutral" },
 };
 
-const paragraphs = (parts: ReadonlyArray<Option.Option<string>>): string =>
-  parts
-    .flatMap(Option.toArray)
-    .map((part) => part.trim())
-    .filter((part) => part !== "")
-    .join("\n\n");
+const noteParts = (
+  parts: ReadonlyArray<readonly [NotePart["format"], Option.Option<string>]>
+): ReadonlyArray<NotePart> =>
+  parts.flatMap(([format, written]) =>
+    Option.toArray(written)
+      .map((text) => text.trim())
+      .filter((text) => text !== "")
+      .map((text) => ({ format, text }))
+  );
 
 const subagentNoteOf = (
   note: HarnessNote,
@@ -872,11 +883,14 @@ const subagentNoteOf = (
       word: "asks",
       tone: "waiting",
       facts: [],
-      body: paragraphs([
-        Option.some(note.question),
-        note.options.length === 0
-          ? Option.none()
-          : Option.some(`Choices: ${note.options.join(" · ")}`),
+      body: noteParts([
+        ["markdown", Option.some(note.question)],
+        [
+          "plain",
+          note.options.length === 0
+            ? Option.none()
+            : Option.some(`Choices: ${note.options.join(" · ")}`),
+        ],
       ]),
     });
   }
@@ -911,16 +925,18 @@ const subagentNoteOf = (
     word: look.word,
     tone: look.tone,
     facts,
-    body: paragraphs([
-      note.errorDetail,
-      Option.map(note.summary, (summary) => summary.text),
-      checkDetail,
+    body: noteParts([
+      ["plain", note.errorDetail],
+      ["markdown", Option.map(note.summary, (summary) => summary.text)],
+      ["plain", checkDetail],
     ]),
   });
 };
 
 const noteLineText = (line: SubagentNoteLine): string =>
-  [[line.title, line.word, ...line.facts].join(" · "), line.body].join("\n");
+  [[line.title, line.word, ...line.facts].join(" · "), noteBodyText(line)].join(
+    "\n"
+  );
 
 const noticeRow = (
   entry: ParsedEntry,

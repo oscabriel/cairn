@@ -547,7 +547,7 @@ describe("the transcript model", () => {
       word: "finished",
       tone: "done",
       facts: ["done-when met", "summary cut short"],
-      body: "South bed 4m, north bed 3m.",
+      body: [{ format: "markdown", text: "South bed 4m, north bed 3m." }],
     });
     expect(rows.at(-1)?._tag === "Assistant" && rows.at(-1)).toMatchObject({
       text: "The south bed is 4m.",
@@ -597,7 +597,10 @@ describe("the transcript model", () => {
         word: "failed",
         tone: "failed",
         facts: ["usage limit", "done-when not run", "wakes paused"],
-        body: "The provider's limit was reached.\n\nDone-when: The run failed.",
+        body: [
+          { format: "plain", text: "The provider's limit was reached." },
+          { format: "plain", text: "Done-when: The run failed." },
+        ],
       },
       {
         kind: "settlement",
@@ -606,7 +609,7 @@ describe("the transcript model", () => {
         word: "stopped",
         tone: "neutral",
         facts: [],
-        body: "",
+        body: [],
       },
     ]);
   });
@@ -641,7 +644,10 @@ describe("the transcript model", () => {
         word: "asks",
         tone: "waiting",
         facts: [],
-        body: "Which fence?\n\nChoices: South · North",
+        body: [
+          { format: "markdown", text: "Which fence?" },
+          { format: "plain", text: "Choices: South · North" },
+        ],
       },
     ]);
     expect(rows.find((row) => row._tag === "Notice")).toMatchObject({

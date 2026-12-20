@@ -62,6 +62,7 @@ import {
   toolSummary,
 } from "./ToolPresentation.ts";
 import type { TraceSegment } from "./ToolPresentation.ts";
+import { noteBodyText } from "./TranscriptModel.ts";
 import type {
   SubagentChild,
   TimelineRow,
@@ -1706,7 +1707,7 @@ const subagentNoteRow = <Msg>(
   context: RowContext<Msg>
 ) => {
   const { note } = row;
-  const tall = isTallMessage(note.body);
+  const tall = isTallMessage(noteBodyText(note));
   const expanded = context.expandedMessages.has(row.key);
 
   return h.div
@@ -1755,14 +1756,25 @@ const subagentNoteRow = <Msg>(
                     .attr("data-slot", "subagent-note-facts")
                     .children(`· ${note.facts.join(" · ")}`)
               ),
-            note.body !== "" &&
-              h.p
+            note.body.length > 0 &&
+              h.div
                 .attr("data-slot", "subagent-note-body")
                 .class(
-                  "whitespace-pre-wrap break-words",
+                  "flex min-w-0 flex-col gap-(--space-2) break-words",
                   tall && !expanded && "max-h-44 overflow-hidden fade-bottom"
                 )
-                .children(note.body),
+                .children(
+                  note.body.map((part) =>
+                    part.format === "markdown"
+                      ? chatMarkdown(
+                          h,
+                          part.text,
+                          markdownActions(context, row.key, Option.none()),
+                          false
+                        )
+                      : h.p.class("whitespace-pre-wrap").children(part.text)
+                  )
+                ),
             tall && h.div.children(foldToggle(h, context, row.key, expanded))
           )
         )
@@ -2047,7 +2059,7 @@ export const estimatedRowHeight = (row: TimelineRow): number => {
   }
 
   if (row._tag === "SubagentNote") {
-    return 40 + textHeight(row.note.body, 80, 176);
+    return 40 + textHeight(noteBodyText(row.note), 80, 176);
   }
 
   if (row._tag === "BrainInput") {
@@ -2123,7 +2135,7 @@ const quietRevision = <Msg>(
   }
 
   if (row._tag === "SubagentNote") {
-    return `n:${row.note.title}:${row.note.word}:${row.note.facts.join(",")}:${String(row.note.body.length)}:${setKey(context.expandedMessages, row.key)}`;
+    return `n:${row.note.title}:${row.note.word}:${row.note.facts.join(",")}:${String(noteBodyText(row.note).length)}:${setKey(context.expandedMessages, row.key)}:${setKey(context.wrapped, ...[...context.wrapped].filter((key) => key.startsWith(row.key)))}`;
   }
 
   if (row._tag === "Approval") {

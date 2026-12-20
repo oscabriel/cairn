@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import path from "node:path";
 
+import { HandConfig } from "@cairn/domain/HandStatus";
 import { BrainId } from "@cairn/domain/Ids";
 import { HandName, isHttpUrl, isOrigin, Title } from "@cairn/domain/Types";
 import {
@@ -37,21 +38,6 @@ export const AuthMode = Schema.Literals([
 ]);
 
 export type AuthMode = typeof AuthMode.Type;
-
-const AbsolutePath = Schema.String.check(Schema.isPattern(/^\/[^\0\n\r]*$/u));
-
-export const DEFAULT_HAND_HOME = ".cairn-hand";
-
-export const HandConfig = Schema.Struct({
-  host: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9][\w.@-]{0,127}$/u)),
-  runtime: AbsolutePath,
-  agent: AbsolutePath,
-  home: Schema.String.check(Schema.isPattern(/^[\w./-]{1,512}$/u)).pipe(
-    Schema.withDecodingDefaultKey(Effect.succeed(DEFAULT_HAND_HOME))
-  ),
-});
-
-export type HandConfig = typeof HandConfig.Type;
 
 export const HandConfigs = Schema.Record(HandName, HandConfig);
 

@@ -23,6 +23,7 @@ import {
   originRefused,
   requestOriginAllowed,
 } from "./Guard.ts";
+import { makeHandRoutes } from "./HandRoutes.ts";
 import {
   contentTypeAllowed,
   firstRoute,
@@ -102,6 +103,7 @@ export const makeRouter = Effect.gen(function* () {
     yield* makeCommandRoutes,
     yield* makeFaviconRoutes,
     yield* makePeerRoutes,
+    yield* makeHandRoutes,
     yield* makePushRoutes,
     yield* makeTranscriptRoutes,
     yield* makeSearchRoutes,

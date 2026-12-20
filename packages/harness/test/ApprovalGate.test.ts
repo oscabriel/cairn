@@ -487,7 +487,7 @@ describe("ApprovalGate", () => {
 
       kit.faux.setResponses([
         toolTurn([
-          [BASH, { command: "echo started; echo x >> runs.txt; sleep 30" }],
+          [BASH, { command: "echo x >> runs.txt; echo started; sleep 30" }],
         ]),
         textTurn("recovered"),
       ]);

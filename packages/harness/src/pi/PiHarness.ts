@@ -1,4 +1,5 @@
 import type { ParentStop } from "@cairn/domain/aggregates/Thread";
+import { machineText } from "@cairn/domain/HandStatus";
 import { RunId, ThreadId } from "@cairn/domain/Ids";
 import type { WorkflowId } from "@cairn/domain/Ids";
 import {
@@ -43,6 +44,7 @@ import type {
   RichQuestion,
   RunFailureClass,
   ThinkingLevel,
+  Title,
   Workspace,
 } from "@cairn/domain/Types";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
@@ -105,6 +107,12 @@ import {
   withBuiltins,
 } from "../context/SlashCommands.ts";
 import type { SlashCommand } from "../context/SlashCommands.ts";
+import {
+  earlierOutcomeText,
+  handEndingLines,
+  handOutcomeText,
+  NOTHING_RERUN_TEXT,
+} from "../hands/HandTexts.ts";
 import { deliverApprovalSignal } from "../tools/ApprovalGate.ts";
 import {
   commandEndedText,
@@ -187,7 +195,7 @@ import {
 import type { ThreadDocSpec, ThreadDocState } from "./ThreadDoc.ts";
 import {
   admitNote,
-  queuedWakeFor,
+  queuedWakesFor,
   READ_BEFORE_WAKE_TEXT,
   rideBeforeSubmission,
   rideQueuedWakes,
@@ -320,9 +328,12 @@ const subagentLine = (
 const atPath = (path: Option.Option<string>): string =>
   Option.match(path, { onNone: () => "", onSome: (found) => ` at ${found}` });
 
-const workspaceText = (workspace: Workspace): string => {
+const workspaceText = (
+  workspace: Workspace,
+  handTitle: Option.Option<Title>
+): string => {
   if (workspace._tag === "HandFolder") {
-    return `${workspace.folder} on the hand ${workspace.hand}, not on this brain`;
+    return `${workspace.folder} on ${machineText(workspace.hand, handTitle)}, not on this brain`;
   }
 
   if (workspace._tag === "GitWorktree") {
@@ -358,11 +369,16 @@ const checkText = (check: DoneWhenCheck): string =>
     onSome: (detail) => ` (${detail})`,
   })}`;
 
+const isOnHand = (note: SettlementNote): boolean =>
+  Option.exists(note.workspace, ({ _tag }) => _tag === "HandFolder");
+
 const outcomeText = (note: SettlementNote): string =>
-  Option.match(note.errorClass, {
-    onNone: () => note.outcome,
-    onSome: (errorClass) => `${note.outcome} (${errorClass})`,
-  });
+  isOnHand(note)
+    ? handOutcomeText({ ...note, ending: note.handEnding })
+    : Option.match(note.errorClass, {
+        onNone: () => note.outcome,
+        onSome: (errorClass) => `${note.outcome} (${errorClass})`,
+      });
 
 const parentStopLines = (stop: ParentStop): ReadonlyArray<string> => [
   "Stopped by: this thread, with subagent_stop, so this note did not wake it",
@@ -421,11 +437,23 @@ const changesText = (changes: FolderChanges): string =>
       : []),
   ].join("\n");
 
+const correctionLines = (note: SettlementNote): ReadonlyArray<string> =>
+  Option.match(note.corrects, {
+    onNone: () => [`Outcome: ${outcomeText(note)}`],
+    onSome: (was) => [
+      `Told before: ${earlierOutcomeText(was)}`,
+      `What really happened: ${outcomeText(note)}`,
+    ],
+  });
+
 const settlementText = (note: SettlementNote): string => {
+  const onHand = isOnHand(note);
   const head = [
-    "Cairn note: a subagent settled.",
+    Option.isSome(note.corrects)
+      ? "Cairn note: a correction to an earlier settlement note. A subagent's run on a hand did not end as this thread was told."
+      : "Cairn note: a subagent settled.",
     subagentLine(note.title, note.childThreadId),
-    `Outcome: ${outcomeText(note)}`,
+    ...correctionLines(note),
     ...Option.match(note.parentStop, {
       onNone: () => [],
       onSome: parentStopLines,
@@ -433,18 +461,20 @@ const settlementText = (note: SettlementNote): string => {
     ...Option.toArray(
       Option.map(
         note.workspace,
-        (found) => `Workspace: ${workspaceText(found)}`
+        (found) =>
+          `Workspace: ${workspaceText(found, Option.fromUndefinedOr(note.handTitle))}`
       )
     ),
     ...Option.toArray(Option.map(note.check, checkText)),
     ...Option.toArray(
-      Option.map(note.errorDetail, (detail) => `Error: ${detail}`)
+      Option.map(
+        note.errorDetail,
+        (detail) => `${onHand ? "Detail" : "Error"}: ${detail}`
+      )
     ),
+    ...(onHand ? handEndingLines(note.handEnding) : []),
+    ...(Option.isSome(note.corrects) ? [NOTHING_RERUN_TEXT] : []),
   ];
-  const onHand = Option.exists(
-    note.workspace,
-    ({ _tag }) => _tag === "HandFolder"
-  );
   const body = Option.match(note.summary, {
     onNone: () => [
       onHand
@@ -2099,29 +2129,27 @@ export class PiHarness extends Context.Service<
           async (context) =>
             await harness.snapshot(InboxDoc, handle.id, context)
         );
-        const queued = queuedWakeFor(inbox?.items ?? [], childThreadId, runId);
-
-        if (Option.isNone(queued)) {
-          return false;
-        }
-
         const now = yield* Clock.currentTimeMillis;
-        const withdrawn = yield* durable(
-          "withdraw-wake",
-          async (context) =>
-            await handle.commit(
-              async (tx) =>
-                await replaceQueuedWake(tx, handle.id, queued.value.id, {
-                  requestId: `read:${queued.value.id}`,
-                  data: encodeNote(queued.value.settlement),
-                  text: `${noteText(queued.value.settlement)}\n\n${READ_BEFORE_WAKE_TEXT}`,
-                  now,
-                }),
-              context
+        const withdrawn = yield* Effect.forEach(
+          queuedWakesFor(inbox?.items ?? [], childThreadId, runId),
+          (queued) =>
+            durable(
+              "withdraw-wake",
+              async (context) =>
+                await handle.commit(
+                  async (tx) =>
+                    await replaceQueuedWake(tx, handle.id, queued.id, {
+                      requestId: `read:${queued.id}`,
+                      data: encodeNote(queued.settlement),
+                      text: `${noteText(queued.settlement)}\n\n${READ_BEFORE_WAKE_TEXT}`,
+                      now,
+                    }),
+                  context
+                )
             )
         );
 
-        if (withdrawn !== "replaced") {
+        if (!withdrawn.includes("replaced")) {
           return false;
         }
 

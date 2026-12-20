@@ -17,7 +17,9 @@ import { Approval } from "@cairn/domain/aggregates/Approval";
 import type { RequestedApproval } from "@cairn/domain/aggregates/Approval";
 import { Thread } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
-import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { HANDS_SET_FOLDER_PATH } from "@cairn/domain/HandRequests";
+import type { HandConfig } from "@cairn/domain/HandStatus";
+import { BRAIN_KEY, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import type { ApprovalId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { HandName, NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
@@ -29,15 +31,18 @@ import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import { NOTE_ENTRY_KIND } from "@cairn/harness/transcript/TranscriptProjection";
 import { Duration, Effect, Layer, Option, Predicate, Schema } from "effect";
 
+import type { HandConfigs } from "../src/config/BrainConfig.ts";
 import { HandQuietLimit, SshProgram } from "../src/hand/HandLink.ts";
 import { HandPatience } from "../src/hand/Hands.ts";
 import type { HandPatienceLimits } from "../src/hand/Hands.ts";
 import {
   answerEach,
+  bearer,
   bootBrain,
   eventually,
   FAUX_MODEL,
   pairDevice,
+  postJson,
   textTurn,
   toolTurn,
   withApi,
@@ -57,7 +62,7 @@ const HAND_PROGRAM = path.join(
   "HandProgram.ts"
 );
 
-const PROJECT = ProjectId.make("p-hand");
+export const PROJECT = ProjectId.make("p-hand");
 
 export const CAPTAIN = ThreadId.make("t-hand-captain");
 
@@ -147,6 +152,15 @@ const makeMachine = (dir: string): Machine => {
     home: path.join(dir, "hand-home"),
     codex: script(path.join(dir, "codex"), [
       `export STUB_CODEX_LOG='${log}' CODEX_HOME='${path.join(dir, "codex-home")}'`,
+      'if [ "$1" = "--version" ]; then echo "codex-cli 0.179.0"; exit 0; fi',
+      'if [ "$1 $2" = "login status" ]; then',
+      `  case "$(cat '${path.join(dir, "login")}' 2>/dev/null)" in`,
+      '    signed_out) echo "WARNING: no config" >&2; echo "Not logged in" >&2; exit 1 ;;',
+      '    garbled) echo "Hello there" >&2; exit 0 ;;',
+      "    hanging) exec sleep 60 ;;",
+      '    *) echo "Logged in using ChatGPT" >&2; exit 0 ;;',
+      "  esac",
+      "fi",
       `exec '${process.execPath}' '${STUB}' "$@"`,
     ]),
     runtime: script(path.join(dir, "runtime"), [
@@ -160,7 +174,9 @@ const makeMachine = (dir: string): Machine => {
     ]),
     ssh: script(path.join(dir, "ssh"), [
       `if [ -f '${path.join(dir, "down")}' ]; then echo 'no route to host' >&2; exit 255; fi`,
+      `if [ -f '${path.join(dir, "refusal")}' ]; then cat '${path.join(dir, "refusal")}' >&2; exit 255; fi`,
       "for last; do :; done",
+      `if [ -f '${path.join(dir, "checks-only")}' ]; then case "$last" in *cairn-probe*) ;; *) echo 'no route to host' >&2; exit 255 ;; esac; fi`,
       `echo $$ > '${links}'/$$`,
       'exec /bin/sh -c "$last"',
     ]),
@@ -212,9 +228,33 @@ export const goOffline = (machine: Machine) =>
     signalLinks(machine, "SIGKILL");
   });
 
+export const loseAfterCheck = (machine: Machine) =>
+  Effect.sync(() => {
+    writeFileSync(path.join(machine.dir, "checks-only"), "");
+  });
+
 export const comeBack = (machine: Machine) =>
   Effect.sync(() => {
     rmSync(path.join(machine.dir, "down"), { force: true });
+    rmSync(path.join(machine.dir, "checks-only"), { force: true });
+  });
+
+export const sayOfLogin = (
+  machine: Machine,
+  answer: "signed_in" | "signed_out" | "garbled" | "hanging"
+) =>
+  Effect.sync(() => {
+    writeFileSync(path.join(machine.dir, "login"), answer);
+  });
+
+export const refuseLinks = (machine: Machine, said: string) =>
+  Effect.sync(() => {
+    writeFileSync(path.join(machine.dir, "refusal"), `${said}\n`);
+  });
+
+export const acceptLinks = (machine: Machine) =>
+  Effect.sync(() => {
+    rmSync(path.join(machine.dir, "refusal"), { force: true });
   });
 
 export const beUnsure = (machine: Machine, unsure: boolean) =>
@@ -304,6 +344,7 @@ export type ToolArgs = Readonly<Record<string, Schema.Json>>;
 export interface HandWorld {
   readonly machine: Machine;
   readonly dataDir: string;
+  configured: HandConfigs;
   brain: Brain;
   device: Paired;
   readonly restart: Effect.Effect<void>;
@@ -315,12 +356,14 @@ const SHORT_PATIENCE: HandPatienceLimits = {
   retryBase: Duration.millis(50),
   retryCap: Duration.millis(400),
   leftoverRetry: Duration.millis(500),
+  notice: Duration.seconds(30),
 };
 
 export interface WorldOptions {
   readonly mode?: PermissionMode;
   readonly patience?: Partial<HandPatienceLimits>;
   readonly quiet?: Duration.Duration;
+  readonly hands?: "mac" | "none";
 }
 
 const ToolRequest = Schema.fromJsonString(
@@ -336,6 +379,13 @@ const obedient = (brain: Brain) =>
       onSome: ({ tool, args }) => toolTurn([[tool, args]]),
     })
   );
+
+export const handConfigFor = (machine: Machine): HandConfig => ({
+  host: "hand.invalid",
+  runtime: machine.runtime,
+  agent: machine.codex,
+  home: machine.home,
+});
 
 export const threadState = (
   world: HandWorld,
@@ -378,34 +428,29 @@ export const handWorld = Effect.fnUntraced(function* (
 
   mkdirSync(root, { recursive: true });
 
-  const boot = bootBrain({
-    dataDir,
-    patch: {
-      hands: Option.some({
-        [HAND]: {
-          host: "hand.invalid",
-          runtime: machine.runtime,
-          agent: machine.codex,
-          home: machine.home,
-        },
-      }),
-    },
-    around: Layer.mergeAll(
-      Layer.succeed(SshProgram, machine.ssh),
-      Layer.succeed(HandQuietLimit, options.quiet ?? Duration.seconds(20)),
-      Layer.succeed(HandPatience, { ...SHORT_PATIENCE, ...options.patience })
-    ),
-  }).pipe(Effect.tap(obedient));
-  const brain = yield* boot;
+  const bootWith = (hands: HandConfigs) =>
+    bootBrain({
+      dataDir,
+      patch: { hands: Option.some(hands) },
+      around: Layer.mergeAll(
+        Layer.succeed(SshProgram, machine.ssh),
+        Layer.succeed(HandQuietLimit, options.quiet ?? Duration.seconds(20)),
+        Layer.succeed(HandPatience, { ...SHORT_PATIENCE, ...options.patience })
+      ),
+    }).pipe(Effect.tap(obedient));
+  const configured: HandConfigs =
+    options.hands === "none" ? {} : { [HAND]: handConfigFor(machine) };
+  const brain = yield* bootWith(configured);
   const device = yield* pairDevice(brain, "Phone");
   const world: HandWorld = {
     machine,
     dataDir,
+    configured,
     brain,
     device,
     restart: Effect.gen(function* () {
       yield* world.brain.stop;
-      world.brain = yield* Effect.orDie(boot);
+      world.brain = yield* Effect.orDie(bootWith(world.configured));
     }),
   };
 
@@ -513,6 +558,37 @@ export const noticesOf = (world: HandWorld, threadId: ThreadId) =>
       .filter(({ kind }) => kind.includes("notice"))
       .map(({ text }) => text)
   );
+
+export const handsPost = (
+  world: HandWorld,
+  route: string,
+  body: ToolArgs,
+  token: string = world.device.token
+) => postJson(`${world.brain.server.baseUrl}${route}`, body, bearer(token));
+
+export const machinesOf = (world: HandWorld) =>
+  withApi(world.brain, world.device.token, (api) =>
+    api.MachinesView.get(BRAIN_KEY)
+  ).pipe(Effect.map((view) => Option.getOrThrow(Option.fromNullishOr(view))));
+
+export const registerFolder = Effect.fnUntraced(function* (
+  world: HandWorld,
+  folder: string = world.machine.work
+) {
+  const reply = yield* handsPost(world, HANDS_SET_FOLDER_PATH, {
+    name: HAND,
+    projectId: PROJECT,
+    folder,
+  });
+
+  if (reply.status !== 200) {
+    return yield* Effect.die(
+      new Error(`the folder was refused: ${JSON.stringify(reply.body)}`)
+    );
+  }
+
+  return folder;
+});
 
 export const captainCalls = Effect.fnUntraced(function* (
   world: HandWorld,

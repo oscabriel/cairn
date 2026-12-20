@@ -1,25 +1,33 @@
 import type { Option } from "effect";
 import { Effect, Schema } from "effect";
 
+import { HandFolderInfo, HandReadiness, HandStatus } from "./HandStatus.ts";
 import { ApprovalId, ThreadId } from "./Ids.ts";
 import { PROPOSE_PLAN_TOOL } from "./PlanTools.ts";
 import { Divergence } from "./Ports.ts";
+import { RunOnHand } from "./RunOnHand.ts";
 import {
   HandFolder,
   HandName,
+  HandPath,
   ModelSpec,
   NonNegativeInt,
   OptionFromAbsentOrNull,
   PermissionMode,
   PositiveInt,
   ReportStatus,
+  RunActivity,
+  RunFailureClass,
   SETTLEMENT_INLINE_LIMIT,
   Title,
   TrimmedNonEmptyString,
   WorkspaceKind,
+  WorkspacePath,
 } from "./Types.ts";
 
 export const MODELS_TOOL = "models";
+
+export const SUBAGENT_LOCATIONS_TOOL = "subagent_locations";
 
 export const SUBAGENT_SPAWN_TOOL = "subagent_spawn";
 
@@ -84,6 +92,7 @@ export const DELEGATING_TOOLS: ReadonlyArray<string> = [
   SUBAGENT_STOP_TOOL,
   SUBAGENT_REPLY_TOOL,
   SUBAGENT_QUEUE_TOOL,
+  SUBAGENT_LOCATIONS_TOOL,
   MODELS_TOOL,
   ASK_USER_TOOL,
   PROPOSE_PLAN_TOOL,
@@ -185,17 +194,50 @@ export const ModelsDetails = Schema.Struct({
 
 export type ModelsDetails = typeof ModelsDetails.Type;
 
+export const HandLocation = Schema.Struct({
+  name: HandName,
+  title: Title,
+  folder: Schema.OptionFromNullOr(HandFolderInfo),
+  status: HandStatus,
+  readiness: HandReadiness,
+});
+
+export type HandLocation = typeof HandLocation.Type;
+
+export const SubagentLocationsDetails = Schema.Struct({
+  here: Schema.Struct({
+    name: Schema.OptionFromNullOr(Title),
+    root: Schema.OptionFromNullOr(WorkspacePath),
+  }),
+  hands: Schema.Array(HandLocation),
+});
+
+export type SubagentLocationsDetails = typeof SubagentLocationsDetails.Type;
+
 export const SubagentSpawnDetails = Schema.Struct({
   childThreadId: ThreadId,
   title: Title,
   model: OptionFromAbsentOrNull(ModelSpec),
   workspaceKind: WorkspaceKind,
   place: OptionFromAbsentOrNull(HandFolder),
+  handTitle: OptionFromAbsentOrNull(Title),
   mode: PermissionMode,
   status: SpawnStatus,
 });
 
 export type SubagentSpawnDetails = typeof SubagentSpawnDetails.Type;
+
+export const SubagentHandSide = Schema.Struct({
+  hand: HandName,
+  title: Schema.OptionFromNullOr(Title),
+  folder: HandPath,
+  activity: RunActivity,
+  errorClass: Schema.OptionFromNullOr(RunFailureClass),
+  standing: Schema.OptionFromNullOr(RunOnHand),
+  model: Schema.optionalKey(Title),
+});
+
+export type SubagentHandSide = typeof SubagentHandSide.Type;
 
 export const SubagentSendDetails = Schema.Struct({
   childThreadId: ThreadId,
@@ -205,14 +247,26 @@ export const SubagentSendDetails = Schema.Struct({
   freshContext: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false))
   ),
+  onHand: OptionFromAbsentOrNull(SubagentHandSide),
 });
 
 export type SubagentSendDetails = typeof SubagentSendDetails.Type;
+
+export const SubagentStatusLine = Schema.Struct({
+  childThreadId: ThreadId,
+  title: Schema.OptionFromNullOr(Title),
+  onHand: Schema.OptionFromNullOr(SubagentHandSide),
+});
+
+export type SubagentStatusLine = typeof SubagentStatusLine.Type;
 
 export const SubagentStatusDetails = Schema.Struct({
   childThreadId: Schema.OptionFromNullOr(ThreadId),
   count: NonNegativeInt,
   activeCount: NonNegativeInt,
+  children: Schema.Array(SubagentStatusLine).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed([]))
+  ),
 });
 
 export type SubagentStatusDetails = typeof SubagentStatusDetails.Type;
@@ -221,7 +275,11 @@ export const SubagentStopDetails = Schema.Struct({
   childThreadId: ThreadId,
   title: Schema.OptionFromNullOr(Title),
   alreadyStopped: Schema.Boolean,
+  alreadyAsked: Schema.Boolean.pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(false))
+  ),
   hand: OptionFromAbsentOrNull(HandName),
+  onHand: OptionFromAbsentOrNull(SubagentHandSide),
 });
 
 export type SubagentStopDetails = typeof SubagentStopDetails.Type;
@@ -292,22 +350,29 @@ export const SubmitResultDetails = Schema.Struct({
 
 export type SubmitResultDetails = typeof SubmitResultDetails.Type;
 
-const decodeModelsDetails = Schema.decodeUnknownOption(ModelsDetails);
-const decodeSpawnDetails = Schema.decodeUnknownOption(SubagentSpawnDetails);
-const decodeSendDetails = Schema.decodeUnknownOption(SubagentSendDetails);
-const decodeStatusDetails = Schema.decodeUnknownOption(SubagentStatusDetails);
-const decodeStopDetails = Schema.decodeUnknownOption(SubagentStopDetails);
-const decodeQueueDetails = Schema.decodeUnknownOption(SubagentQueueDetails);
-const decodeReplyDetails = Schema.decodeUnknownOption(SubagentReplyDetails);
-const decodeAskParentDetails = Schema.decodeUnknownOption(AskParentDetails);
-const decodeAskUserDetails = Schema.decodeUnknownOption(AskUserDetails);
-const decodeReportDetails = Schema.decodeUnknownOption(ReportDetails);
-const decodeSubmitResultDetails =
-  Schema.decodeUnknownOption(SubmitResultDetails);
+const fromJson = <A>(schema: Schema.Codec<A, unknown>) =>
+  Schema.decodeUnknownOption(Schema.toCodecJson(schema));
+
+const decodeModelsDetails = fromJson(ModelsDetails);
+const decodeLocationsDetails = fromJson(SubagentLocationsDetails);
+const decodeSpawnDetails = fromJson(SubagentSpawnDetails);
+const decodeSendDetails = fromJson(SubagentSendDetails);
+const decodeStatusDetails = fromJson(SubagentStatusDetails);
+const decodeStopDetails = fromJson(SubagentStopDetails);
+const decodeQueueDetails = fromJson(SubagentQueueDetails);
+const decodeReplyDetails = fromJson(SubagentReplyDetails);
+const decodeAskParentDetails = fromJson(AskParentDetails);
+const decodeAskUserDetails = fromJson(AskUserDetails);
+const decodeReportDetails = fromJson(ReportDetails);
+const decodeSubmitResultDetails = fromJson(SubmitResultDetails);
 
 export const modelsOfDetails = (
   details: unknown
 ): Option.Option<ModelsDetails> => decodeModelsDetails(details);
+
+export const locationsOfDetails = (
+  details: unknown
+): Option.Option<SubagentLocationsDetails> => decodeLocationsDetails(details);
 
 export const spawnOfDetails = (
   details: unknown

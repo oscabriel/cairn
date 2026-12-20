@@ -3,9 +3,10 @@ import path from "node:path";
 
 import { SetPermissions } from "@cairn/domain/aggregates/Thread";
 import type { ThreadId } from "@cairn/domain/Ids";
+import { isDeclinedResult, runOnHand } from "@cairn/domain/RunOnHand";
 import type { PermissionMode } from "@cairn/domain/Types";
 import { describe, expect, it } from "@effect/vitest";
-import { Duration, Effect, Exit } from "effect";
+import { Duration, Effect, Exit, Option, Predicate } from "effect";
 
 import { eventually, withApi } from "./EndToEndKit.ts";
 import {
@@ -13,7 +14,9 @@ import {
   approvalNow,
   assign,
   captainCalls,
+  comeBack,
   dropLinks,
+  goOffline,
   handWorld,
   noticesOf,
   pendingOf,
@@ -101,6 +104,48 @@ describe("approvals on a hand", () => {
           "Declined, so it did not run."
         );
         expect(texts.map(({ text }) => text)).toContain("went on");
+      }),
+    LIMIT
+  );
+
+  it.live(
+    "does not call a command declined that nobody answered before its run was stopped",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* handWorld();
+        const child = yield* assign(world, ["stub run touch ran.txt"]);
+
+        yield* waitingFor(world, child, "touch ran.txt");
+        yield* goOffline(world.machine);
+        yield* captainCalls(world, "subagent_stop", { thread_id: child });
+        yield* comeBack(world.machine);
+
+        const thread = yield* settled(world, child);
+        const entries = yield* world.brain.pi.readEntries(child);
+        const results = entries.flatMap(({ model }) =>
+          (model ?? []).filter(({ role }) => role === "toolResult")
+        );
+
+        expect(thread.run.activity).toBe("stopped");
+        expect(stubLines(world.machine, "declined")).toHaveLength(1);
+        expect(results).toMatchObject([
+          {
+            content: [
+              {
+                text: "The run was stopped before anybody answered this, so it did not run.",
+              },
+            ],
+          },
+        ]);
+        expect(
+          results.some((result) =>
+            isDeclinedResult(
+              Predicate.hasProperty(result, "details")
+                ? result.details
+                : undefined
+            )
+          )
+        ).toBeFalsy();
       }),
     LIMIT
   );
@@ -263,6 +308,36 @@ describe("approvals on a hand", () => {
             message: "stub say next",
           })
         ).toContain("is read only now");
+      }),
+    LIMIT
+  );
+
+  it.live(
+    "says a stop was already asked for when a run is stopping because its thread turned read only",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* handWorld();
+        const child = yield* assign(world, ["stub run echo never"]);
+
+        yield* waitingFor(world, child, "echo never");
+        yield* goOffline(world.machine);
+        yield* choose(world, child, "read-only");
+
+        const stopping = yield* threadWhen(
+          world,
+          child,
+          "the stop to show on the run",
+          ({ run }) =>
+            Option.exists(runOnHand(run), ({ stop }) => stop === "requested")
+        );
+
+        expect(stopping.stopRequested).toBeFalsy();
+        expect(
+          yield* captainCalls(world, "subagent_stop", { thread_id: child })
+        ).toMatch(/already requested.*not confirmed yet.*not asked again/u);
+
+        yield* comeBack(world.machine);
+        yield* settled(world, child);
       }),
     LIMIT
   );

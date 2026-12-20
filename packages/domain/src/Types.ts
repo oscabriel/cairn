@@ -782,6 +782,14 @@ export const HAND_COMMAND_TOOL = "hand_command";
 
 export const HAND_EDIT_TOOL = "hand_edit";
 
+const TAKES_NO_NOTE: ReadonlySet<string> = new Set([
+  HAND_COMMAND_TOOL,
+  HAND_EDIT_TOOL,
+]);
+
+export const toolGateTakesNote = (toolName: string): boolean =>
+  !TAKES_NO_NOTE.has(toolName);
+
 const ASKED_EVERY_TIME: ReadonlySet<string> = new Set([
   APPROVE_STEP_TOOL,
   HAND_COMMAND_TOOL,

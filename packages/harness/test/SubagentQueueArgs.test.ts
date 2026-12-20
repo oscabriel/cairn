@@ -468,6 +468,7 @@ const queueOnly = (requests: Ref.Ref<ReadonlyArray<QueueSubagentRequest>>) =>
       reply: () => unavailable("reply"),
       askParent: () => unavailable("ask_parent"),
       listModels: () => unavailable("list_models"),
+      listLocations: () => unavailable("list_locations"),
       queue: (request) =>
         Effect.as(
           Ref.update(requests, (all) => [...all, request]),

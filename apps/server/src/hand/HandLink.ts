@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 
+import type { HandConfig } from "@cairn/domain/HandStatus";
 import {
   HAND_PROTOCOL,
   readHandLine,
@@ -20,13 +21,15 @@ import {
 import type { Scope } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import type { HandConfig } from "../config/BrainConfig.ts";
+import { bounded, quoted } from "./RemoteShell.ts";
 
 const PROGRAM = path.join(import.meta.dirname, "HandProgram.ts");
 
 const PROGRAM_MISSING = 44;
 
 const STDERR_KEPT = 600;
+
+const PLACE_WITHIN = Duration.seconds(60);
 
 const encoder = new TextEncoder();
 
@@ -41,6 +44,8 @@ export class HandQuietLimit extends Context.Reference<Duration.Duration>(
 ) {}
 
 export const HandLinkFailure = Schema.Literals([
+  "unregistered",
+  "removed",
   "unreachable",
   "quiet",
   "closed",
@@ -57,8 +62,6 @@ export interface HandConnection {
   readonly next: Effect.Effect<HandLine, HandLinkFailed>;
   send(order: HandOrder): Effect.Effect<void, HandLinkFailed>;
 }
-
-const quoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
 const inShell = (script: string): string => `exec /bin/sh -c ${quoted(script)}`;
 
@@ -89,14 +92,20 @@ export const placeScript = (
   ].join("\n");
 };
 
-const sshArgs = (host: string, script: string): ReadonlyArray<string> => [
+export const sshArgs = (
+  host: string,
+  script: string,
+  connectWithin = Duration.seconds(10)
+): ReadonlyArray<string> => [
   "-T",
   "-o",
   "BatchMode=yes",
   "-o",
   "StrictHostKeyChecking=yes",
   "-o",
-  "ConnectTimeout=10",
+  "UpdateHostKeys=no",
+  "-o",
+  `ConnectTimeout=${String(Math.ceil(Duration.toSeconds(connectWithin)))}`,
   "-o",
   "ServerAliveInterval=5",
   "-o",
@@ -160,7 +169,7 @@ export class HandLink extends Context.Service<
         function* (hand: HandConfig) {
           const handle = yield* start(
             hand,
-            placeScript(hand, hash, program.length),
+            bounded(placeScript(hand, hash, program.length), PLACE_WITHIN),
             Stream.make(program)
           );
           const said = yield* handle.stderr.pipe(
@@ -188,7 +197,7 @@ export class HandLink extends Context.Service<
         },
         Effect.scoped,
         Effect.timeoutOrElse({
-          duration: Duration.seconds(60),
+          duration: PLACE_WITHIN,
           orElse: () =>
             Effect.fail(unreachable("placing Cairn's program took too long")),
         })

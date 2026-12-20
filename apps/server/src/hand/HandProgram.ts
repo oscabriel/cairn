@@ -1259,6 +1259,7 @@ const askOfCommand = (params: JsonObject): JsonObject => {
 
   return {
     kind: "command",
+    item: textOf(params.itemId),
     command: cut(command, TEXT_LIMIT),
     whole: command.length <= TEXT_LIMIT,
     cwd: textOf(params.cwd),
@@ -1419,6 +1420,7 @@ const superviseAgent = async (
       id,
       {
         kind: "edit",
+        item,
         changes,
         concerns,
         replaces: proposal.replaces,
@@ -1792,11 +1794,43 @@ const endingText = (
     : ended;
 };
 
+const specOf = (line: JsonObject): Spec | null => {
+  const [thread, run, agent, folder, text] = [
+    line.thread,
+    line.run,
+    line.agent,
+    line.folder,
+    line.text,
+  ].map(textOf);
+  const { policy } = line;
+
+  return typeof thread === "string" &&
+    typeof run === "string" &&
+    typeof agent === "string" &&
+    typeof folder === "string" &&
+    typeof text === "string" &&
+    (policy === "untrusted" || policy === "on-request")
+    ? {
+        thread,
+        run,
+        agent,
+        folder,
+        text,
+        session: textOf(line.session),
+        policy,
+      }
+    : null;
+};
+
+const threadOfRun = (home: string, run: string): string | null =>
+  specOf(parse(readIfThere(runFilesOf(home, run).spec) ?? "") ?? {})?.thread ??
+  null;
+
 const folderHolder = (
   home: string,
   folder: string,
   claim: Claim
-): string | null => {
+): { readonly thread: string | null } | null => {
   const claims = path.join(home, "folders", digest(fs.realpathSync(folder)));
   const held = claimsIn(claims).at(-1);
 
@@ -1805,12 +1839,12 @@ const folderHolder = (
     held.claim !== null &&
     isAlive(held.claim, processesNow())
   ) {
-    return held.claim.run;
+    return { thread: threadOfRun(home, held.claim.run) };
   }
 
   return claimAt(claims, held === undefined ? 0 : held.at + 1, claim)
     ? null
-    : "another run";
+    : { thread: null };
 };
 
 const endRecorded = async (files: RunFiles) => {
@@ -1899,60 +1933,48 @@ const clearFolder = async (home: string, folder: string): Promise<number> => {
   return left;
 };
 
-const specOf = (line: JsonObject): Spec | null => {
-  const [thread, run, agent, folder, text] = [
-    line.thread,
-    line.run,
-    line.agent,
-    line.folder,
-    line.text,
-  ].map(textOf);
-  const { policy } = line;
+interface NotToStart {
+  readonly detail: string;
+  readonly holder: string | null;
+}
 
-  return typeof thread === "string" &&
-    typeof run === "string" &&
-    typeof agent === "string" &&
-    typeof folder === "string" &&
-    typeof text === "string" &&
-    (policy === "untrusted" || policy === "on-request")
-    ? {
-        thread,
-        run,
-        agent,
-        folder,
-        text,
-        session: textOf(line.session),
-        policy,
-      }
-    : null;
-};
+const notToStart = (detail: string): NotToStart => ({ detail, holder: null });
 
 const reasonNotToStart = async (
   home: string,
   spec: Spec,
   claim: Claim
-): Promise<string | null> => {
+): Promise<NotToStart | null> => {
   if (!path.isAbsolute(spec.folder) || !fs.existsSync(spec.folder)) {
-    return `The folder ${spec.folder} does not exist on this hand.`;
+    return notToStart(`The folder ${spec.folder} does not exist on this hand.`);
   }
 
   if (!fs.statSync(spec.folder).isDirectory()) {
-    return `${spec.folder} on this hand is not a folder.`;
+    return notToStart(`${spec.folder} on this hand is not a folder.`);
   }
 
   const rules = commandRules(fs.realpathSync(spec.folder));
 
   if (rules.length > 0) {
-    return `Codex on this hand has its own command rules, which can allow commands without asking, in ${rules.join(", ")}. Move them away first.`;
+    return notToStart(
+      `Codex on this hand has its own command rules, which can allow commands without asking, in ${rules.join(", ")}. Move them away first.`
+    );
   }
 
   if ((await clearFolder(home, spec.folder)) > 0) {
-    return `Processes of an earlier run in ${spec.folder} on this hand would not end.`;
+    return notToStart(
+      `Processes of an earlier run in ${spec.folder} on this hand would not end.`
+    );
   }
 
-  return folderHolder(home, spec.folder, claim) === null
+  const holder = folderHolder(home, spec.folder, claim);
+
+  return holder === null
     ? null
-    : `Another run is working in ${spec.folder} on this hand. A hand runs one at a time in a folder.`;
+    : {
+        detail: `Another run is working in ${spec.folder} on this machine, and a hand runs one at a time in a folder.`,
+        holder: holder.thread,
+      };
 };
 
 const supervise = async (home: string, id: string): Promise<void> => {
@@ -1967,7 +1989,7 @@ const supervise = async (home: string, id: string): Promise<void> => {
   const spec = specOf(parse(readIfThere(files.spec) ?? "") ?? {});
   const refusal =
     spec === null
-      ? "The hand could not read what it was asked to run."
+      ? notToStart("The hand could not read what it was asked to run.")
       : await reasonNotToStart(home, spec, claim);
 
   if (isRefused(files)) {
@@ -1979,7 +2001,8 @@ const supervise = async (home: string, id: string): Promise<void> => {
       type: "ended",
       outcome: "failed",
       failure: "provider_error",
-      detail: `${refusal ?? ""} Nothing was run.`,
+      detail: `${refusal?.detail ?? ""} Nothing was run.`,
+      holder: refusal?.holder ?? null,
       began: false,
       processes: { ended: 0, left: 0 },
       changes: { known: false, reason: "nothing was run" },

@@ -6,6 +6,7 @@ import { ModelSpec } from "@cairn/domain/Types";
 import { WorkflowNodes } from "@cairn/harness/codemode/Codemode";
 import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
+import { SubagentOperations } from "@cairn/harness/tools/SubagentTools";
 import {
   createModels,
   fauxAssistantMessage,
@@ -42,6 +43,7 @@ import type { BrainSettingsPatch } from "../src/config/BrainConfig.ts";
 import { DomainAccess } from "../src/model/DomainAccess.ts";
 import { DoneWhenRegistry } from "../src/ports/DoneWhenRegistry.ts";
 import { httpWithBearer } from "../src/ports/PeerLink.ts";
+import { SubagentOperationsLive } from "../src/rim/SubagentOperationsLive.ts";
 import { testConfigInput, testLimit } from "./TestKit.ts";
 
 export const FAUX_MODEL = ModelSpec.make("faux/faux-1");
@@ -61,6 +63,7 @@ export interface Brain {
   readonly nodes: WorkflowNodes["Service"];
   readonly doneWhen: DoneWhenRegistry["Service"];
   readonly faux: Option.Option<FauxProviderHandle>;
+  readonly ops: SubagentOperations["Service"];
   readonly stop: Effect.Effect<void>;
 }
 
@@ -82,6 +85,15 @@ const modelsOf = (faux: Option.Option<FauxProviderHandle>) => {
 
   return HarnessModels.layerStatic(models);
 };
+
+export const operationsOf = (
+  context: Context.Context<Layer.Success<ReturnType<typeof brainServer>>>,
+  scope: Scope.Scope
+) =>
+  Layer.buildWithScope(
+    SubagentOperationsLive.pipe(Layer.provide(Layer.succeedContext(context))),
+    scope
+  ).pipe(Effect.map(Context.get(SubagentOperations)));
 
 export const bootBrain = Effect.fnUntraced(function* (options: BrainOptions) {
   const faux =
@@ -117,6 +129,7 @@ export const bootBrain = Effect.fnUntraced(function* (options: BrainOptions) {
     nodes: Context.get(context, WorkflowNodes),
     doneWhen: Context.get(context, DoneWhenRegistry),
     faux,
+    ops: yield* operationsOf(context, scope),
     stop: Scope.close(scope, Exit.void),
   } satisfies Brain;
 });

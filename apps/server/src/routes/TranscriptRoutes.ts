@@ -4,10 +4,12 @@ import {
   isUnclaimedExpired,
 } from "@cairn/domain/aggregates/Attachment";
 import type { AttachmentState } from "@cairn/domain/aggregates/Attachment";
+import { Hand } from "@cairn/domain/aggregates/Hand";
 import { Project } from "@cairn/domain/aggregates/Project";
 import { canRetryLaunch, Thread } from "@cairn/domain/aggregates/Thread";
 import type { ThreadState } from "@cairn/domain/aggregates/Thread";
 import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
+import { machineText } from "@cairn/domain/HandStatus";
 import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { StartSubagent } from "@cairn/domain/sagas/StartSubagent";
@@ -716,14 +718,26 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
     );
   });
 
+  const machineOf = ({ workspace: { hand } }: ThreadOnHand) =>
+    access.run(
+      Effect.gen(function* () {
+        const machines = yield* Hand;
+        const machine = yield* machines.get(hand);
+
+        return machineText(
+          hand,
+          machine._tag === "Absent" ? Option.none() : Option.some(machine.title)
+        );
+      })
+    );
+
   const messageToHand = (
     threadId: ThreadId,
     state: ThreadOnHand,
     body: MessageRequest,
-    requestId: RequestId
+    requestId: RequestId,
+    machine: string
   ): RouteEffect => {
-    const { hand } = state.workspace;
-
     if (state.archived) {
       return Effect.succeed(
         refuse(
@@ -739,7 +753,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         refuse(
           409,
           "on_a_hand",
-          `This thread's agent runs on ${hand}, and Cairn does not start its last turn again by itself. Send a message that says what to do next.`
+          `This thread's agent runs on ${machine}, and Cairn does not start its last turn again by itself. Send a message that says what to do next.`
         )
       );
     }
@@ -749,7 +763,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         refuse(
           409,
           "on_a_hand",
-          `This thread's agent runs on ${hand}, which takes no attachments. Put the files there and name them in the message.`
+          `This thread's agent runs on ${machine}, which takes no attachments. Put the files there and name them in the message.`
         )
       );
     }
@@ -759,7 +773,7 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         refuse(
           409,
           "on_a_hand",
-          `This thread's agent runs on ${hand} and keeps its own conversation there, so Cairn cannot compact it.`
+          `This thread's agent runs on ${machine} and keeps its own conversation there, so Cairn cannot compact it.`
         )
       );
     }
@@ -787,18 +801,25 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
                       return refuse(
                         409,
                         "thread_busy",
-                        `This thread's agent on ${hand} takes a message only between runs. Wait for its run to end, or stop it first.`
+                        `This thread's agent on ${machine} takes a message only between runs. Wait for its run to end, or stop it first.`
                       );
                     }
                     case "read_only": {
                       return refuse(
                         409,
                         "read_only",
-                        `This thread is read only, which is not supported on the hand ${hand} yet. Choose a wider mode to send it a message.`
+                        `This thread is read only, which is not supported on ${machine} yet. Choose a wider mode to send it a message.`
+                      );
+                    }
+                    case "removed": {
+                      return refuse(
+                        409,
+                        "hand_removed",
+                        `This thread's agent runs on ${machine}, which was removed from this brain, so nothing was sent. Register that machine again under the same name, then send.`
                       );
                     }
                     default: {
-                      return admission.outcome satisfies never;
+                      return admission satisfies never;
                     }
                   }
                 })
@@ -871,7 +892,8 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
                 threadId,
                 state,
                 body.value,
-                requestId
+                requestId,
+                yield* machineOf(state)
               );
             }
 
@@ -971,7 +993,13 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
           }
 
           if (onHand(state)) {
-            return yield* messageToHand(threadId, state, body.value, requestId);
+            return yield* messageToHand(
+              threadId,
+              state,
+              body.value,
+              requestId,
+              yield* machineOf(state)
+            );
           }
 
           const claimed = yield* claimAll(threadId, requestId, attachmentIds);

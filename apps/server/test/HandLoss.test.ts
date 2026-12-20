@@ -1,7 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 
+import { HANDS_UPDATE_PATH } from "@cairn/domain/HandRequests";
 import type { ThreadId } from "@cairn/domain/Ids";
+import { runOnHand } from "@cairn/domain/RunOnHand";
 import { describe, expect, it } from "@effect/vitest";
 import { Duration, Effect, Option } from "effect";
 
@@ -13,20 +15,28 @@ import {
   beUnsure,
   captainCalls,
   comeBack,
+  dropLinks,
   goOffline,
+  HAND,
+  handsPost,
   handWorld,
   isRunning,
+  journalOf,
   killHand,
   ledgerOf,
+  loseAfterCheck,
   loseJournals,
   notesOf,
   noticesOf,
+  pauseLinks,
+  runFolders,
   settled,
   stubLines,
   textsOf,
   threadState,
   threadWhen,
   waitingFor,
+  wakeLinks,
 } from "./HandKit.ts";
 import type { HandWorld } from "./HandKit.ts";
 import { testLimit } from "./TestKit.ts";
@@ -72,6 +82,44 @@ const expectUnknown = Effect.fnUntraced(function* (
   return note;
 });
 
+const standingNow = (world: HandWorld, child: ThreadId) =>
+  Effect.map(threadState(world, child), (thread) =>
+    Option.getOrThrow(Option.flatMap(thread, ({ run }) => runOnHand(run)))
+  );
+
+const standingWhen = (
+  world: HandWorld,
+  child: ThreadId,
+  what: string,
+  ready: (standing: Effect.Success<ReturnType<typeof standingNow>>) => boolean
+) => eventually(what, standingNow(world, child), ready);
+
+const correctedRun = (world: HandWorld, child: ThreadId) =>
+  standingWhen(world, child, "the outcome to be corrected", ({ correction }) =>
+    Option.isSome(correction)
+  );
+
+const correctionNotes = (world: HandWorld) =>
+  Effect.map(notesOf(world), (notes) =>
+    notes.filter((text) => text.includes("a correction to an earlier"))
+  );
+
+const correctionNote = (world: HandWorld) =>
+  eventually(
+    "the correction note",
+    correctionNotes(world),
+    (notes) => notes.length > 0
+  ).pipe(Effect.map((notes) => notes.join("\n")));
+
+const endedThere = (world: HandWorld) =>
+  eventually(
+    "the run to end on the hand",
+    Effect.sync(() =>
+      runFolders(world.machine).flatMap((run) => journalOf(run))
+    ),
+    (lines) => lines.some(({ event }) => event.type === "ended")
+  );
+
 const WORKING = ["stub say working", "stub wait 60000", "stub say late"];
 
 describe("stopping a run on a hand", () => {
@@ -98,7 +146,7 @@ describe("stopping a run on a hand", () => {
         expect(isRunning(left?.child ?? 0)).toBeTruthy();
         expect(
           yield* captainCalls(world, "subagent_stop", { thread_id: child })
-        ).toContain("Asked the hand mac to stop");
+        ).toContain("Asked mac to stop");
 
         const thread = yield* settled(world, child);
 
@@ -130,21 +178,134 @@ describe("stopping a run on a hand", () => {
           (texts) =>
             texts.some((text) => text.includes("asked for but not confirmed"))
         );
-        expect(
-          Option.map(
+
+        const standing = yield* standingWhen(
+          world,
+          child,
+          "the lost link and the stop on the thread",
+          ({ stop, linkLost }) =>
+            stop === "requested" && Option.isSome(linkLost)
+        );
+
+        const lost = Option.getOrThrow(standing.linkLost);
+
+        expect([
+          yield* captainCalls(world, "subagent_status", {}),
+          yield* captainCalls(world, "subagent_stop", { thread_id: child }),
+        ]).toStrictEqual([
+          expect.stringContaining("stop requested, not confirmed; link lost"),
+          expect.stringMatching(
+            /already requested.*not confirmed yet.*not asked again/u
+          ),
+        ]);
+        expect({
+          asked: lost.asked,
+          saysWhy: lost.detail.includes("no route to host"),
+          activity: Option.map(
             yield* threadState(world, child),
-            (thread) => thread.run.activity
-          )
-        ).toStrictEqual(Option.some("working"));
-        expect(agentsRunning(world)).toHaveLength(1);
-        expect(yield* notesOf(world)).toHaveLength(0);
+            ({ run }) => run.activity
+          ),
+          agents: agentsRunning(world).length,
+          notes: yield* notesOf(world),
+        }).toStrictEqual({
+          asked: true,
+          saysWhy: true,
+          activity: Option.some("working"),
+          agents: 1,
+          notes: [],
+        });
         yield* world.restart;
         yield* comeBack(world.machine);
 
         const thread = yield* settled(world, child);
 
         expect(thread.run.activity).toBe("stopped");
+        expect(yield* standingNow(world, child)).toMatchObject({
+          stop: "confirmed",
+          linkLost: Option.none(),
+          ending: Option.some("confirmed"),
+        });
         expect(agentsRunning(world)).toHaveLength(0);
+      }),
+    LIMIT
+  );
+});
+
+describe("a link that goes quiet", () => {
+  it.live(
+    "shows the link as lost after a second failed try, and not for one that drops and comes back",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* handWorld({
+          patience: {
+            retryBase: Duration.millis(400),
+            retryCap: Duration.seconds(60),
+          },
+        });
+        const child = yield* assign(world, WORKING);
+
+        yield* firstMessage(world, child);
+        yield* dropLinks(world.machine);
+        yield* eventually(
+          "the hand to be followed again",
+          Effect.sync(() => readdirSync(world.machine.links).length),
+          (links) => links > 2
+        );
+        yield* Effect.sleep(Duration.millis(300));
+
+        const afterBlip = yield* standingNow(world, child);
+
+        yield* goOffline(world.machine);
+
+        const gone = yield* standingWhen(
+          world,
+          child,
+          "the lost link",
+          ({ linkLost }) => Option.isSome(linkLost)
+        ).pipe(Effect.timeout(Duration.seconds(10)));
+
+        expect(afterBlip.linkLost).toStrictEqual(Option.none());
+        expect(Option.getOrThrow(gone.linkLost).detail).toContain(
+          "no route to host"
+        );
+        expect((yield* noticesOf(world, child)).length).toBeLessThanOrEqual(1);
+      }),
+    LIMIT
+  );
+
+  it.live(
+    "shows the link as lost once the hand is unheard for long enough, while a try still hangs",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* handWorld({
+          patience: { notice: Duration.seconds(6) },
+        });
+        const child = yield* assign(world, WORKING);
+
+        yield* firstMessage(world, child);
+        yield* pauseLinks(world.machine);
+
+        const silent = yield* standingWhen(
+          world,
+          child,
+          "the silence to show",
+          ({ linkLost }) => Option.isSome(linkLost)
+        ).pipe(Effect.timeout(Duration.seconds(15)));
+
+        yield* wakeLinks(world.machine);
+
+        const heard = yield* standingWhen(
+          world,
+          child,
+          "the hand to be heard again",
+          ({ linkLost }) => Option.isNone(linkLost)
+        );
+
+        expect(Option.getOrThrow(silent.linkLost).detail).toContain(
+          "nothing was heard from it for 6s"
+        );
+        expect(heard.ending).toStrictEqual(Option.none());
+        expect(agentsRunning(world)).toHaveLength(1);
       }),
     LIMIT
   );
@@ -280,7 +441,37 @@ describe("losing a hand", () => {
   );
 
   it.live(
-    "gives up on a hand that stays away, and stops what is left when it returns",
+    "clears a lost link once the hand is heard again, and goes on with the run",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* handWorld();
+        const child = yield* assign(world, WORKING);
+
+        yield* firstMessage(world, child);
+        yield* goOffline(world.machine);
+        yield* standingWhen(world, child, "the lost link", ({ linkLost }) =>
+          Option.isSome(linkLost)
+        );
+        yield* comeBack(world.machine);
+
+        const standing = yield* standingWhen(
+          world,
+          child,
+          "the link to be found",
+          ({ linkLost }) => Option.isNone(linkLost)
+        );
+
+        expect(standing).toMatchObject({
+          stop: "none",
+          ending: Option.none(),
+        });
+        expect(yield* notesOf(world)).toHaveLength(0);
+      }),
+    LIMIT
+  );
+
+  it.live(
+    "gives up on a hand that stays away, stops what is left when it returns and corrects the outcome",
     () =>
       Effect.gen(function* () {
         const world = yield* handWorld({
@@ -288,11 +479,27 @@ describe("losing a hand", () => {
         });
         const child = yield* assign(world, WORKING);
 
+        const title =
+          "The MacBook Pro on the desk by the window, the long one there";
+
         yield* firstMessage(world, child);
+        yield* handsPost(world, HANDS_UPDATE_PATH, { name: HAND, title });
         yield* goOffline(world.machine);
-        expect(yield* expectUnknown(world, child)).toContain(
-          "has not answered for too long"
+
+        const note = yield* expectUnknown(world, child);
+        const recorded = Option.flatMap(
+          yield* threadState(world, child),
+          ({ run }) => run.errorDetail
         );
+
+        expect([note, Option.getOrThrow(recorded)]).toStrictEqual([
+          expect.stringContaining(
+            `${title} (mac) has not answered for too long`
+          ),
+          expect.stringContaining(
+            "to the transcript and corrects this outcome."
+          ),
+        ]);
         expect(agentsRunning(world)).toHaveLength(1);
         yield* comeBack(world.machine);
         yield* agentsGone(world);
@@ -304,12 +511,142 @@ describe("losing a hand", () => {
         );
 
         expect(notices.join("\n")).toContain("The run stopped");
+        yield* correctedRun(world, child);
         yield* threadWhen(
           world,
           child,
-          "the outcome to stay unknown",
-          (thread) => Option.contains(thread.run.errorClass, "unknown")
+          "the thread to be stopped",
+          ({ run }) =>
+            run.activity === "stopped" && Option.isNone(run.errorClass)
         );
+        expect(yield* correctionNote(world)).toContain(
+          "What really happened: stopped"
+        );
+        expect(yield* notesOf(world)).toHaveLength(2);
+      }),
+    LIMIT
+  );
+
+  it.live(
+    "corrects an unknown outcome to what finished while the hand was away, once, across a restart",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* handWorld({
+          patience: { lost: Duration.seconds(2) },
+        });
+        const child = yield* assign(world, [
+          "stub say working",
+          "stub wait 4000",
+          "stub free echo made > made.txt",
+          "stub say all done",
+        ]);
+
+        yield* firstMessage(world, child);
+        yield* goOffline(world.machine);
+        yield* expectUnknown(world, child);
+        expect(yield* standingNow(world, child)).toMatchObject({
+          ending: Option.some("unknown"),
+          leftover: true,
+        });
+        yield* endedThere(world);
+        yield* comeBack(world.machine);
+
+        const standing = yield* correctedRun(world, child);
+        const note = yield* correctionNote(world);
+
+        expect(Option.getOrThrow(standing.correction).was).toMatchObject({
+          outcome: "failed",
+          errorClass: Option.some("unknown"),
+          ending: "unknown",
+        });
+
+        for (const phrase of [
+          "Told before: outcome unknown",
+          "What really happened: completed",
+          "all done",
+          "made.txt",
+        ]) {
+          expect(note).toContain(phrase);
+        }
+
+        yield* world.restart;
+
+        const status = yield* captainCalls(world, "subagent_status", {
+          thread_id: child,
+        });
+
+        expect(status).toContain("first recorded as outcome unknown");
+        yield* captainCalls(world, "subagent_send", {
+          thread_id: child,
+          message: "stub say again",
+        });
+        yield* settled(world, child, "hand-run-2");
+        expect(yield* correctionNotes(world)).toHaveLength(1);
+        expect(stubLines(world.machine, "turn")).toHaveLength(2);
+      }),
+    LIMIT
+  );
+
+  it.live(
+    "corrects an unknown outcome to a failure with its own class",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* handWorld({
+          patience: { lost: Duration.seconds(2) },
+        });
+        const child = yield* assign(world, [
+          "stub say working",
+          "stub wait 4000",
+          "stub fail usage limit reached",
+        ]);
+
+        yield* firstMessage(world, child);
+        yield* goOffline(world.machine);
+        yield* expectUnknown(world, child);
+        yield* endedThere(world);
+        yield* comeBack(world.machine);
+        yield* correctedRun(world, child);
+
+        const thread = Option.getOrThrow(yield* threadState(world, child));
+
+        expect([
+          thread.run.activity,
+          Option.getOrNull(thread.run.errorClass),
+        ]).toStrictEqual(["failed", "usage_limit"]);
+        expect(yield* correctionNote(world)).toContain(
+          "What really happened: failed (usage_limit)"
+        );
+      }),
+    LIMIT
+  );
+
+  it.live(
+    "keeps an outcome unknown, and sends no second note, when the hand returns with no whole record",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* handWorld({
+          patience: { lost: Duration.seconds(2) },
+        });
+        const child = yield* assign(world, WORKING);
+
+        yield* firstMessage(world, child);
+        yield* goOffline(world.machine);
+        yield* expectUnknown(world, child);
+        yield* killHand(world.machine);
+        yield* loseJournals(world.machine);
+        yield* comeBack(world.machine);
+
+        const standing = yield* standingWhen(
+          world,
+          child,
+          "the hand to confirm nothing is left",
+          ({ leftover }) => !leftover
+        );
+
+        expect(standing).toMatchObject({
+          ending: Option.some("unknown"),
+          correction: Option.none(),
+        });
         expect(yield* notesOf(world)).toHaveLength(1);
       }),
     LIMIT
@@ -345,14 +682,18 @@ describe("losing a hand", () => {
           patience: { unstarted: Duration.seconds(2) },
         });
 
-        yield* goOffline(world.machine);
+        yield* loseAfterCheck(world.machine);
 
         const child = yield* assign(world, WORKING);
         const thread = yield* settled(world, child);
 
         expect(thread.run.activity).toBe("failed");
         expect(Option.getOrNull(thread.run.errorClass)).toBe("transport_error");
-        expect(yield* noteFor(world)).toContain("nothing was started there");
+        expect(yield* standingNow(world, child)).toMatchObject({
+          ending: Option.some("never_started"),
+          leftover: false,
+        });
+        expect(yield* noteFor(world)).toContain("Outcome: nothing was started");
         yield* comeBack(world.machine);
         yield* Effect.sleep(Duration.seconds(2));
         expect(stubLines(world.machine)).toHaveLength(0);

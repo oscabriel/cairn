@@ -339,6 +339,10 @@ const settlementOf = (fields: Record<string, unknown>) =>
     ...fields,
   });
 
+const onMac = {
+  workspace: { _tag: "HandFolder", hand: "mac", folder: "/Users/me/work" },
+};
+
 const stoppedWith = (parentStop: Record<string, unknown> | null) =>
   noteText(settlementOf({ outcome: "stopped", parentStop }));
 
@@ -1119,6 +1123,8 @@ describe(PiHarness, () => {
           runId: RunId.make("run_1"),
           outcome: "completed",
           errorClass: Option.none(),
+          handEnding: Option.none(),
+          corrects: Option.none(),
           check: Option.none(),
           title: Option.none(),
           workspace: Option.none(),
@@ -1193,6 +1199,8 @@ describe(PiHarness, () => {
           runId: RunId.make("run_2"),
           outcome: "failed",
           errorClass: Option.some("provider_error"),
+          handEnding: Option.none(),
+          corrects: Option.none(),
           check: Option.none(),
           title: Option.none(),
           workspace: Option.none(),
@@ -1415,6 +1423,8 @@ describe(PiHarness, () => {
         runId: RunId.make("run_3"),
         outcome: "stopped",
         errorClass: Option.none(),
+        handEnding: Option.none(),
+        corrects: Option.none(),
         check: Option.none(),
         title: Option.none(),
         workspace: Option.none(),
@@ -1790,6 +1800,56 @@ describe(PiHarness, () => {
         );
       }).pipe(Effect.scoped)
   );
+
+  it("says an unknown outcome and a run never started as what they are", () => {
+    const texts = [
+      settlementOf({
+        ...onMac,
+        outcome: "failed",
+        errorClass: "unknown",
+        handEnding: "unknown",
+      }),
+      settlementOf({
+        ...onMac,
+        outcome: "failed",
+        errorClass: "transport_error",
+        handEnding: "never_started",
+      }),
+    ].map(noteText);
+
+    assert.include(texts[0], "Outcome: outcome unknown");
+    assert.include(texts[0], "do not run it again blindly");
+    assert.include(texts[1], "Outcome: nothing was started");
+    assert.include(
+      noteText(settlementOf({ ...onMac, handTitle: "My Mac" })),
+      " on My Mac (mac), not on this brain"
+    );
+
+    for (const text of texts) {
+      assert.notInclude(text, "failed");
+    }
+  });
+
+  it("labels a correction with what was said before and what happened", () => {
+    const text = noteText(
+      settlementOf({
+        ...onMac,
+        handEnding: "confirmed",
+        corrects: {
+          outcome: "failed",
+          errorClass: "unknown",
+          errorDetail: null,
+          ending: "unknown",
+          recordedAt: null,
+        },
+      })
+    );
+
+    assert.include(text, "a correction to an earlier settlement note");
+    assert.include(text, "Told before: outcome unknown");
+    assert.include(text, "What really happened: completed");
+    assert.include(text, "Nothing was run again");
+  });
 
   it("writes a settlement note the model can read", () => {
     const text = noteText(fullSettlement);

@@ -233,6 +233,7 @@ const SUMMARY: SubagentSummary = {
   },
   questions: [],
   approvalsWithUser: 0,
+  onHand: Option.none(),
 };
 
 const LINK = `[Read the parser](cairn-thread://v1/${CHILD})`;
@@ -245,6 +246,7 @@ describe("delegation results", () => {
       model: Option.some(ModelSpec.make("faux/faux-1")),
       workspaceKind: "ProjectCheckout",
       place: Option.none(),
+      handTitle: Option.none(),
       mode: "auto",
       status: "starting",
     });
@@ -254,11 +256,14 @@ describe("delegation results", () => {
       delivery: "queued",
       model: Option.none(),
       freshContext: false,
+      onHand: Option.none(),
     });
     const stopped = stopText({
       childThreadId: CHILD,
       title: Option.some(Title.make("Read the parser")),
       alreadyStopped: false,
+      alreadyAsked: false,
+      onHand: Option.none(),
       hand: Option.none(),
     });
 

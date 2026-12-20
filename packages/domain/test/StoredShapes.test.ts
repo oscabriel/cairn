@@ -140,6 +140,8 @@ describe("data kept before subagent briefs and the wake guard", () => {
         runId: R1,
         outcome: "completed",
         errorClass: Option.none(),
+        handEnding: Option.none(),
+        corrects: Option.none(),
         check: Option.none(),
         title: Option.some("Investigate"),
         workspace: Option.some(worktree),
@@ -200,6 +202,7 @@ describe("data kept before subagent briefs and the wake guard", () => {
         workspace: worktree,
         outcome: "completed" as const,
         errorClass: Option.none(),
+        handEnding: Option.none(),
         errorDetail: Option.some(
           "The worktree setup script exited with code 1."
         ),

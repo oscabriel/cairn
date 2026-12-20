@@ -67,6 +67,31 @@ export class ThreadIndexView extends Domain.View(
           ...envelope,
           id: source.id,
         }),
+      RunStopping: (thread, event, { envelope, source }) =>
+        evolveThread.RunStopping(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
+      RunLinkLost: (thread, event, { envelope, source }) =>
+        evolveThread.RunLinkLost(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
+      RunLinkFound: (thread, event, { envelope, source }) =>
+        evolveThread.RunLinkFound(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
+      RunCorrected: (thread, event, { envelope, source }) =>
+        evolveThread.RunCorrected(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
+      HandRunClosed: (thread, event, { envelope, source }) =>
+        evolveThread.HandRunClosed(thread, event, {
+          ...envelope,
+          id: source.id,
+        }),
       StopRequested: (thread, event, { envelope, source }) =>
         evolveThread.StopRequested(thread, event, {
           ...envelope,

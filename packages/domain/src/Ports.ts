@@ -22,6 +22,7 @@ import {
   ThreadId,
   WorkflowId,
 } from "./Ids.ts";
+import { EarlierOutcome, HandEnding } from "./RunOnHand.ts";
 import type { SubagentStopPolicy } from "./Types.ts";
 import {
   ApprovalAnswer,
@@ -318,6 +319,7 @@ export const HarnessNote = Schema.Union([
     check: Schema.OptionFromNullOr(DoneWhenCheck),
     title: OptionFromAbsentOrNull(Title),
     workspace: OptionFromAbsentOrNull(Workspace),
+    handTitle: Schema.optionalKey(Title),
     summary: OptionFromAbsentOrNull(SettlementSummary),
     result: OptionFromAbsentOrNull(TypedResult),
     resultMissing: FalseWhenAbsent,
@@ -325,6 +327,8 @@ export const HarnessNote = Schema.Union([
     errorDetail: OptionFromAbsentOrNull(DisplayText),
     wakesPaused: FalseWhenAbsent,
     parentStop: OptionFromAbsentOrNull(ParentStop),
+    handEnding: OptionFromAbsentOrNull(HandEnding),
+    corrects: OptionFromAbsentOrNull(EarlierOutcome),
   }),
   Schema.TaggedStruct("Question", {
     childThreadId: ThreadId,

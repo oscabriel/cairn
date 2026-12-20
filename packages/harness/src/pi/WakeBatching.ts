@@ -20,7 +20,7 @@ import type {
   SubmissionId,
   Tx,
 } from "@earendil-works/pi-durable";
-import { Array as Arr, Option, Schema } from "effect";
+import { Option, Schema } from "effect";
 
 import { NOTE_ENTRY_KIND } from "../transcript/TranscriptProjection.ts";
 import { isQueuedInput } from "../transcript/TranscriptQueue.ts";
@@ -67,7 +67,9 @@ export interface QueuedWake {
 export const READ_BEFORE_WAKE_TEXT =
   "This thread read this result with subagent_status before the note reached it, so the note did not wake it.";
 
-const decodeNote = Schema.decodeUnknownOption(HarnessNote);
+export const decodeNote = Schema.decodeUnknownOption(
+  Schema.toCodecJson(HarnessNote)
+);
 
 const isSettlement = (note: HarnessNote): note is SettlementNote =>
   note._tag === "Settlement";
@@ -109,13 +111,12 @@ export const queuedSettlementWakes = (
         )
   );
 
-export const queuedWakeFor = (
+export const queuedWakesFor = (
   items: ReadonlyArray<InboxItem>,
   childThreadId: ThreadId,
   runId: RunId
-): Option.Option<QueuedWake> =>
-  Arr.findFirst(
-    queuedSettlementWakes(items),
+): ReadonlyArray<QueuedWake> =>
+  queuedSettlementWakes(items).filter(
     (queued) =>
       queued.settlement.childThreadId === childThreadId &&
       queued.settlement.runId === runId

@@ -10,6 +10,7 @@ import type {
 } from "@cairn/domain/Ports";
 import { HandFolder, isReadOnlyMode } from "@cairn/domain/Types";
 import type { PermissionMode } from "@cairn/domain/Types";
+import type { JsonValue } from "@earendil-works/chord/json";
 import { defineDoc } from "@earendil-works/pi-durable";
 import type {
   ConversationId,
@@ -22,6 +23,7 @@ import {
   Effect,
   Layer,
   Option,
+  Predicate,
   Schema,
   Semaphore,
 } from "effect";
@@ -32,12 +34,14 @@ import { bindThread, PiHarness } from "../pi/PiHarness.ts";
 import type { ThreadNotOpen } from "../pi/PiHarness.ts";
 import { bindingOf, readThreadBinding, ThreadDoc } from "../pi/ThreadDoc.ts";
 import {
+  abandonedNotice,
   agentPolicyOf,
   applyLine,
   endHere,
   forgetOldEvidence,
   handRunId,
   messageEntry,
+  migrateHandRuns,
   newHandRun,
   noticeEntry,
   outageNotice,
@@ -45,7 +49,12 @@ import {
   STOP_ASKED,
   STOP_READ_ONLY,
 } from "./HandRun.ts";
-import type { HandRunState, HandSender, RunEnding } from "./HandRun.ts";
+import type {
+  AskAnswer,
+  HandRunState,
+  HandSender,
+  RunEnding,
+} from "./HandRun.ts";
 import type { JournalLine } from "./HandWire.ts";
 
 export type HandDocState = JsonObject & {
@@ -54,13 +63,23 @@ export type HandDocState = JsonObject & {
   runs: Array<HandRunState>;
 };
 
+const storedText = (value: JsonValue | undefined): string | null =>
+  Predicate.isString(value) ? value : null;
+
+export const migrateHandDoc = (value: JsonObject): HandDocState => ({
+  hand: storedText(value.hand),
+  folder: storedText(value.folder),
+  runs: migrateHandRuns(value.runs),
+});
+
 export const HandDoc = defineDoc<HandDocState>({
   kind: "cairn.hand",
-  version: 1,
+  version: 2,
   scope: "conversation",
   history: "latest",
   fork: "initial",
   initial: () => ({ hand: null, folder: null, runs: [] }),
+  migrate: migrateHandDoc,
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
 });
 
@@ -106,12 +125,15 @@ export interface HandThread {
 export const isOpenRun = (run: Readonly<HandRunState>): boolean => !run.settled;
 
 const isDone = (run: Readonly<HandRunState>): boolean =>
-  run.settled && run.confirmed;
+  run.settled && run.closed;
+
+export const isLeftover = (run: Readonly<HandRunState>): boolean =>
+  run.settled && !run.confirmed && !run.abandoned;
 
 const notOnHand = (threadId: ThreadId) =>
   new NotOnHand({
     threadId,
-    message: `Thread ${threadId} does not run on a hand.`,
+    message: "This thread does not run on a hand.",
   });
 
 const decodePlace = Schema.decodeUnknownOption(HandFolder);
@@ -159,16 +181,18 @@ export class HandLedger extends Context.Service<
     take(
       threadId: ThreadId,
       runId: RunId,
-      line: JournalLine
+      line: JournalLine,
+      machine: string
     ): Effect.Effect<"applied" | "known" | "gap", HandLedgerError>;
     decide(
       threadId: ThreadId,
       approvalId: ApprovalId,
-      accept: boolean
+      answer: AskAnswer
     ): Effect.Effect<ApprovalSignalOutcome, HandLedgerError>;
     stop(threadId: ThreadId): Effect.Effect<boolean, HandLedgerError>;
     setPermissions(
-      choice: PermissionsChoice
+      choice: PermissionsChoice,
+      machine: string
     ): Effect.Effect<void, HandLedgerError>;
     end(
       threadId: ThreadId,
@@ -179,12 +203,21 @@ export class HandLedger extends Context.Service<
     outage(
       threadId: ThreadId,
       runId: RunId,
-      detail: string
+      detail: string,
+      machine: string
     ): Effect.Effect<void, HandLedgerError>;
     settle(
       threadId: ThreadId,
       runId: RunId
     ): Effect.Effect<void, HandLedgerError>;
+    close(
+      threadId: ThreadId,
+      runId: RunId
+    ): Effect.Effect<void, HandLedgerError>;
+    abandon(
+      threadId: ThreadId,
+      machine: string
+    ): Effect.Effect<boolean, HandLedgerError>;
     outcomeOf(
       threadId: ThreadId,
       runId: RunId
@@ -423,7 +456,8 @@ export class HandLedger extends Context.Service<
       const take = Effect.fn("HandLedger.take")(function* (
         threadId: ThreadId,
         runId: RunId,
-        line: JournalLine
+        line: JournalLine,
+        machine: string
       ) {
         return yield* change(
           "hand-take",
@@ -439,6 +473,7 @@ export class HandLedger extends Context.Service<
             const result = applyLine(run.value, line, {
               threadId,
               place: place.value,
+              machine,
               mode: await modeIn(tx, conversationId),
               now,
             });
@@ -460,7 +495,7 @@ export class HandLedger extends Context.Service<
       const decide = Effect.fn("HandLedger.decide")(function* (
         threadId: ThreadId,
         approvalId: ApprovalId,
-        accept: boolean
+        answer: AskAnswer
       ) {
         return yield* change(
           "hand-decide",
@@ -484,7 +519,8 @@ export class HandLedger extends Context.Service<
               return "closed";
             }
 
-            one.decision = accept;
+            one.decision = answer === "accepted";
+            one.lapsed = answer === "lapsed";
 
             return "delivered";
           }
@@ -506,7 +542,8 @@ export class HandLedger extends Context.Service<
       });
 
       const setPermissions = Effect.fn("HandLedger.setPermissions")(function* (
-        choice: PermissionsChoice
+        choice: PermissionsChoice,
+        machine: string
       ) {
         yield* pi.setPermissions(choice);
         yield* change(
@@ -530,7 +567,7 @@ export class HandLedger extends Context.Service<
               await tx.appendEntry(
                 conversationId,
                 noticeEntry(
-                  `This thread is now read only, which is not supported on the hand ${String(state.hand)} yet, so the run there is being stopped, and no message starts another while the thread is read only.`
+                  `This thread is now read only, which is not supported on ${machine} yet, so the run there is being stopped, and no message starts another while the thread is read only.`
                 )
               );
             } else if (run.asked && run.policy !== agentPolicyOf(mode)) {
@@ -538,7 +575,7 @@ export class HandLedger extends Context.Service<
               await tx.appendEntry(
                 conversationId,
                 noticeEntry(
-                  `What Cairn accepts by itself follows the new mode now. What the agent on ${String(state.hand)} asks about does not change until its next run: this run keeps the rule it started with.`
+                  `What Cairn accepts by itself follows the new mode now. What the agent on ${machine} asks about does not change until its next run: this run keeps the rule it started with.`
                 )
               );
             }
@@ -575,20 +612,16 @@ export class HandLedger extends Context.Service<
       const outage = Effect.fn("HandLedger.outage")(function* (
         threadId: ThreadId,
         runId: RunId,
-        detail: string
+        detail: string,
+        machine: string
       ) {
         yield* change(
           "hand-outage",
           threadId,
           async (tx, state, conversationId) => {
             const run = runIn(state, runId);
-            const place = placeOf(state);
 
-            if (
-              Option.isNone(run) ||
-              Option.isNone(place) ||
-              run.value.ending !== null
-            ) {
+            if (Option.isNone(run) || run.value.ending !== null) {
               return;
             }
 
@@ -598,7 +631,7 @@ export class HandLedger extends Context.Service<
               run.value.outage = told;
               await tx.appendEntry(
                 conversationId,
-                noticeEntry(outageNotice(run.value, place.value, detail))
+                noticeEntry(outageNotice(run.value, machine, detail))
               );
             }
           }
@@ -614,10 +647,54 @@ export class HandLedger extends Context.Service<
 
           if (Option.isSome(run)) {
             run.value.settled = true;
+            run.value.closed ||= run.value.confirmed && run.value.late === null;
           }
 
           await leaveIndexWhenDone(tx, state, threadId);
         });
+      });
+
+      const close = Effect.fn("HandLedger.close")(function* (
+        threadId: ThreadId,
+        runId: RunId
+      ) {
+        yield* change("hand-close", threadId, async (tx, state) => {
+          const run = runIn(state, runId);
+
+          if (Option.isSome(run)) {
+            run.value.closed = true;
+          }
+
+          await leaveIndexWhenDone(tx, state, threadId);
+        });
+      });
+
+      const abandon = Effect.fn("HandLedger.abandon")(function* (
+        threadId: ThreadId,
+        machine: string
+      ) {
+        return yield* change(
+          "hand-abandon",
+          threadId,
+          async (tx, state, conversationId) => {
+            const left = state.runs.filter(isLeftover);
+
+            if (left.length === 0) {
+              return false;
+            }
+
+            for (const run of left) {
+              run.abandoned = true;
+            }
+
+            await tx.appendEntry(
+              conversationId,
+              noticeEntry(abandonedNotice(machine))
+            );
+
+            return true;
+          }
+        );
       });
 
       const outcomeOf = Effect.fn("HandLedger.outcomeOf")(function* (
@@ -645,6 +722,8 @@ export class HandLedger extends Context.Service<
         end,
         outage,
         settle,
+        close,
+        abandon,
         outcomeOf,
       });
     })

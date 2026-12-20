@@ -71,6 +71,7 @@ const details = (
   delivery: "started",
   model: Option.none(),
   freshContext: false,
+  onHand: Option.none(),
   ...overrides,
 });
 
@@ -266,6 +267,7 @@ const sendOnly = (
       reply: () => unavailable("reply"),
       askParent: () => unavailable("ask_parent"),
       listModels: () => unavailable("list_models"),
+      listLocations: () => unavailable("list_locations"),
       queue: () => unavailable("queue"),
     })
   );

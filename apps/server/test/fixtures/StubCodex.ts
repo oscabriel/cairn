@@ -436,8 +436,15 @@ readline
       interrupted = true;
       log({ event: "interrupted", session });
       say({ id, result: {} });
-      notify("turn/completed", {
-        turn: { id: "turn", status: "interrupted", error: null },
+
+      for (const resolve of answers.values()) {
+        resolve("interrupted");
+      }
+
+      setImmediate(() => {
+        notify("turn/completed", {
+          turn: { id: "turn", status: "interrupted", error: null },
+        });
       });
     } else if (id !== undefined) {
       say({ id, result: {} });

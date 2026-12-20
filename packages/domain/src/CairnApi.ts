@@ -71,12 +71,13 @@ export class CairnApi extends Domain.Api(
       "ScheduledTasksView",
       "ChangedFilesView",
       "WorkflowRunsView",
+      "MachinesView",
     ],
     streams: [],
     queries: ["EarlierThreadsQuery", "EarlierThreadQuery"],
   },
   {
     description:
-      "What a paired device or linked peer brain may do with Cairn: send the commands a person or peer gives, every one behind the actor check, and read the screens and earlier threads each actor may see. Brain-wide commands refuse a peer brain, thread commands admit a peer brain only on threads it originated, and deciders and origins come from the actor. Commands that carry secrets or finish a handshake (pairing, linking Executor or a peer, connecting a provider), the project thread mark itself, and registering or claiming an attachment stay on the server.",
+      "What a paired device or linked peer brain may do with Cairn: send the commands a person or peer gives, every one behind the actor check, and read the screens and earlier threads each actor may see. Brain-wide commands refuse a peer brain, thread commands admit a peer brain only on threads it originated, and deciders and origins come from the actor. Commands that carry secrets or finish a handshake (pairing, linking Executor or a peer, connecting a provider), those that need a machine checked first (registering, changing or removing a hand, and a project's folder on one), the project thread mark itself, and registering or claiming an attachment stay on the server.",
   }
 ) {}

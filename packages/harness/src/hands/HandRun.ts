@@ -3,6 +3,12 @@ import { createHash } from "node:crypto";
 import { ApprovalId, RunId } from "@cairn/domain/Ids";
 import type { ThreadId } from "@cairn/domain/Ids";
 import type { RunOutcomeSummary } from "@cairn/domain/Ports";
+import { DECLINED_RESULT, HandEnding } from "@cairn/domain/RunOnHand";
+import type {
+  DeclinedResult,
+  UnansweredResult,
+  UnansweredWhy,
+} from "@cairn/domain/RunOnHand";
 import {
   DisplayText,
   HAND_COMMAND_TOOL,
@@ -16,8 +22,9 @@ import type {
   PermissionMode,
   RunOutcome,
 } from "@cairn/domain/Types";
+import type { JsonValue } from "@earendil-works/chord/json";
 import type { EntryDraft, JsonObject } from "@earendil-works/pi-durable";
-import { Option, Schema } from "effect";
+import { Option, Predicate, Schema } from "effect";
 
 import {
   BRAIN_INPUT_ENTRY_KIND,
@@ -38,25 +45,31 @@ import type {
   TokenCounts,
 } from "./HandWire.ts";
 
+export type AskAnswer = "accepted" | "declined" | "lapsed";
+
 export type HandSender = "user" | "brain";
 
 export type AskState = JsonObject & {
   ask: string;
   approvalId: string;
+  item: string | null;
   tool: string;
   summary: string;
   decision: boolean | null;
   byMode: boolean;
+  lapsed: boolean;
   open: boolean;
 };
 
 export type OpenCall = JsonObject & { id: string; name: string };
 
-export type EndingState = JsonObject & {
+type FirstEndingState = JsonObject & {
   outcome: string;
   failure: string | null;
   detail: string;
 };
+
+export type EndingState = FirstEndingState & { known: string };
 
 export type RunTokens = JsonObject & {
   input: number;
@@ -65,7 +78,7 @@ export type RunTokens = JsonObject & {
   total: number;
 };
 
-export type HandRunState = JsonObject & {
+type FirstHandRunState = JsonObject & {
   runId: string;
   requestId: string;
   text: string;
@@ -77,7 +90,7 @@ export type HandRunState = JsonObject & {
   calls: Array<OpenCall>;
   stop: string | null;
   outage: string | null;
-  ending: EndingState | null;
+  ending: FirstEndingState | null;
   confirmed: boolean;
   settled: boolean;
   model: string | null;
@@ -89,10 +102,18 @@ export type HandRunState = JsonObject & {
   tokensBefore: RunTokens | null;
 };
 
+export type HandRunState = FirstHandRunState & {
+  ending: EndingState | null;
+  late: EndingState | null;
+  abandoned: boolean;
+  closed: boolean;
+};
+
 export interface RunEnding {
   readonly outcome: RunOutcome;
   readonly failure: Option.Option<RunFailureClass>;
   readonly detail: string;
+  readonly known: HandEnding;
 }
 
 export const STOP_ASKED = "stop";
@@ -105,10 +126,27 @@ const COMMAND_DETAIL_LIMIT = 3000;
 
 const HIGH_SURROGATE = /[\uD800-\uDBFF]$/u;
 
+const LOW_SURROGATE = /^[\uDC00-\uDFFF]/u;
+
 export const cutText = (text: string, limit: number): string =>
   text.length <= limit
     ? text
     : text.slice(0, limit).replace(HIGH_SURROGATE, "");
+
+const fitted = (text: string, limit: number): string =>
+  text.length <= limit ? text : `${cutText(text, limit - 1)}\u2026`;
+
+const bothEnds = (text: string, limit: number): string => {
+  if (text.length <= limit) {
+    return text;
+  }
+
+  const head = Math.floor((limit - 1) / 2);
+
+  return `${cutText(text, head)}\u2026${text
+    .slice(head + 1 - limit)
+    .replace(LOW_SURROGATE, "")}`;
+};
 
 const HAND_RUN_PREFIX = "hand-run-";
 
@@ -141,28 +179,57 @@ export const modeAccepts = (mode: PermissionMode, ask: HandAsk): boolean =>
   !isReadOnlyMode(mode) &&
   mode !== "approval-required";
 
-const whereLine = (
-  place: HandFolder,
-  cwd: Option.Option<string>,
-  reason: Option.Option<string>
-): string =>
-  [
-    `On ${place.hand}, in ${Option.getOrElse(cwd, () => place.folder)}.`,
-    ...Option.toArray(
-      Option.map(
-        reason,
-        (text) =>
-          `The agent's reason: ${cutText(text.trim().replaceAll(/\s+/gu, " "), 500)}`
-      )
-    ),
-  ].join("\n");
-
 const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\u2028\u2029]/gu;
 
 const shownPath = (text: string): string =>
   text.replaceAll(
     HIDDEN_CHARACTERS,
     (found) => `\\u{${(found.codePointAt(0) ?? 0).toString(16)}}`
+  );
+
+export interface AskPlace {
+  readonly place: HandFolder;
+  readonly machine: string;
+}
+
+const MACHINE_LIMIT = 240;
+
+const PLACE_PATH_LIMIT = 1100;
+
+const REASON_LIMIT = 520;
+
+const SHORTEST_REASON = 40;
+
+const folderText = (folder: string): string =>
+  bothEnds(shownPath(folder), PLACE_PATH_LIMIT);
+
+const whereAsked = (place: HandFolder, cwd: Option.Option<string>): string => {
+  const dir = Option.getOrElse(cwd, () => place.folder);
+
+  return dir.startsWith("/")
+    ? `${folderText(dir)}.`
+    : `a folder the agent did not name; the thread's folder is ${folderText(place.folder)}.`;
+};
+
+const placeLine = (
+  { place, machine }: AskPlace,
+  cwd: Option.Option<string>
+): string =>
+  `On ${fitted(shownPath(machine), MACHINE_LIMIT)}, in ${whereAsked(place, cwd)}`;
+
+const reasonLines = (
+  reason: Option.Option<string>,
+  room: number
+): ReadonlyArray<string> =>
+  Option.toArray(reason).flatMap((text) =>
+    room < SHORTEST_REASON
+      ? []
+      : [
+          fitted(
+            `The agent's reason: ${text.trim().replaceAll(/\s+/gu, " ")}`,
+            Math.min(REASON_LIMIT, room)
+          ),
+        ]
   );
 
 const pathIn = (place: HandFolder, text: string): string =>
@@ -264,6 +331,13 @@ const decidingFacts = (
 
 const FACTS_LIMIT = 2000;
 
+const SHORTEST_EXCERPT = 200;
+
+const notShownText = (whole: boolean): string =>
+  whole
+    ? "The change is not shown here. Read it in the thread before you accept"
+    : "The change is not shown here";
+
 const SUMMARY_LIMIT = 4096;
 
 const CUT_IN_APPROVAL =
@@ -274,33 +348,48 @@ const CUT_EVERYWHERE = "[Cut here.]";
 const shown = (text: string, limit: number, whole: boolean): string => {
   const mark = whole ? CUT_IN_APPROVAL : CUT_EVERYWHERE;
 
-  return text.length <= limit
-    ? text
-    : `${cutText(text, Math.max(0, limit - mark.length - 1))}\n${mark}`;
+  if (text.length <= limit) {
+    return text;
+  }
+
+  const room = limit - mark.length - 1;
+
+  return room > 0
+    ? `${cutText(text, room)}\n${mark}`
+    : cutText(mark, Math.max(0, limit));
 };
 
-const commandSummary = (place: HandFolder, ask: CommandAsk): string => {
+const HOST_LIMIT = 200;
+
+const commandSummary = (at: AskPlace, ask: CommandAsk): string => {
   const whole = ask.whole && fitsInThread(ask.command);
   const what = Option.match(ask.host, {
     onNone: () => (ask.input ? "Type into a running command:\n" : ""),
     onSome: (host) =>
-      `Let this command reach ${cutText(shownPath(host), 200)} over the network:\n`,
+      `Let this command reach ${bothEnds(shownPath(host), HOST_LIMIT)} over the network:\n`,
   });
+  const head = `${whole ? "" : `${NOT_WHOLE}.\n`}${what}`;
+  const place = placeLine(at, ask.cwd);
+  const room = SUMMARY_LIMIT - head.length - place.length - 2;
+  const told = `${head}${shown(ask.command, Math.min(COMMAND_DETAIL_LIMIT, room), whole)}\n\n${place}`;
 
-  return cutText(
-    `${whole ? "" : `${NOT_WHOLE}.\n`}${what}${shown(ask.command, COMMAND_DETAIL_LIMIT, whole)}\n\n${whereLine(place, ask.cwd, ask.reason)}`,
-    SUMMARY_LIMIT
-  );
+  return [
+    told,
+    ...reasonLines(ask.reason, SUMMARY_LIMIT - told.length - 1),
+  ].join("\n");
 };
 
+const isDisplayText = Schema.is(DisplayText);
+
 export const askSummary = (
-  place: HandFolder,
+  at: AskPlace,
   ask: HandAsk
 ): Option.Option<string> => {
   if (ask.kind === "command") {
-    return Option.some(commandSummary(place, ask));
+    return Option.liftPredicate(commandSummary(at, ask), isDisplayText);
   }
 
+  const { place } = at;
   const deciding = decidingFacts(place, ask).join("\n");
 
   if (deciding.length > FACTS_LIMIT) {
@@ -311,18 +400,32 @@ export const askSummary = (
     ...(deciding === "" ? [] : [deciding]),
     ...ordinaryText(place, ask),
   ].join("\n");
-  const where = whereLine(place, Option.none(), ask.reason);
   const full = changesInFull(ask.changes);
+  const whole = ask.whole && fitsInThread(full);
+  const mark = whole ? CUT_IN_APPROVAL : CUT_EVERYWHERE;
+  const placed = placeLine(at, Option.none());
+  const held =
+    full === ""
+      ? 0
+      : Math.min(full.length, SHORTEST_EXCERPT + mark.length + 1) + 2;
+  const where = [
+    placed,
+    ...reasonLines(
+      ask.reason,
+      SUMMARY_LIMIT - facts.length - placed.length - held - 3
+    ),
+  ].join("\n");
   const room = SUMMARY_LIMIT - facts.length - where.length - 4;
+  const excerpt =
+    full.length <= room || room >= SHORTEST_EXCERPT + mark.length + 1;
 
-  return Option.some(
+  return Option.liftPredicate(
     [
-      facts,
-      ...(full === ""
-        ? []
-        : [shown(full, room, ask.whole && fitsInThread(full))]),
+      excerpt || full === "" ? facts : `${facts}\n${notShownText(whole)}`,
+      ...(full === "" ? [] : [excerpt ? shown(full, room, whole) : mark]),
       where,
-    ].join("\n\n")
+    ].join("\n\n"),
+    isDisplayText
   );
 };
 
@@ -372,10 +475,15 @@ const callEntry = (
     now
   );
 
+interface CallResult {
+  readonly text: string;
+  readonly failed: boolean;
+  readonly answer: Option.Option<typeof DeclinedResult.Type | UnansweredResult>;
+}
+
 const resultEntry = (
   call: { readonly id: string; readonly name: string },
-  text: string,
-  isError: boolean,
+  { text, failed, answer }: CallResult,
   now: number
 ): EntryDraft => ({
   kind: "pi.tool-result",
@@ -385,7 +493,11 @@ const resultEntry = (
       toolCallId: call.id,
       toolName: call.name,
       content: [{ type: "text", text }],
-      isError,
+      ...Option.match(answer, {
+        onNone: () => ({}),
+        onSome: (details) => ({ details: { ...details } }),
+      }),
+      isError: failed,
       timestamp: now,
     },
   ],
@@ -407,32 +519,104 @@ export const messageEntry = (
   ...(from === "user" ? { data: { from: "user", requestId } } : {}),
 });
 
-const NOT_RUN = "Declined, so it did not run.";
+type Refusal = "declined" | "unused" | UnansweredWhy;
+
+const refusalOf = (run: Readonly<HandRunState>, id: string): Refusal => {
+  const asked = run.asks.findLast(({ item }) => item === id);
+
+  if (asked === undefined) {
+    return "unasked";
+  }
+
+  if ((asked.decision === null || asked.lapsed) && run.stop !== null) {
+    return "stopped";
+  }
+
+  if (asked.decision === null) {
+    return "withdrawn";
+  }
+
+  if (asked.lapsed) {
+    return "lapsed";
+  }
+
+  return asked.decision ? "unused" : "declined";
+};
+
+const REFUSAL_WORDS: Readonly<Record<Refusal, string>> = {
+  declined: "Declined",
+  unused: "It was accepted, but the agent did not act on that",
+  stopped: "The run was stopped before anybody answered this",
+  withdrawn: "The agent withdrew this before anybody answered it",
+  lapsed: "Its request closed before anybody answered it",
+  unasked: "The agent turned this down without an answer from here",
+};
+
+const answerOf = (refusal: Refusal): CallResult["answer"] => {
+  if (refusal === "unused") {
+    return Option.none();
+  }
+
+  return Option.some(
+    refusal === "declined"
+      ? DECLINED_RESULT
+      : { decision: "unanswered", why: refusal }
+  );
+};
+
+const refusedResult = (
+  run: Readonly<HandRunState>,
+  id: string,
+  soNothing: string
+): CallResult => {
+  const refusal = refusalOf(run, id);
+
+  return {
+    text: `${REFUSAL_WORDS[refusal]}, so ${soNothing}.`,
+    failed: true,
+    answer: answerOf(refusal),
+  };
+};
 
 const outputText = (
   event: Extract<HandEvent, { readonly type: "output" }>
 ): string => {
-  if (event.status === "declined") {
-    return NOT_RUN;
-  }
-
   const ended = Option.match(event.exitCode, {
     onNone: () => "[ended with no exit code]",
-    onSome: (code) => (code === 0 ? "" : `[exit code ${String(code)}]`),
+    onSome: (code) => `[exit code ${String(code)}]`,
   });
   const lines = [event.text.trimEnd(), ended].filter((text) => text !== "");
 
   return lines.length === 0 ? "(no output)" : lines.join("\n");
 };
 
-const editText = (status: string): string => {
-  if (status === "completed") {
-    return "Applied.";
+const outputResult = (
+  run: Readonly<HandRunState>,
+  event: Extract<HandEvent, { readonly type: "output" }>
+): CallResult =>
+  event.status === "declined"
+    ? refusedResult(run, event.id, "it did not run")
+    : {
+        text: outputText(event),
+        failed: event.status !== "completed",
+        answer: Option.none(),
+      };
+
+const editResult = (
+  run: Readonly<HandRunState>,
+  { id, status }: Extract<HandEvent, { readonly type: "edit" }>
+): CallResult => {
+  if (status === "declined") {
+    return refusedResult(run, id, "nothing was changed");
   }
 
-  return status === "declined"
-    ? "Declined, so nothing was changed."
-    : `The edit did not complete (${status}).`;
+  return status === "completed"
+    ? { text: "Applied.", failed: false, answer: Option.none() }
+    : {
+        text: `The edit did not complete (${status}).`,
+        failed: true,
+        answer: Option.none(),
+      };
 };
 
 const changesText = (place: HandFolder, ended: HandEnded): string => {
@@ -452,12 +636,34 @@ const changesText = (place: HandFolder, ended: HandEnded): string => {
   ].join("\n");
 };
 
+const HOLDER_UNNAMED = "Another run is working";
+
+export const withHolderNamed = (
+  ended: HandEnded,
+  title: Option.Option<string>
+): HandEnded =>
+  Option.match(title, {
+    onNone: () => ended,
+    onSome: (known) => ({
+      ...ended,
+      detail: ended.detail.replace(
+        HOLDER_UNNAMED,
+        () => `Another run, “${known}”, is working`
+      ),
+    }),
+  });
+
 const ENDING_WORDS: Readonly<Record<HandEnded["outcome"], string>> = {
   completed: "The run completed",
   failed: "The run failed",
   stopped: "The run stopped",
   unknown: "How the run ended is unknown",
 };
+
+const endingWords = ({ began, outcome }: HandEnded): string =>
+  began || outcome === "unknown"
+    ? ENDING_WORDS[outcome]
+    : "Nothing was started";
 
 const UNKNOWN_PREFIX = "Outcome unknown.";
 
@@ -470,8 +676,11 @@ const endingOf = (ended: HandEnded): EndingState => {
       outcome: "failed",
       failure: "unknown",
       detail: unknownDetail(ended.detail),
+      known: "unknown" satisfies HandEnding,
     };
   }
+
+  const known: HandEnding = ended.began ? "confirmed" : "never_started";
 
   return {
     outcome: ended.outcome,
@@ -480,8 +689,45 @@ const endingOf = (ended: HandEnded): EndingState => {
         ? Option.getOrElse(ended.failure, () => "unknown")
         : null,
     detail: ended.detail,
+    known,
   };
 };
+
+const NEVER_STARTED = /nothing was started there\./iu;
+
+const knownOf = ({ failure, detail }: FirstEndingState): HandEnding => {
+  if (failure === "unknown" && detail.startsWith(UNKNOWN_PREFIX)) {
+    return "unknown";
+  }
+
+  return NEVER_STARTED.test(detail) ? "never_started" : "confirmed";
+};
+
+const isFirstRun = (value: JsonValue): value is FirstHandRunState =>
+  Predicate.isObject(value) &&
+  "runId" in value &&
+  Predicate.isString(value.runId);
+
+export const migrateHandRuns = (
+  stored: JsonValue | undefined
+): Array<HandRunState> =>
+  Array.isArray(stored)
+    ? stored.filter(isFirstRun).map((run) => ({
+        ...run,
+        ending:
+          run.ending === null
+            ? null
+            : { ...run.ending, known: knownOf(run.ending) },
+        asks: run.asks.map((ask) => ({
+          ...ask,
+          item: Predicate.isString(ask.item) ? ask.item : null,
+          lapsed: Predicate.isBoolean(ask.lapsed) && ask.lapsed,
+        })),
+        late: null,
+        abandoned: false,
+        closed: run.settled && run.confirmed,
+      }))
+    : [];
 
 const decodeFailure = Schema.decodeUnknownOption(RunFailureClass);
 
@@ -489,14 +735,25 @@ const decodeOutcome = Schema.decodeUnknownOption(
   Schema.Literals(["completed", "failed", "stopped"])
 );
 
-export const runEndingOf = (
-  run: Readonly<HandRunState>
+const decodeKnown = Schema.decodeUnknownOption(HandEnding);
+
+const readEnding = (
+  stored: Readonly<EndingState> | null
 ): Option.Option<RunEnding> =>
-  Option.map(Option.fromNullOr(run.ending), (ending) => ({
+  Option.map(Option.fromNullOr(stored), (ending) => ({
     outcome: Option.getOrElse(decodeOutcome(ending.outcome), () => "failed"),
     failure: decodeFailure(ending.failure),
     detail: ending.detail,
+    known: Option.getOrElse(decodeKnown(ending.known), () => "unknown"),
   }));
+
+export const runEndingOf = (
+  run: Readonly<HandRunState>
+): Option.Option<RunEnding> => readEnding(run.ending);
+
+export const lateEndingOf = (
+  run: Readonly<HandRunState>
+): Option.Option<RunEnding> => readEnding(run.late);
 
 export const newHandRun = (
   number: number,
@@ -528,6 +785,9 @@ export const newHandRun = (
   elsewhere: [],
   tokens: null,
   tokensBefore: before.tokens,
+  late: null,
+  abandoned: false,
+  closed: false,
 });
 
 const tokensOf = (counts: TokenCounts): RunTokens => ({ ...counts });
@@ -548,9 +808,8 @@ export const runTokensOf = (
     };
   });
 
-interface Applying {
+interface Applying extends AskPlace {
   readonly threadId: ThreadId;
-  readonly place: HandFolder;
   readonly mode: PermissionMode;
   readonly now: number;
 }
@@ -575,8 +834,11 @@ const closeOpen = (run: HandRunState, now: number): Array<EntryDraft> => {
   const entries = run.calls.map((call) =>
     resultEntry(
       { id: call.id, name: call.name },
-      "The run ended before this did.",
-      true,
+      {
+        text: "The run ended before this did.",
+        failed: true,
+        answer: Option.none(),
+      },
       now
     )
   );
@@ -590,13 +852,41 @@ const closeOpen = (run: HandRunState, now: number): Array<EntryDraft> => {
   return entries;
 };
 
+const saysSomethingElse = (recorded: EndingState, said: EndingState): boolean =>
+  said.known !== "unknown" &&
+  (recorded.outcome !== said.outcome ||
+    recorded.failure !== said.failure ||
+    recorded.known !== said.known);
+
+const recordEnded = (
+  run: HandRunState,
+  said: EndingState
+): "ended" | "late" | "corrected" => {
+  if (run.ending === null) {
+    run.ending = said;
+
+    return "ended";
+  }
+
+  if (!saysSomethingElse(run.ending, said)) {
+    return "late";
+  }
+
+  run.late = said;
+
+  return "corrected";
+};
+
+const CORRECTED_TEXT =
+  "Cairn corrected the outcome it had recorded for this run. Nothing was run again.";
+
 const applyEnded = (
   run: HandRunState,
   ended: HandEnded,
-  { place, now }: Applying
+  { place, machine, now }: Applying
 ): Array<EntryDraft> => {
-  const late = run.ending !== null;
   const entries = closeOpen(run, now);
+  const taken = recordEnded(run, endingOf(ended));
 
   run.confirmed = true;
 
@@ -607,13 +897,13 @@ const applyEnded = (
       ended.changes.diff.length > SETTLEMENT_INLINE_LIMIT;
   }
 
-  run.ending ??= endingOf(ended);
   entries.push(
     noticeEntry(
       [
-        late
-          ? `${place.hand} is back and says how this run went there. ${ENDING_WORDS[ended.outcome]}: ${ended.detail}`
-          : `${ENDING_WORDS[ended.outcome]} on ${place.hand}. ${ended.detail}`,
+        taken === "ended"
+          ? `${endingWords(ended)} on ${machine}. ${ended.detail}`
+          : `${machine} is back and says how this run went there. ${endingWords(ended)}: ${ended.detail}`,
+        ...(taken === "corrected" ? [CORRECTED_TEXT] : []),
         ...(ended.began ? [changesText(place, ended)] : []),
         ...(run.elsewhere.length === 0
           ? []
@@ -632,26 +922,37 @@ const applyEnded = (
 const TOO_MANY_PLACES =
   "The agent asked for an edit that touches more places than one approval can name, so it was declined. It can ask again in smaller parts.";
 
+const TOO_LONG_TO_SHOW =
+  "The agent asked for something too long to show in one approval, so it was declined. It can ask again in smaller parts.";
+
 const applyAsk = (
   run: HandRunState,
   ask: HandAsk,
   applying: Applying
 ): ReadonlyArray<EntryDraft> => {
   const accepted = modeAccepts(applying.mode, ask);
-  const summary = askSummary(applying.place, ask);
+  const summary = askSummary(applying, ask);
   const unshown = !accepted && Option.isNone(summary);
 
   run.asks.push({
     ask: ask.ask,
     approvalId: handApprovalId(applying.threadId, run.runId, ask.ask),
+    item: Option.getOrNull(ask.item),
     tool: ask.kind === "command" ? HAND_COMMAND_TOOL : HAND_EDIT_TOOL,
     summary: Option.getOrElse(summary, () => ""),
     decision: accepted || unshown ? accepted : null,
     byMode: accepted || unshown,
+    lapsed: false,
     open: true,
   });
 
-  return unshown ? [noticeEntry(TOO_MANY_PLACES)] : [];
+  if (!unshown) {
+    return [];
+  }
+
+  return [
+    noticeEntry(ask.kind === "edit" ? TOO_MANY_PLACES : TOO_LONG_TO_SHOW),
+  ];
 };
 
 const editCallEntry = (
@@ -730,8 +1031,7 @@ const applyEvent = (
       return [
         resultEntry(
           { id: event.id, name: HAND_COMMAND_TOOL },
-          outputText(event),
-          event.status !== "completed",
+          outputResult(run, event),
           now
         ),
       ];
@@ -754,8 +1054,7 @@ const applyEvent = (
         ...(proposed ? [] : [editCallEntry(event.id, event.changes, now)]),
         resultEntry(
           { id: event.id, name: HAND_EDIT_TOOL },
-          editText(event.status),
-          event.status !== "completed",
+          editResult(run, event),
           now
         ),
       ];
@@ -829,6 +1128,7 @@ export const endHere = (
     outcome: ending.outcome,
     failure: Option.getOrNull(ending.failure),
     detail: ending.detail,
+    known: ending.known,
   };
   run.confirmed = confirmed;
 
@@ -837,23 +1137,26 @@ export const endHere = (
 
 export const outageNotice = (
   run: Readonly<HandRunState>,
-  place: HandFolder,
+  machine: string,
   detail: string
 ): string => {
   const why = cutText(detail.trim(), 400);
 
   if (run.stop !== null) {
-    return `The stop is asked for but not confirmed: ${place.hand} cannot be reached (${why}). Its agent may still be working. Cairn sends the stop as soon as ${place.hand} answers.`;
+    return `The stop is asked for but not confirmed: ${machine} cannot be reached (${why}). Its agent may still be working. Cairn sends the stop as soon as ${machine} answers.`;
   }
 
   return run.asked
-    ? `${place.hand} cannot be reached (${why}). Its agent goes on by itself, and Cairn catches up when ${place.hand} answers.`
-    : `${place.hand} cannot be reached yet (${why}), so nothing has started there. Cairn keeps trying.`;
+    ? `${machine} cannot be reached (${why}). Its agent goes on by itself, and Cairn catches up when ${machine} answers.`
+    : `${machine} cannot be reached yet (${why}), so nothing has started there. Cairn keeps trying.`;
 };
+
+export const abandonedNotice = (machine: string): string =>
+  `${machine} was removed from this brain before it confirmed the end of its work here. Cairn does not follow that work any more, and what it recorded as the outcome stays as it is. The work may still be going on there.`;
 
 export const forgetOldEvidence = (runs: Array<HandRunState>): void => {
   for (const run of runs.slice(0, -KEPT_RUNS_WITH_EVIDENCE)) {
-    if (run.settled) {
+    if (run.settled && run.closed) {
       run.lastMessage = null;
       run.changes = null;
       run.elsewhere = [];
@@ -861,8 +1164,6 @@ export const forgetOldEvidence = (runs: Array<HandRunState>): void => {
     }
   }
 };
-
-const isDisplayText = Schema.is(DisplayText);
 
 const detailOf = (run: Readonly<HandRunState>): Option.Option<string> =>
   Option.flatMap(Option.fromNullOr(run.ending), (ending) =>

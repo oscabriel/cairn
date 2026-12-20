@@ -1,4 +1,8 @@
-import { NonNegativeInt, RunFailureClass } from "@cairn/domain/Types";
+import {
+  NonNegativeInt,
+  OptionFromAbsentOrNull,
+  RunFailureClass,
+} from "@cairn/domain/Types";
 import { Schema } from "effect";
 
 export const HAND_PROTOCOL = 1;
@@ -28,6 +32,7 @@ const CommandAsk = Schema.Struct({
   type: Schema.Literal("ask"),
   ask: Schema.String,
   kind: Schema.Literal("command"),
+  item: OptionFromAbsentOrNull(Schema.String),
   command: Schema.String,
   whole: Schema.Boolean,
   cwd: Schema.OptionFromNullOr(Schema.String),
@@ -40,6 +45,7 @@ const EditAsk = Schema.Struct({
   type: Schema.Literal("ask"),
   ask: Schema.String,
   kind: Schema.Literal("edit"),
+  item: OptionFromAbsentOrNull(Schema.String),
   changes: Schema.Array(FileChange),
   concerns: Schema.Array(Concern),
   replaces: Schema.Array(Schema.String),
@@ -81,6 +87,7 @@ const HandEnded = Schema.Struct({
   outcome: Schema.Literals(["completed", "failed", "stopped", "unknown"]),
   failure: Schema.OptionFromNullOr(RunFailureClass),
   detail: Schema.String,
+  holder: OptionFromAbsentOrNull(Schema.String),
   began: Schema.Boolean,
   processes: Schema.Struct({ ended: NonNegativeInt, left: NonNegativeInt }),
   changes: Changes,

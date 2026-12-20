@@ -16,6 +16,7 @@ import {
 import { CurrentActor } from "../src/Auth.ts";
 import { BRAIN_KEY } from "../src/Ids.ts";
 import type { RunId, ThreadId } from "../src/Ids.ts";
+import { HandName, HandPath } from "../src/Types.ts";
 import type { Spent, LocalWorkspace } from "../src/Types.ts";
 import { ShellSidebarView } from "../src/views/ShellSidebarView.ts";
 import type { ShellSidebar, ThreadRow } from "../src/views/ShellSidebarView.ts";
@@ -41,6 +42,8 @@ const { story } = cairnStory();
 const asDevice = Story.provide(CurrentActor, deviceActor);
 
 const minutesIn = (minutes: number) => DateTime.add(STORY_START, { minutes });
+
+const ON_MAC = HandPath.make("/Users/me/work");
 
 const SPENT: Spent = { tokens: 4200, listMicros: 63_000, unpricedTokens: 0 };
 
@@ -186,6 +189,32 @@ describe("a sidebar row's last activity, branch and spend", () => {
           expect(
             Option.map(metaOf(sidebar, CHILD), (meta) => meta.branch)
           ).toStrictEqual(Option.some(Option.some("cairn/seedlings")));
+        })
+      ).pipe(withFrozenClock)
+  );
+
+  it.effect(
+    "shows the folder of a thread on a hand, and none for another",
+    () =>
+      story(
+        asDevice,
+        ...projectThread,
+        Story.given(
+          Thread.ref(CHILD),
+          launchRequestedBy(
+            requestLaunch(CHILD, P1, launchSpec(), Option.some(subagentOf(T1))),
+            Option.none(),
+            Option.none(),
+            { _tag: "HandFolder", hand: HandName.make("mac"), folder: ON_MAC }
+          )
+        ),
+        Story.view(ShellSidebarView, BRAIN_KEY, (sidebar) => {
+          expect(
+            rowsOf(sidebar).map(({ threadId, folder }) => [threadId, folder])
+          ).toStrictEqual([
+            [T1, undefined],
+            [CHILD, ON_MAC],
+          ]);
         })
       ).pipe(withFrozenClock)
   );

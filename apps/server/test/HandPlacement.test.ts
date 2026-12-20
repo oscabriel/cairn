@@ -1,7 +1,9 @@
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 
 import type { ThreadId } from "@cairn/domain/Ids";
+import { runOnHand } from "@cairn/domain/RunOnHand";
+import { STAY_TEXT } from "@cairn/harness/hands/HandTexts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   Duration,
@@ -15,11 +17,15 @@ import {
 
 import { bearer, eventually, postJson, send, withApi } from "./EndToEndKit.ts";
 import {
+  answer,
   assign,
   CAPTAIN,
   captainCalls,
   childrenOf,
+  comeBack,
   handWorld,
+  loseAfterCheck,
+  noticesOf,
   settled,
   stubLines,
   textsOf,
@@ -143,11 +149,11 @@ describe("where a thread on a hand works", () => {
       Effect.gen(function* () {
         const world = yield* handWorld();
         const refusals: ReadonlyArray<readonly [ToolArgs, string]> = [
-          [{ hand: "attic" }, "This brain's hands: mac."],
+          [{ hand: "attic" }, 'The hands registered: "mac".'],
           [{ mode: "read-only" }, "not supported on a hand yet"],
           [{ done_when: "true" }, "done_when runs on this brain"],
           [{ model: "faux/faux-1" }, "runs on the model set up there"],
-          [{ workspace: "worktree" }, "works in the folder hand_folder names"],
+          [{ workspace: "worktree" }, "makes no worktrees"],
           [{ max_tokens: 1000 }, "to a budget"],
           [{ output_schema: { type: "object" } }, "has no submit_result"],
         ];
@@ -200,30 +206,86 @@ describe("where a thread on a hand works", () => {
   );
 
   it.live(
-    "refuses a second run in a folder where one is going on, and a folder the hand does not have",
+    "starts no second subagent in a folder where this brain has one at work",
     () =>
       Effect.gen(function* () {
         const world = yield* handWorld();
         const first = yield* assign(world, ["stub run echo hold"]);
+        const waiting = yield* waitingFor(world, first, "echo hold");
+        const refused = yield* spawnWith(world, {
+          hand_folder: world.machine.work,
+        });
+
+        yield* answer(world, first, waiting, "decline");
+        yield* settled(world, first);
+
+        const after = yield* assign(world, ["stub say next"]);
+
+        yield* settled(world, after);
+        expect(refused).toContain("in “Work on the mac”, and a hand runs one");
+        expect(refused).not.toContain(first);
+        expect(refused).toContain("so no subagent was started");
+        expect(refused.endsWith(STAY_TEXT)).toBeTruthy();
+        expect(yield* childrenOf(world)).toHaveLength(2);
+      }),
+    LIMIT
+  );
+
+  it.live(
+    "says nothing was started when the hand finds another run in the folder, or the folder gone",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* handWorld();
+        const first = yield* assign(world, ["stub run echo hold"], {
+          title: "First in",
+        });
+        const alias = path.join(world.machine.dir, "alias");
 
         yield* waitingFor(world, first, "echo hold");
-
-        const second = yield* assign(world, ["stub say intruder"]);
-        const refused = yield* settled(world, second);
-        const third = yield* assign(world, ["stub say nowhere"], {
-          hand_folder: path.join(world.machine.dir, "missing"),
+        yield* Effect.sync(() => {
+          symlinkSync(world.machine.work, alias);
         });
+
+        const second = yield* assign(world, ["stub say intruder"], {
+          hand_folder: alias,
+        });
+        const refused = yield* settled(world, second);
+        const status = yield* captainCalls(world, "subagent_status", {});
+        const gone = path.join(world.machine.dir, "gone");
+
+        yield* Effect.sync(() => {
+          mkdirSync(gone);
+        });
+        yield* loseAfterCheck(world.machine);
+
+        const third = yield* assign(world, ["stub say nowhere"], {
+          hand_folder: gone,
+        });
+
+        yield* Effect.sync(() => {
+          rmdirSync(gone);
+        });
+        yield* comeBack(world.machine);
+
         const missing = yield* settled(world, third);
 
         expect(
-          [refused, missing].map(({ run }) => [
-            run.activity,
-            Option.getOrNull(run.errorClass),
-          ])
-        ).toStrictEqual([
-          ["failed", "provider_error"],
-          ["failed", "provider_error"],
-        ]);
+          [refused, missing].map(({ run }) =>
+            Option.getOrNull(
+              Option.flatMap(runOnHand(run), ({ ending }) => ending)
+            )
+          )
+        ).toStrictEqual(["never_started", "never_started"]);
+
+        const told = Option.getOrThrow(refused.run.errorDetail);
+
+        expect(told).toContain(
+          `Another run, “First in”, is working in ${alias}`
+        );
+        expect(
+          [told, ...(yield* noticesOf(world, second))].join("\n")
+        ).not.toContain(first);
+        expect(status).toContain("nothing was started");
         expect(stubLines(world.machine, "turn")).toHaveLength(1);
       }),
     LIMIT

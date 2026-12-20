@@ -15,6 +15,7 @@ import {
 import {
   ApprovalKind,
   BranchName,
+  HandPath,
   ModelSpec,
   NonNegativeInt,
   RelationToParent,
@@ -50,6 +51,7 @@ export const SidebarThread = Schema.Struct({
   run: RunState,
   requestedAt: Schema.DateTimeUtc,
   branch: Schema.OptionFromNullOr(BranchName),
+  folder: Schema.optionalKey(HandPath),
   spent: Spent,
 });
 
@@ -86,6 +88,7 @@ export const ThreadRow = Schema.Struct({
   run: RunState,
   lastActivityAt: Schema.DateTimeUtc,
   branch: Schema.OptionFromNullOr(BranchName),
+  folder: Schema.optionalKey(HandPath),
   spent: Spent,
   resting: Schema.Boolean,
   pendingRequests: NonNegativeInt,
@@ -163,6 +166,9 @@ export const branchOfWorkspace = (
     ? Option.none()
     : workspace.branch;
 
+const folderOnHand = (workspace: Workspace): Pick<SidebarThread, "folder"> =>
+  workspace._tag === "HandFolder" ? { folder: workspace.folder } : {};
+
 const requestKindsOf = (
   requests: ReadonlyArray<SidebarRequest>
 ): ReadonlyArray<ApprovalKind> => [
@@ -192,6 +198,7 @@ const threadRow = (facts: SidebarFacts, thread: SidebarThread): ThreadRow => {
     run: thread.run,
     lastActivityAt: lastActivityOf(thread),
     branch: thread.branch,
+    ...(thread.folder === undefined ? {} : { folder: thread.folder }),
     spent: thread.spent,
     resting: pendingRequests === 0 && !isLiveActivity(thread.run.activity),
     pendingRequests,
@@ -420,6 +427,7 @@ export class ShellSidebarView extends Domain.View(
                     run: state.run,
                     requestedAt: state.requestedAt,
                     branch: branchOfWorkspace(state.workspace),
+                    ...folderOnHand(state.workspace),
                     spent: state.spent,
                   }
                 ),

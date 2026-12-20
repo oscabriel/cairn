@@ -52,6 +52,7 @@ import type {
   Spent,
   ThreadLineage,
   LocalWorkspace,
+  Workspace,
   WorkflowEnvelope,
 } from "../src/Types.ts";
 
@@ -169,14 +170,15 @@ export const requestLaunch = (
 export const launchRequestedBy = (
   command: RequestLaunch,
   origin: Option.Option<BrainId> = Option.none(),
-  forkFrom: Option.Option<ForkPoint> = Option.none()
+  forkFrom: Option.Option<ForkPoint> = Option.none(),
+  workspace: Workspace = command.launch.workspace
 ): LaunchRequested =>
   new LaunchRequested({
     projectId: command.projectId,
     lineage: command.lineage,
     title: command.launch.title,
     model: command.launch.model,
-    workspace: command.launch.workspace,
+    workspace,
     origin,
     modeCeiling: command.launch.modeCeiling,
     permissions: command.launch.permissions,

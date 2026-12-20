@@ -138,6 +138,7 @@ const fakeOperations = (
             model: Option.some(FAUX),
             workspaceKind: "ProjectCheckout" as const,
             place: Option.none(),
+            handTitle: Option.none(),
             mode: "auto" as const,
             status: "starting" as const,
           };
@@ -166,6 +167,7 @@ const fakeOperations = (
             delivery: "started" as const,
             model: Option.none(),
             freshContext: false,
+            onHand: Option.none(),
           };
         }),
       list: () => unavailable,
@@ -174,6 +176,7 @@ const fakeOperations = (
       reply: () => unavailable,
       askParent: () => unavailable,
       listModels: () => unavailable,
+      listLocations: () => unavailable,
       queue: () => unavailable,
     })
   );

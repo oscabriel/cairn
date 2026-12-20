@@ -8,11 +8,11 @@ import {
   captainCalls,
   comeBack,
   dropLinks,
-  goOffline,
   HAND,
   handWorld,
   journalOf,
   ledgerOf,
+  loseAfterCheck,
   notesOf,
   pauseLinks,
   repeatJournalLine,
@@ -78,12 +78,14 @@ describe("a thread on a hand", () => {
           { kind: "pi.user" },
           { kind: "pi.assistant", text: "Starting" },
           { kind: "pi.assistant" },
-          { kind: "pi.tool-result", text: "written" },
+          { kind: "pi.tool-result", text: "written\n[exit code 0]" },
           { kind: "pi.assistant", text: "All done" },
           { kind: "cairn.notice" },
         ]);
         expect(entries[5]?.text).toContain("made.txt");
-        expect(notes[0]).toContain(`${world.machine.work} on the hand ${HAND}`);
+        expect(notes[0]).toContain(
+          `${world.machine.work} on ${HAND}, not on this brain`
+        );
         expect(notes[0]).toMatch(/All done[^]*\+made/u);
       }),
     LIMIT
@@ -324,7 +326,7 @@ describe("a thread on a hand", () => {
       Effect.gen(function* () {
         const world = yield* handWorld();
 
-        yield* goOffline(world.machine);
+        yield* loseAfterCheck(world.machine);
 
         const child = yield* assign(world, ["stub say here"]);
 

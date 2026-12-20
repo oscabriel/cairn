@@ -345,6 +345,7 @@ const unavailableOperations = SubagentOperations.of({
   reply: () => noSubagents("reply"),
   askParent: () => noSubagents("ask_parent"),
   listModels: () => noSubagents("list_models"),
+  listLocations: () => noSubagents("list_locations"),
   queue: () => noSubagents("queue"),
 });
 

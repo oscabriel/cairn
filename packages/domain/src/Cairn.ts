@@ -7,6 +7,7 @@ import { Capacity } from "./aggregates/Capacity.ts";
 import { Checkpoint } from "./aggregates/Checkpoint.ts";
 import { Device } from "./aggregates/Device.ts";
 import { Goal } from "./aggregates/Goal.ts";
+import { Hand } from "./aggregates/Hand.ts";
 import { PeerBrain } from "./aggregates/PeerBrain.ts";
 import { Project } from "./aggregates/Project.ts";
 import { ProviderAccount } from "./aggregates/ProviderAccount.ts";
@@ -114,6 +115,12 @@ import {
   WorkflowBudgetGuardLive,
 } from "./policies/WorkflowBudgetGuard.ts";
 import {
+  CorrectSettlement,
+  CorrectSettlementLive,
+  CorrectSettlementOnRunCorrected,
+  CorrectSettlementOnRunCorrectedLive,
+} from "./sagas/CorrectSettlement.ts";
+import {
   JudgeRun,
   JudgeRunLive,
   JudgeRunOnQueued,
@@ -151,6 +158,7 @@ import {
 } from "./views/EarlierThreadsQuery.ts";
 import { GoalPanelView, GoalPanelViewLive } from "./views/GoalPanelView.ts";
 import { LaunchRunWorkflowsView } from "./views/LaunchRunWorkflowsView.ts";
+import { MachinesView, MachinesViewLive } from "./views/MachinesView.ts";
 import {
   ScheduledTasksView,
   ScheduledTasksViewLive,
@@ -192,6 +200,7 @@ export class Cairn extends Domain.Model("Cairn", {
     ScheduledTask,
     Checkpoint,
     ThreadVisit,
+    Hand,
   ],
   decisions: [
     AnswerToolApprovalDecision,
@@ -224,12 +233,14 @@ export class Cairn extends Domain.Model("Cairn", {
     ScheduledTasksView,
     ChangedFilesView,
     WorkflowRunsView,
+    MachinesView,
   ],
   queries: [EarlierThreadsQuery, EarlierThreadQuery],
   policies: [
     LaunchThreadOnLaunch,
     StartSubagentOnLaunch,
     SettleSubagentOnRunSettled,
+    CorrectSettlementOnRunCorrected,
     DeliverApprovalSignal,
     ApplyModelChange,
     ApplyPermissionsChange,
@@ -258,7 +269,13 @@ export class Cairn extends Domain.Model("Cairn", {
     ResumeLimitedRun,
     JudgeRunOnQueued,
   ],
-  sagas: [LaunchThread, StartSubagent, SettleSubagent, JudgeRun],
+  sagas: [
+    LaunchThread,
+    StartSubagent,
+    SettleSubagent,
+    CorrectSettlement,
+    JudgeRun,
+  ],
 }) {}
 
 export const CairnHandlers = Layer.mergeAll(
@@ -268,6 +285,8 @@ export const CairnHandlers = Layer.mergeAll(
   StartSubagentOnLaunchLive,
   SettleSubagentLive,
   SettleSubagentOnRunSettledLive,
+  CorrectSettlementLive,
+  CorrectSettlementOnRunCorrectedLive,
   JudgeRunLive,
   JudgeRunOnQueuedLive,
   DeliverApprovalSignalLive,
@@ -305,6 +324,7 @@ export const CairnHandlers = Layer.mergeAll(
   ScheduledTasksViewLive,
   ChangedFilesViewLive,
   WorkflowRunsViewLive,
+  MachinesViewLive,
   EarlierThreadsQueryLive,
   EarlierThreadQueryLive
 );

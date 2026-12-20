@@ -33,6 +33,7 @@ import {
   bearer,
   eventually,
   FAUX_MODEL,
+  operationsOf,
   pairDevice,
   postJson,
   respond,
@@ -96,6 +97,7 @@ const bootTitledBrain = Effect.fnUntraced(function* (dataDir: string) {
     nodes: Context.get(context, WorkflowNodes),
     doneWhen: Context.get(context, DoneWhenRegistry),
     faux: Option.some(main),
+    ops: yield* operationsOf(context, scope),
     stop,
   };
 

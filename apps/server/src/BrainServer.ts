@@ -50,6 +50,8 @@ import type {
   ResolvedBrainConfig,
 } from "./config/BrainConfig.ts";
 import { HandAccess } from "./hand/HandAccess.ts";
+import { HandProbe } from "./hand/HandProbe.ts";
+import { HandRegistry } from "./hand/HandRegistry.ts";
 import { Hands } from "./hand/Hands.ts";
 import { seedBrain } from "./model/BootSeed.ts";
 import { DomainAccess, DomainModel } from "./model/DomainAccess.ts";
@@ -221,6 +223,8 @@ const foundationLayer = Layer.mergeAll(
   configured((config) => SignedTokens.layerAt(config.paths.signingKey)),
   HarnessAccess.layer,
   HandAccess.layer,
+  HandRegistry.layer,
+  HandProbe.layer,
   DoneWhenRegistry.layer,
   configured((config) =>
     CredentialVault.layerFile({ dataDir: config.dataDir })

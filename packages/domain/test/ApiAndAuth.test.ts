@@ -170,6 +170,7 @@ describe(AuthMiddleware, () => {
             Effect.flip(cairn.ShellSidebarView.get(BRAIN_KEY, asPeer)),
             Effect.flip(cairn.SettingsView.get(BRAIN_KEY, asPeer)),
             Effect.flip(cairn.UsagePageView.get(BRAIN_KEY, asPeer)),
+            Effect.flip(cairn.MachinesView.get(BRAIN_KEY, asPeer)),
             Effect.flip(cairn.GoalPanelView.get(T1, asPeer)),
             Effect.flip(cairn.WorkflowStepsView.get(T1, asPeer)),
             Effect.flip(cairn.EarlierThreadsQuery({ projectId: P1 }, asPeer)),
@@ -180,7 +181,7 @@ describe(AuthMiddleware, () => {
             refusals.map((refusal) =>
               refusal._tag === "Forbidden" ? refusal.reason : refusal._tag
             )
-          ).toStrictEqual(Array.from({ length: 7 }, () => "peer_scope"));
+          ).toStrictEqual(Array.from({ length: 8 }, () => "peer_scope"));
         })
       )
   );
@@ -325,6 +326,13 @@ describe("DomainEffectUI.make(CairnApi)", () => {
         "PairDevice",
         "TouchDevice",
         "LinkPeerBrain",
+        "SeedHand",
+        "RegisterHand",
+        "UpdateHand",
+        "RecordHandStatus",
+        "SetHandFolder",
+        "ClearHandFolder",
+        "RemoveHand",
         "LinkExecutor",
         "ConnectProvider",
         "BindProjectThread",
@@ -351,6 +359,7 @@ describe("DomainEffectUI.make(CairnApi)", () => {
       "UsagePageView",
       "SettingsView",
       "ScheduledTasksView",
+      "MachinesView",
       "EarlierThreadsQuery",
       "EarlierThreadQuery",
     ];

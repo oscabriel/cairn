@@ -4,6 +4,7 @@ import { Activity } from "effect/workflow";
 import type { WorkflowEngine } from "effect/workflow";
 
 import { Capacity, ReleaseSlot } from "../aggregates/Capacity.ts";
+import { Hand } from "../aggregates/Hand.ts";
 import {
   CountAutoWake,
   endsTurn,
@@ -26,10 +27,12 @@ import {
   RunOutcomeSummary,
 } from "../Ports.ts";
 import type { NoteDelivery } from "../Ports.ts";
+import { HandEnding, runOnHand } from "../RunOnHand.ts";
 import { skipBecause } from "../Skip.ts";
 import {
   DisplayText,
   DoneWhenCommand,
+  handFolderOf,
   OptionFromAbsentOrNull,
   PeerOrigin,
   RunFailureClass,
@@ -66,6 +69,7 @@ export const SettleSubagentInput = {
   doneWhen: OptionFromAbsentOrNull(DoneWhenCommand),
   requestId: RequestId,
   parentStop: OptionFromAbsentOrNull(ParentStop),
+  handEnding: OptionFromAbsentOrNull(HandEnding),
 };
 
 export type SettleSubagentPayload = Schema.Struct.Type<
@@ -81,7 +85,20 @@ export class SettleSubagent extends Domain.Saga(
   }
 ) {}
 
-export const childAllowsWake = (payload: SettleSubagentPayload): boolean =>
+export type SettledRun = Pick<
+  SettleSubagentPayload,
+  | "childThreadId"
+  | "runId"
+  | "lineage"
+  | "origin"
+  | "outcome"
+  | "errorClass"
+  | "parentStop"
+>;
+
+export const childAllowsWake = (
+  payload: Pick<SettledRun, "outcome" | "errorClass" | "parentStop">
+): boolean =>
   Option.isNone(payload.parentStop) &&
   !(
     payload.outcome === "failed" &&
@@ -104,6 +121,101 @@ export const parentAcceptsWake = (
       state.run.activity !== "stopped"
   );
 
+export interface SettlementDelivery extends NoteDelivery {
+  readonly note: Extract<NoteDelivery["note"], { readonly _tag: "Settlement" }>;
+}
+
+export const makeHandTitle = Effect.map(
+  Hand,
+  (machines) => (workspace: Workspace) =>
+    Option.match(handFolderOf(workspace), {
+      onNone: () => Effect.succeed({}),
+      onSome: ({ hand }) =>
+        Effect.map(machines.get(hand), (state) =>
+          state._tag === "Absent" ? {} : { handTitle: state.title }
+        ),
+    })
+);
+
+export const makeSettlementWake = Effect.gen(function* () {
+  const threads = yield* ThreadIndexView;
+  const parents = yield* Thread;
+
+  const decideWake = (payload: SettledRun) =>
+    Activity.make({
+      name: "decide-wake",
+      success: Schema.Boolean,
+      execute: Effect.gen(function* () {
+        if (Option.isSome(payload.parentStop)) {
+          return yield* Effect.logInfo("settlement wake withheld").pipe(
+            Effect.annotateLogs({
+              event: "subagent.wake_withheld",
+              threadId: payload.lineage.parentThreadId,
+              childThreadId: payload.childThreadId,
+              runId: payload.runId,
+              reason: "parent_stop",
+            }),
+            Effect.as(false)
+          );
+        }
+
+        if (!childAllowsWake(payload) || Option.isSome(payload.origin)) {
+          return childAllowsWake(payload);
+        }
+
+        const parent = yield* threads
+          .get(Thread.ref(payload.lineage.parentThreadId))
+          .pipe(Effect.orDie);
+
+        return parentAcceptsWake(parent);
+      }),
+    });
+
+  const countWake = (payload: SettledRun) =>
+    Activity.make({
+      name: "count-auto-wake",
+      success: Schema.Boolean,
+      execute: Effect.gen(function* () {
+        const at = yield* DateTime.now;
+
+        return yield* parents
+          .send(
+            new CountAutoWake({
+              threadId: payload.lineage.parentThreadId,
+              at,
+            })
+          )
+          .pipe(
+            Effect.as(true),
+            Effect.catchTags({
+              AutoWakeLimitReached: (limit) =>
+                Effect.logInfo("settlement wake paused").pipe(
+                  Effect.annotateLogs({
+                    event: "subagent.wake_paused",
+                    threadId: limit.threadId,
+                    childThreadId: payload.childThreadId,
+                    runId: payload.runId,
+                    wakes: limit.window.count,
+                  }),
+                  Effect.as(false)
+                ),
+              ThreadNotFound: () => Effect.succeed(false),
+            })
+          );
+      }),
+    });
+
+  return Effect.fn("SettlementWake.claim")(function* (payload: SettledRun) {
+    const wanted = yield* decideWake(payload);
+    const counted =
+      wanted && Option.isNone(payload.origin)
+        ? yield* countWake(payload)
+        : wanted;
+
+    return { wanted, counted };
+  });
+});
+
 export const SettleSubagentLive = SettleSubagent.toLayer(
   Effect.gen(function* () {
     const doneWhen = yield* DoneWhenPort;
@@ -111,8 +223,7 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
     const hands = yield* HandPort;
     const peers = yield* PeerDelegationPort;
     const capacity = yield* Capacity;
-    const threads = yield* ThreadIndexView;
-    const parents = yield* Thread;
+    const claimWake = yield* makeSettlementWake;
 
     const checkDoneWhen = (payload: SettleSubagentPayload) => {
       const { workspace } = payload;
@@ -145,69 +256,7 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
           ),
       });
 
-    const decideWake = (payload: SettleSubagentPayload) =>
-      Activity.make({
-        name: "decide-wake",
-        success: Schema.Boolean,
-        execute: Effect.gen(function* () {
-          if (Option.isSome(payload.parentStop)) {
-            return yield* Effect.logInfo("settlement wake withheld").pipe(
-              Effect.annotateLogs({
-                event: "subagent.wake_withheld",
-                threadId: payload.lineage.parentThreadId,
-                childThreadId: payload.childThreadId,
-                runId: payload.runId,
-                reason: "parent_stop",
-              }),
-              Effect.as(false)
-            );
-          }
-
-          if (!childAllowsWake(payload) || Option.isSome(payload.origin)) {
-            return childAllowsWake(payload);
-          }
-
-          const parent = yield* threads
-            .get(Thread.ref(payload.lineage.parentThreadId))
-            .pipe(Effect.orDie);
-
-          return parentAcceptsWake(parent);
-        }),
-      });
-
-    const countWake = (payload: SettleSubagentPayload) =>
-      Activity.make({
-        name: "count-auto-wake",
-        success: Schema.Boolean,
-        execute: Effect.gen(function* () {
-          const at = yield* DateTime.now;
-
-          return yield* parents
-            .send(
-              new CountAutoWake({
-                threadId: payload.lineage.parentThreadId,
-                at,
-              })
-            )
-            .pipe(
-              Effect.as(true),
-              Effect.catchTags({
-                AutoWakeLimitReached: (limit) =>
-                  Effect.logInfo("settlement wake paused").pipe(
-                    Effect.annotateLogs({
-                      event: "subagent.wake_paused",
-                      threadId: limit.threadId,
-                      childThreadId: payload.childThreadId,
-                      runId: payload.runId,
-                      wakes: limit.window.count,
-                    }),
-                    Effect.as(false)
-                  ),
-                ThreadNotFound: () => Effect.succeed(false),
-              })
-            );
-        }),
-      });
+    const titleHand = yield* makeHandTitle;
 
     const readOutcome = (payload: SettleSubagentPayload) =>
       Activity.make({
@@ -220,8 +269,8 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
       });
 
     const deliver = (
-      origin: PeerOrigin,
-      delivery: NoteDelivery
+      { origin, workspace }: SettleSubagentPayload,
+      delivery: SettlementDelivery
     ): Effect.Effect<
       void,
       HarnessFailed | PeerDelegationFailed,
@@ -240,7 +289,12 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
         : Activity.make({
             name: "deliver-note",
             error: HarnessFailed,
-            execute: harness.deliverNote(delivery),
+            execute: Effect.flatMap(titleHand(workspace), (titled) =>
+              harness.deliverNote({
+                ...delivery,
+                note: { ...delivery.note, ...titled },
+              })
+            ),
           });
 
     return Effect.fn("SettleSubagent.run")(function* (
@@ -248,14 +302,10 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
     ) {
       const check = yield* checkDoneWhen(payload);
       yield* releaseSlot(payload.childThreadId);
-      const wanted = yield* decideWake(payload);
-      const counted =
-        wanted && Option.isNone(payload.origin)
-          ? yield* countWake(payload)
-          : wanted;
+      const { wanted, counted } = yield* claimWake(payload);
       const outcome = yield* readOutcome(payload);
 
-      yield* deliver(payload.origin, {
+      yield* deliver(payload, {
         threadId: payload.lineage.parentThreadId,
         requestId: payload.requestId,
         note: {
@@ -277,6 +327,8 @@ export const SettleSubagentLive = SettleSubagent.toLayer(
           ),
           wakesPaused: wanted && !counted,
           parentStop: payload.parentStop,
+          handEnding: payload.handEnding,
+          corrects: Option.none(),
         },
         wake: counted,
       }).pipe(
@@ -327,6 +379,10 @@ export const SettleSubagentOnRunSettledLive =
             requestId: RequestId.make(`settle:${source.id}:${event.runId}`),
             parentStop:
               event.outcome === "stopped" ? parentStopOf(state) : Option.none(),
+            handEnding: Option.flatMap(
+              runOnHand(state.run),
+              ({ ending }) => ending
+            ),
           });
         }
       });

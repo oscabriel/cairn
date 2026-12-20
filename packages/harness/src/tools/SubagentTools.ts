@@ -15,6 +15,16 @@ import type {
   CannotSpawnReason,
 } from "@cairn/domain/aggregates/Thread";
 import { StopReason } from "@cairn/domain/aggregates/Thread";
+import {
+  HAND_UNSUPPORTED_TEXT,
+  HandReadiness,
+  handReadinessText,
+  HandUnsupported,
+  LOCATIONS_TEXT,
+  machineText,
+  shownHandTitle,
+  threadsText,
+} from "@cairn/domain/HandStatus";
 import { ApprovalId, BrainId, ThreadId } from "@cairn/domain/Ids";
 import {
   Divergence,
@@ -36,6 +46,7 @@ import {
   ReportArtifact,
   ReportDetails,
   ReportSummary,
+  SUBAGENT_LOCATIONS_TOOL,
   SUBAGENT_QUEUE_TOOL,
   SUBAGENT_REPLY_TOOL,
   SUBAGENT_SEND_TOOL,
@@ -48,6 +59,8 @@ import {
   sendOfDetails,
   spawnOfDetails,
   stopOfDetails,
+  SubagentLocationsDetails,
+  SubagentHandSide,
   SubagentQueueDetails,
   SubagentReplyDetails,
   SubagentSendDetails,
@@ -60,6 +73,8 @@ import {
 import type {
   AskParentStatus,
   AskUserStatus,
+  HandLocation,
+  SubagentStatusLine,
 } from "@cairn/domain/SubagentTools";
 import {
   ApprovalKind,
@@ -67,7 +82,6 @@ import {
   BriefText,
   DisplayText,
   DoneWhenCommand,
-  HandFolder,
   HandName,
   HandPath,
   ModelSpec,
@@ -85,6 +99,7 @@ import {
   Workspace,
 } from "@cairn/domain/Types";
 import type {
+  HandFolder,
   RichQuestion,
   ThreadRole,
   WorkspaceKind,
@@ -105,6 +120,7 @@ import {
 } from "@earendil-works/pi-durable";
 import {
   Context,
+  DateTime,
   Effect,
   Layer,
   Option,
@@ -114,6 +130,12 @@ import {
   SchemaTransformation,
 } from "effect";
 
+import {
+  handActivityText,
+  handStandingLines,
+  STAY_TEXT,
+} from "../hands/HandTexts.ts";
+import type { HandStanding } from "../hands/HandTexts.ts";
 import { durableRunner } from "../pi/Durable.ts";
 import type { DurableRunner } from "../pi/Durable.ts";
 import { readThreadBinding } from "../pi/ThreadDoc.ts";
@@ -226,6 +248,13 @@ export const SpawnBudget = Schema.Struct({
 
 export type SpawnBudget = typeof SpawnBudget.Type;
 
+export const HandPlace = Schema.Struct({
+  hand: HandName,
+  folder: Schema.Option(HandPath),
+});
+
+export type HandPlace = typeof HandPlace.Type;
+
 export const SpawnSubagentRequest = Schema.Struct({
   parentThreadId: ThreadId,
   childThreadId: ThreadId,
@@ -234,7 +263,7 @@ export const SpawnSubagentRequest = Schema.Struct({
   task: BriefText,
   model: Schema.Option(ModelSpec),
   workspace: SubagentWorkspaceChoice,
-  place: Schema.Option(HandFolder),
+  place: Schema.Option(HandPlace),
   mode: Schema.Option(PermissionMode),
   budget: Schema.Option(SpawnBudget),
   doneWhen: Schema.Option(DoneWhenCommand),
@@ -314,6 +343,7 @@ export const SubagentSummary = Schema.Struct({
   workspace: Workspace,
   questions: Schema.Array(PendingQuestion),
   approvalsWithUser: NonNegativeInt,
+  onHand: Schema.Option(SubagentHandSide),
 });
 
 export type SubagentSummary = typeof SubagentSummary.Type;
@@ -420,12 +450,13 @@ export class SubagentWorktreeUnavailable extends Schema.TaggedError<SubagentWork
   { parentThreadId: ThreadId, reason: WorktreeUnavailableReason }
 ) {}
 
-export const HandRefusal = Schema.Literals([
+export const HandRefusal = HandUnsupported.pick([
   "read_only",
   "done_when",
   "model",
   "worktree",
   "budget",
+  "output_schema",
 ]);
 
 export type HandRefusal = typeof HandRefusal.Type;
@@ -437,22 +468,88 @@ export class SubagentHandRefused extends Schema.TaggedError<SubagentHandRefused>
 
 export class SubagentHandUnknown extends Schema.TaggedError<SubagentHandUnknown>()(
   "SubagentHandUnknown",
-  { hand: HandName, known: Schema.Array(HandName) }
+  {
+    hand: HandName,
+    known: Schema.Array(Schema.Struct({ name: HandName, title: Title })),
+  }
 ) {}
+
+export class SubagentHandFolderUnset extends Schema.TaggedError<SubagentHandFolderUnset>()(
+  "SubagentHandFolderUnset",
+  { hand: HandName, title: Title, project: Schema.Option(Title) }
+) {}
+
+export class SubagentHandNotReady extends Schema.TaggedError<SubagentHandNotReady>()(
+  "SubagentHandNotReady",
+  {
+    hand: HandName,
+    title: Title,
+    readiness: HandReadiness,
+    detail: Schema.Option(DisplayText),
+  }
+) {}
+
+export const HandFolderProblem = Schema.Literals([
+  "missing",
+  "not_a_directory",
+  "unknown",
+]);
+
+export type HandFolderProblem = typeof HandFolderProblem.Type;
+
+export class SubagentHandFolderBad extends Schema.TaggedError<SubagentHandFolderBad>()(
+  "SubagentHandFolderBad",
+  {
+    hand: HandName,
+    title: Title,
+    folder: HandPath,
+    registered: Schema.Boolean,
+    problem: HandFolderProblem,
+  }
+) {}
+
+export class SubagentHandFolderBusy extends Schema.TaggedError<SubagentHandFolderBusy>()(
+  "SubagentHandFolderBusy",
+  {
+    hand: HandName,
+    title: Title,
+    folder: HandPath,
+    titles: Schema.Array(Schema.Option(Title)),
+  }
+) {}
+
+export const HandSpawnRefused = Schema.Union([
+  SubagentHandRefused,
+  SubagentHandUnknown,
+  SubagentHandFolderUnset,
+  SubagentHandNotReady,
+  SubagentHandFolderBad,
+  SubagentHandFolderBusy,
+]);
+
+export type HandSpawnRefused = typeof HandSpawnRefused.Type;
 
 export const HandSendRefusal = Schema.Literals([
   "working",
+  "stopping",
   "fresh_context",
   "model",
   "output_schema",
   "read_only",
+  "removed",
 ]);
 
 export type HandSendRefusal = typeof HandSendRefusal.Type;
 
 export class SubagentOnHand extends Schema.TaggedError<SubagentOnHand>()(
   "SubagentOnHand",
-  { threadId: ThreadId, hand: HandName, reason: HandSendRefusal }
+  {
+    threadId: ThreadId,
+    subagent: Schema.Option(Title),
+    hand: HandName,
+    title: Schema.Option(Title),
+    reason: HandSendRefusal,
+  }
 ) {}
 
 export class SubagentNotFound extends Schema.TaggedError<SubagentNotFound>()(
@@ -520,6 +617,7 @@ export const SubagentOperation = Schema.Literals([
   "reply",
   "ask_parent",
   "list_models",
+  "list_locations",
   "queue",
 ]);
 
@@ -550,6 +648,10 @@ export type SpawnSubagentError =
   | SubagentWorktreeUnavailable
   | SubagentHandRefused
   | SubagentHandUnknown
+  | SubagentHandFolderUnset
+  | SubagentHandNotReady
+  | SubagentHandFolderBad
+  | SubagentHandFolderBusy
   | SubagentsUnavailable;
 
 export type SendToSubagentError =
@@ -623,6 +725,9 @@ export class SubagentOperations extends Context.Service<
     listModels(
       callerThreadId: ThreadId
     ): Effect.Effect<ModelListing, SubagentsUnavailable>;
+    listLocations(
+      callerThreadId: ThreadId
+    ): Effect.Effect<SubagentLocationsDetails, SubagentsUnavailable>;
     queue(
       request: QueueSubagentRequest
     ): Effect.Effect<SubagentQueueResult, QueueSubagentError>;
@@ -750,6 +855,8 @@ export const ModelsArgs = Schema.Struct({
 
 export type ModelsArgs = typeof ModelsArgs.Type;
 
+export const LocationsArgs = Schema.Struct({});
+
 export const SpawnArgs = Schema.Struct({
   title: trimmed(
     Title,
@@ -774,13 +881,13 @@ export const SpawnArgs = Schema.Struct({
   hand: Schema.optionalKey(
     HandName.annotate({
       description:
-        "Optional. The name of a hand, another of the user's machines, to do the work there instead of on this brain, when the work needs that machine. Name one only when the user or the project's instructions name it. It needs hand_folder.",
+        "Optional. The name of a hand, another of the user's machines, to do the work there instead of on this brain. Pass one only when the user or the project's instructions name a machine, such as \"on my Mac\": call subagent_locations and pass the name it lists for that machine. If the work cannot run there, tell the user; never move it to another machine on your own.",
     })
   ),
   hand_folder: Schema.optionalKey(
     HandPath.annotate({
       description:
-        "With hand: the absolute path of the folder on that machine to work in. It must exist there, and one run works in it at a time.",
+        "Only with hand. Omit it to work in the folder registered for this project on that machine. Pass the absolute path of another folder there only when the user gave one; it must exist, and one run works in it at a time.",
     })
   ),
   mode: Schema.optionalKey(
@@ -989,7 +1096,10 @@ export const MODELS_DESCRIPTION =
   "List the models a subagent can run on now, as exact specs to pass as model to subagent_spawn, with favorites marked and this thread's own model named: at most eight a provider besides favorites, this thread's model and the last used one, so pass filter to find any other. It also names the providers that cannot run a subagent now, and why. Call it when the user names a model or a family of models, and pass the spec it lists exactly. If nothing matches, tell the user; never substitute another model.";
 
 export const SPAWN_DESCRIPTION =
-  "Start a subagent: a separate thread, with its own conversation and the same coding tools, that does the work in task and reports back. It returns as soon as the subagent is starting, with its thread id, and does not wait for the work. Tell the user what you started, then end your turn: Cairn wakes this thread with a settlement note when the subagent finishes. Do not poll with subagent_status. Pass output_schema when you need a value of a fixed shape back: the subagent returns it with submit_result, and the settlement note carries the JSON. With hand and hand_folder the work runs on another of the user's machines, by the Codex agent logged in there, in that folder and not in the project's: name in the task everything it needs, as it sees nothing of this brain. The user answers what it asks to run. Its note carries its last message and the diff of that folder, and says so when Cairn cannot know how the run ended. Then model, workspace, done_when, budgets, output_schema and mode \"read-only\" do not apply and are refused.";
+  'Start a subagent: a separate thread, with its own conversation and the same coding tools, that does the work in task and reports back. It returns as soon as the subagent is starting, with its thread id, and does not wait for the work. Tell the user what you started, then end your turn: Cairn wakes this thread with a settlement note when the subagent finishes. Do not poll with subagent_status. Pass output_schema when you need a value of a fixed shape back: the subagent returns it with submit_result, and the settlement note carries the JSON. When the user names a machine, such as "on my Mac", call subagent_locations and pass that machine\'s name as hand: the work then runs there, by the Codex agent logged in on it, in the folder registered for this project there unless you pass hand_folder. That folder is a separate checkout from this brain\'s, and Cairn syncs nothing between them: name in the task everything it needs, as it sees nothing of this brain. Never move work to another machine, or back to this brain, unless the user says so. The user answers what it asks to run. Its note carries its last message and the diff of that folder, and says so when Cairn cannot know how the run ended. Then model, workspace, done_when, budgets, output_schema and mode "read-only" do not apply and are refused.';
+
+export const LOCATIONS_DESCRIPTION =
+  "List where a subagent can run: this brain with the project's folder here, and each of the user's other machines, the hands, with its name, the folder registered for this project there, whether it can be used now and what does not work there. Call it when the user names a machine or asks where work can run, and pass the hand's name as hand to subagent_spawn. It only reads. The user adds machines and folders in Settings under Machines; you cannot.";
 
 export const SEND_DESCRIPTION =
   'Send a follow-up message to one of this thread\'s subagents, which keeps its whole conversation unless fresh_context is true: a correction, more detail or a next step. Pass mode "restart" to stop its current work and start it on this message, and model to switch it to another model first. A subagent waiting on its own question takes no message: answer it with subagent_reply. Its next result arrives as a settlement note, like its first; end your turn after sending. Pass output_schema to ask the run this message starts for a typed result, which a working subagent takes only with mode "restart"; without it, a new run owes none and a working one keeps what it owes. A subagent on a hand takes a message only between runs, or with mode "restart", which first waits for that machine to confirm the stop; the message starts a new run there that goes on from its earlier conversation.';
@@ -1024,6 +1134,7 @@ const encodeAskUser = toJsonValue(AskUserDetails);
 const encodeReport = toJsonValue(ReportDetails);
 const encodeSubmitResult = toJsonValue(SubmitResultDetails);
 const encodeModels = toJsonValue(ModelsDetails);
+const encodeLocations = toJsonValue(SubagentLocationsDetails);
 const encodeQueueAnswer = toJsonValue(QueueAnswer);
 const encodeQueueDetails = toJsonValue(SubagentQueueDetails);
 
@@ -1116,24 +1227,24 @@ const keyOf = async (
 
 const placeOfArgs = (
   args: SpawnArgs
-): Result.Result<Option.Option<HandFolder>, string> => {
+): Result.Result<Option.Option<HandPlace>, string> => {
   const { hand, hand_folder: folder } = args;
 
-  if (hand === undefined && folder === undefined) {
-    return Result.succeed(Option.none());
-  }
-
-  if (hand === undefined || folder === undefined) {
-    return Result.fail(
-      "hand and hand_folder go together, and only one was passed, so no subagent was started. Pass both, or neither to work on this brain."
-    );
+  if (hand === undefined) {
+    return folder === undefined
+      ? Result.succeed(Option.none())
+      : Result.fail(
+          refusedHere(
+            "hand_folder names a folder on a hand, and no hand was passed, so no subagent was started. Pass the hand's name as hand. Omit hand_folder only for work that was meant for this brain."
+          )
+        );
   }
 
   return args.output_schema === undefined
-    ? Result.succeed(Option.some({ _tag: "HandFolder", hand, folder }))
-    : Result.fail(
-        "A hand's agent has no submit_result, so no subagent was started. Omit output_schema, and ask for the answer in its last message."
-      );
+    ? Result.succeed(
+        Option.some({ hand, folder: Option.fromUndefinedOr(folder) })
+      )
+    : Result.fail(refusedHere(HAND_REFUSED_TEXT.output_schema));
 };
 
 export const childThreadIdOf = (key: string): ThreadId =>
@@ -1156,7 +1267,18 @@ const WORKSPACE_WORDS: Readonly<Record<WorkspaceKind, string>> = {
 };
 
 export const placeText = (place: HandFolder): string =>
-  `${place.folder} on the hand ${place.hand}`;
+  `${place.folder} on ${place.hand}`;
+
+const handText = ({
+  hand,
+  title,
+}: {
+  readonly hand: HandName;
+  readonly title: Title;
+}): string => machineText(hand, Option.some(title));
+
+const sidePlaceText = ({ hand, title, folder }: SubagentHandSide): string =>
+  `${folder} on ${machineText(hand, title)}`;
 
 const workspaceText = (workspace: Workspace): string => {
   switch (workspace._tag) {
@@ -1223,36 +1345,190 @@ const READ_ONLY_SPAWN_TEXT: Readonly<Record<ReadOnlySpawnReason, string>> = {
 
 const HAND_REFUSED_TEXT: Readonly<Record<HandRefusal, string>> = {
   read_only:
-    "A read-only thread is not supported on a hand yet. No subagent was started; pass a wider mode if this thread has one, or leave out hand.",
+    "A read-only thread is not supported on a hand yet. No subagent was started; pass a wider mode if this thread has one, or ask the user.",
   done_when:
     "done_when runs on this brain, and the work is in a folder on the hand, so no subagent was started. Omit done_when, and ask in the task for the check and its output.",
   model:
     "The hand's agent runs on the model set up there, so no subagent was started. Omit model.",
   worktree:
-    'The hand works in the folder hand_folder names, so no subagent was started. Omit workspace, or pass "project".',
+    'A hand works in one folder there and makes no worktrees, so no subagent was started. Omit workspace, or pass "project".',
   budget:
     "Cairn cannot hold a hand's agent to a budget, so no subagent was started. Omit max_usd and max_tokens.",
+  output_schema:
+    "A hand's agent has no submit_result, so no subagent was started. Omit output_schema, and ask for the answer in its last message.",
 };
 
+const refusedHere = (...facts: ReadonlyArray<string>): string =>
+  [...facts, STAY_TEXT].join(" ");
+
+const titledText = (name: string, shown: string): string =>
+  shown === "" || shown === name ? "" : `, titled ${json(shown)}`;
+
 const handUnknownText = (error: SubagentHandUnknown): string =>
-  error.known.length === 0
-    ? `This brain has no hands set up, so ${json(error.hand)} names none and no subagent was started. Tell the user.`
-    : `No hand is named ${json(error.hand)}, so no subagent was started. This brain's hands: ${error.known.join(", ")}.`;
+  refusedHere(
+    `No hand is named ${json(error.hand)}, so no subagent was started.`,
+    error.known.length === 0
+      ? "This brain has no hands. Tell the user they can add the machine in Settings under Machines."
+      : `The hands registered: ${error.known.map(({ name, title }) => `${json(name)}${titledText(name, shownHandTitle(title))}`).join("; ")}. If one of them is the machine the user means, pass its name; otherwise tell the user they can add the machine in Settings under Machines.`
+  );
+
+const handFolderUnsetText = (error: SubagentHandFolderUnset): string =>
+  refusedHere(
+    Option.match(error.project, {
+      onNone: () =>
+        `This thread has no project, so no folder is registered for it on ${handText(error)}, and no subagent was started. Pass hand_folder if the user gave you a path there; otherwise ask the user for one.`,
+      onSome: (project) =>
+        `The project ${json(project)} has no folder registered on ${handText(error)}, so no subagent was started. Ask the user to add it in Settings under Machines, or pass hand_folder if the user gave you a path there.`,
+    })
+  );
+
+const NEXT_STEP_TEXT: Readonly<
+  Record<Extract<HandReadiness, { _tag: "Unavailable" }>["reason"], string>
+> = {
+  unreachable:
+    "Tell the user to wake the machine or bring it online, then try again when they say so.",
+  untrusted:
+    "Tell the user to set up SSH trust on this brain's host; Cairn does not change it.",
+  runtime_missing:
+    "Tell the user to install it or correct its path in Settings under Machines.",
+  agent_missing:
+    "Tell the user to install it or correct its path in Settings under Machines.",
+  agent_signed_out: "Tell the user to sign Codex in on that machine.",
+};
+
+const handNotReadyText = (error: SubagentHandNotReady): string =>
+  refusedHere(
+    `Cairn checked ${handText(error)} just now, and it is ${handReadinessText(error.readiness)}. No subagent was started.`,
+    ...Option.toArray(
+      Option.map(error.detail, (detail) => `The check said: ${json(detail)}.`)
+    ),
+    error.readiness._tag === "Unavailable"
+      ? NEXT_STEP_TEXT[error.readiness.reason]
+      : "Try once more; if it fails again, tell the user."
+  );
+
+const FOLDER_PROBLEM_TEXT: Readonly<Record<HandFolderProblem, string>> = {
+  missing: "does not exist there",
+  not_a_directory: "is not a folder there",
+  unknown: "could not be checked",
+};
+
+const handFolderBadText = (error: SubagentHandFolderBad): string =>
+  refusedHere(
+    `The folder ${json(error.folder)} on ${handText(error)} ${FOLDER_PROBLEM_TEXT[error.problem]}, so no subagent was started.`,
+    error.registered
+      ? "It is the folder registered for this project. Tell the user to correct it in Settings under Machines."
+      : "Check the path with the user, or omit hand_folder to use the folder registered for this project."
+  );
+
+const handFolderBusyText = (error: SubagentHandFolderBusy): string =>
+  refusedHere(
+    `Work is starting or going on already in ${json(error.folder)} on ${handText(error)}, in ${threadsText(error.titles)}, and a hand runs one at a time in a folder, so no subagent was started.`,
+    "Start this one there once that work has settled, or pass hand_folder if the user gave you another folder there."
+  );
+
+export const handSpawnRefusedText = (error: HandSpawnRefused): string => {
+  switch (error._tag) {
+    case "SubagentHandRefused": {
+      return refusedHere(HAND_REFUSED_TEXT[error.reason]);
+    }
+    case "SubagentHandUnknown": {
+      return handUnknownText(error);
+    }
+    case "SubagentHandFolderUnset": {
+      return handFolderUnsetText(error);
+    }
+    case "SubagentHandNotReady": {
+      return handNotReadyText(error);
+    }
+    case "SubagentHandFolderBad": {
+      return handFolderBadText(error);
+    }
+    case "SubagentHandFolderBusy": {
+      return handFolderBusyText(error);
+    }
+    default: {
+      return error satisfies never;
+    }
+  }
+};
+
+const refuseHandSpawn = (error: HandSpawnRefused) =>
+  refuse(handSpawnRefusedText(error));
+
+const folderText = ({ folder }: HandLocation): string =>
+  Option.match(folder, {
+    onNone: () =>
+      "no folder is registered for this project there, so ask the user to add it in Settings under Machines, or pass hand_folder if the user gave you a path",
+    onSome: (found) =>
+      [
+        `this project's folder there is ${found.folder}`,
+        found.isGit
+          ? Option.match(found.branch, {
+              onNone: () => " (a git checkout)",
+              onSome: (branch) =>
+                ` (a git checkout, on ${branch} when it was registered)`,
+            })
+          : " (not a git checkout)",
+      ].join(""),
+  });
+
+const locationText = (location: HandLocation): string => {
+  const { status, readiness } = location;
+
+  return [
+    `- ${handText({ hand: location.name, title: location.title })}, hand ${json(location.name)}: ${folderText(location)}.`,
+    `It is ${handReadinessText(readiness)}.`,
+    ...Option.toArray(
+      Option.map(status.detail, (detail) => `The check said: ${json(detail)}.`)
+    ),
+    `Reach: ${status.reach}. Codex: ${[status.agent.state.replace("_", " "), ...Option.toArray(status.agent.version)].join(", ")}.`,
+    Option.match(status.checkedAt, {
+      onNone: () => "Never checked.",
+      onSome: (at) => `Checked ${DateTime.formatIso(at)}.`,
+    }),
+  ].join(" ");
+};
+
+export const locationsText = ({
+  here,
+  hands,
+}: SubagentLocationsDetails): string =>
+  [
+    `- This brain${Option.match(here.name, { onNone: () => "", onSome: (name) => `, ${json(name)}` })}: ${Option.match(here.root, { onNone: () => "this thread has no project folder, so a subagent here works in a scratch folder", onSome: (root) => `the project's folder is ${root}` })}. Omit hand to run here.`,
+    ...hands.map(locationText),
+    "",
+    ...(hands.length === 0
+      ? [
+          "No other machine is registered. The user can add one in Settings under Machines.",
+        ]
+      : [
+          `Not supported on a hand yet: ${HAND_UNSUPPORTED_TEXT.join(", ")}.`,
+          LOCATIONS_TEXT,
+          `To run on a hand, pass its name as hand to subagent_spawn. ${STAY_TEXT}`,
+        ]),
+  ].join("\n");
 
 const HAND_SEND_TEXT: Readonly<Record<HandSendRefusal, string>> = {
   working:
     'is working, and its agent takes no message during a run. Send again once it settles, or with mode "restart" to stop its current work first.',
+  stopping:
+    "was asked to stop, and its machine has not confirmed that yet, so its agent may still be working. Send again once it settles.",
   fresh_context:
-    "keeps one conversation on its hand. Omit fresh_context, or start a new subagent.",
+    "keeps one conversation on its hand. Omit fresh_context, or start a new subagent on the same hand.",
   model: "runs on the model set up on its hand. Omit model.",
   output_schema:
     "has no submit_result on its hand. Omit output_schema, and ask for the answer in its last message.",
   read_only:
     "is read only now, which is not supported on a hand yet, so no run starts there. Ask the user to widen its mode.",
+  removed:
+    "works on a machine that was removed from this brain, so no run can start there. Tell the user: they can register that machine again under the same name in Settings under Machines.",
 };
 
 export const onHandText = (error: SubagentOnHand): string =>
-  `Nothing was sent: subagent ${error.threadId}, on the hand ${error.hand}, ${HAND_SEND_TEXT[error.reason]}`;
+  refusedHere(
+    `Nothing was sent: ${Option.match(error.subagent, { onNone: () => "the subagent", onSome: (title) => `subagent ${json(title)}` })}, on ${machineText(error.hand, error.title)}, ${HAND_SEND_TEXT[error.reason]}`
+  );
 
 export const readOnlyCallerText = (
   error: ReadOnlyCallerRefused,
@@ -1269,6 +1545,7 @@ const OPERATION_WORDS: Readonly<Record<SubagentOperation, string>> = {
   reply: "deliver the answer",
   ask_parent: "pass your question on",
   list_models: "list the models",
+  list_locations: "list where subagents can run",
   queue: "reach the subagent's queue",
 };
 
@@ -1284,13 +1561,23 @@ const notYoursText = (threadId: ThreadId): string =>
 const capacityText = (error: CapacityFull, what: string): string =>
   `All ${String(error.maxSlots)} subagent slots are in use, so ${what}. Wait for a settlement, or stop a subagent with subagent_stop, then try again.`;
 
+const spawnPlaceText = (
+  place: HandFolder,
+  title: Option.Option<Title>
+): string => `${place.folder} on ${machineText(place.hand, title)}`;
+
 export const spawnText = (details: SubagentSpawnDetails): string =>
   [
     details.status === "already_started"
       ? `Subagent ${nameOf(details.childThreadId, Option.some(details.title))} was already started by this call`
       : `Started subagent ${nameOf(details.childThreadId, Option.some(details.title))}`,
     ...Option.toArray(Option.map(details.model, (model) => ` on ${model}`)),
-    ` in ${Option.match(details.place, { onNone: () => WORKSPACE_WORDS[details.workspaceKind], onSome: placeText })}, in mode ${details.mode}.`,
+    ` in ${Option.match(details.place, { onNone: () => WORKSPACE_WORDS[details.workspaceKind], onSome: (place) => spawnPlaceText(place, details.handTitle) })}, in mode ${details.mode}.`,
+    ...(Option.isSome(details.place)
+      ? [
+          " That folder is a separate checkout from this brain's, and Cairn does not sync them.",
+        ]
+      : []),
     " It reports back with a settlement note when it finishes. Tell the user what you started, then end your turn; do not poll with subagent_status.",
     ` ${citeText(details.childThreadId, Option.some(details.title))}`,
   ].join("");
@@ -1310,7 +1597,13 @@ const sendSetupText = (details: SubagentSendDetails): string =>
   ].join("");
 
 export const sendText = (details: SubagentSendDetails): string =>
-  `Sent to subagent ${nameOf(details.childThreadId, details.title)}${sendSetupText(details)}; ${SEND_WORDS[details.delivery]}. Its next result arrives as a settlement note. ${citeText(details.childThreadId, details.title)}`;
+  `Sent to subagent ${nameOf(details.childThreadId, details.title)}${sendSetupText(details)}${Option.match(details.onHand, { onNone: () => "", onSome: (side) => `, in ${sidePlaceText(side)}` })}; ${SEND_WORDS[details.delivery]}.${standingLines(
+    details.onHand
+  )
+    .map((line) => ` ${line}`)
+    .join(
+      ""
+    )} Its next result arrives as a settlement note. ${citeText(details.childThreadId, details.title)}`;
 
 export const awaitsAnswerText = (error: SubagentAwaitsAnswer): string =>
   [
@@ -1343,16 +1636,46 @@ export const sendLevelText = (error: SubagentLevelUnsupported): string =>
 export const sendModelText = (model: ModelSpec, reason: string): string =>
   `Model ${model} cannot run this subagent now: ${reason}. Nothing was sent and its model was not changed. Call models for the specs available, and tell the user if the one they asked for is not there; never substitute another.`;
 
+const stopPlaceText = (details: SubagentStopDetails): string =>
+  Option.match(details.onHand, {
+    onNone: () => "",
+    onSome: (side) => `, in ${sidePlaceText(side)},`,
+  });
+
+const stoppingText = (details: SubagentStopDetails, hand: HandName): string =>
+  machineText(
+    hand,
+    Option.flatMap(details.onHand, ({ title }) => title)
+  );
+
+const stopStandingText = (details: SubagentStopDetails): string =>
+  standingLines(details.onHand)
+    .map((line) => ` ${line}`)
+    .join("");
+
+const alreadyAskedText = (details: SubagentStopDetails): string =>
+  Option.match(details.hand, {
+    onNone: () =>
+      `A stop was already requested for subagent ${nameOf(details.childThreadId, details.title)}, and it has not stopped yet, so it was not asked again. It settles as stopped, and its settlement note reaches this thread.`,
+    onSome: (hand) =>
+      `A stop was already requested for subagent ${nameOf(details.childThreadId, details.title)}${stopPlaceText(details)} and is not confirmed yet, so ${stoppingText(details, hand)} was not asked again. It settles as stopped only once that machine confirms it; if it cannot be reached, its outcome is recorded as unknown.${stopStandingText(details)}`,
+  });
+
+const askedToStopText = (details: SubagentStopDetails): string =>
+  details.alreadyAsked
+    ? alreadyAskedText(details)
+    : Option.match(details.hand, {
+        onNone: () =>
+          `Stopping subagent ${nameOf(details.childThreadId, details.title)}. It settles as stopped, and its settlement note reaches this thread without waking it.`,
+        onSome: (hand) =>
+          `Asked ${stoppingText(details, hand)} to stop subagent ${nameOf(details.childThreadId, details.title)}${stopPlaceText(details)} and the stop is not confirmed yet. It settles as stopped only once that machine confirms it; if it cannot be reached, its outcome is recorded as unknown.${stopStandingText(details)}`,
+      });
+
 export const stopText = (details: SubagentStopDetails): string =>
   `${
     details.alreadyStopped
-      ? `Subagent ${nameOf(details.childThreadId, details.title)} was not running, so there was nothing to stop.`
-      : Option.match(details.hand, {
-          onNone: () =>
-            `Stopping subagent ${nameOf(details.childThreadId, details.title)}. It settles as stopped, and its settlement note reaches this thread without waking it.`,
-          onSome: (hand) =>
-            `Asked the hand ${hand} to stop subagent ${nameOf(details.childThreadId, details.title)}. It settles as stopped only once ${hand} confirms that; if ${hand} cannot be reached, it settles as failed with its outcome unknown.`,
-        })
+      ? `Subagent ${nameOf(details.childThreadId, details.title)}${stopPlaceText(details)} was not running, so there was nothing to stop.${stopStandingText(details)}`
+      : askedToStopText(details)
   } ${citeText(details.childThreadId, details.title)}`;
 
 export const replyText = (details: SubagentReplyDetails): string =>
@@ -1366,13 +1689,57 @@ const ACTIVITY_WORDS: Readonly<Record<RunActivity, string>> = {
   stopped: "stopped",
 };
 
-const activityOf = (summary: SubagentSummary): string =>
-  summary.stopRequested && summary.activity === "working"
-    ? "stopping"
-    : `${ACTIVITY_WORDS[summary.activity]}${summary.archived ? ", archived" : ""}`;
+const standingOf = (side: SubagentHandSide): Option.Option<HandStanding> =>
+  Option.map(side.standing, (onHand) => ({
+    activity: side.activity,
+    errorClass: side.errorClass,
+    title: side.title,
+    onHand,
+  }));
+
+const standingLines = (
+  side: Option.Option<SubagentHandSide>
+): ReadonlyArray<string> =>
+  Option.match(Option.flatMap(side, standingOf), {
+    onNone: () => [],
+    onSome: handStandingLines,
+  });
+
+const activityOf = (summary: SubagentSummary): string => {
+  const there = Option.flatMap(
+    Option.flatMap(summary.onHand, standingOf),
+    handActivityText
+  );
+
+  if (
+    Option.isNone(there) &&
+    summary.stopRequested &&
+    summary.activity === "working"
+  ) {
+    return "stopping";
+  }
+
+  return `${Option.getOrElse(there, () => ACTIVITY_WORDS[summary.activity])}${summary.archived ? ", archived" : ""}`;
+};
+
+const summaryPlaceText = (summary: SubagentSummary): string =>
+  Option.match(summary.onHand, {
+    onNone: () => workspaceText(summary.workspace),
+    onSome: sidePlaceText,
+  });
 
 const isActive = (summary: SubagentSummary): boolean =>
   summary.activity === "working" || summary.activity === "preparing";
+
+const statusLineOf = ({
+  threadId,
+  title,
+  onHand,
+}: SubagentSummary): SubagentStatusLine => ({
+  childThreadId: threadId,
+  title,
+  onHand,
+});
 
 const questionLines = (summary: SubagentSummary): ReadonlyArray<string> =>
   summary.questions.map(
@@ -1380,9 +1747,20 @@ const questionLines = (summary: SubagentSummary): ReadonlyArray<string> =>
       `  Question waiting for your answer (approval_id ${question.approvalId}): ${question.question}`
   );
 
+const modelText = (summary: SubagentSummary): string =>
+  Option.match(summary.onHand, {
+    onNone: () =>
+      `model ${Option.getOrElse(summary.model, () => "not chosen yet")}`,
+    onSome: ({ model }) =>
+      model === undefined
+        ? "its model is chosen by that machine's own Codex"
+        : `model ${model}, chosen by that machine's own Codex`,
+  });
+
 const summaryLines = (summary: SubagentSummary): ReadonlyArray<string> => [
-  `- ${nameOf(summary.threadId, summary.title)}: ${activityOf(summary)}; model ${Option.getOrElse(summary.model, () => "not chosen yet")}; ${workspaceText(summary.workspace)}.`,
+  `- ${nameOf(summary.threadId, summary.title)}: ${activityOf(summary)}; ${modelText(summary)}; ${summaryPlaceText(summary)}.`,
   `  Link: ${threadLinkOf(summary.threadId, summary.title)}`,
+  ...standingLines(summary.onHand).map((line) => `  ${line}`),
   ...questionLines(summary),
   ...(summary.approvalsWithUser > 0
     ? [
@@ -1753,6 +2131,28 @@ export class SubagentTools extends Context.Service<
         },
       });
 
+      const locations = delegating({
+        name: SUBAGENT_LOCATIONS_TOOL,
+        description: LOCATIONS_DESCRIPTION,
+        parameters: LocationsArgs,
+        run: async (_args, caller, _api, context) => {
+          const listed = await attempt(
+            runner,
+            operations.listLocations(caller.threadId).pipe(
+              Effect.map((found) =>
+                answered(said(locationsText(found), encodeLocations(found)))
+              ),
+              Effect.catchTags({
+                SubagentsUnavailable: (error) => refuse(unavailableText(error)),
+              })
+            ),
+            context
+          );
+
+          return resultOf(listed);
+        },
+      });
+
       const spawn = delegating({
         name: SUBAGENT_SPAWN_TOOL,
         description: SPAWN_DESCRIPTION,
@@ -1865,10 +2265,12 @@ export class SubagentTools extends Context.Service<
                     refuse(WORKTREE_TEXT[error.reason]),
                   InvalidReadOnlySpawn: (error) =>
                     refuse(READ_ONLY_SPAWN_TEXT[error.reason]),
-                  SubagentHandRefused: (error) =>
-                    refuse(HAND_REFUSED_TEXT[error.reason]),
-                  SubagentHandUnknown: (error) =>
-                    refuse(handUnknownText(error)),
+                  SubagentHandRefused: refuseHandSpawn,
+                  SubagentHandUnknown: refuseHandSpawn,
+                  SubagentHandFolderUnset: refuseHandSpawn,
+                  SubagentHandNotReady: refuseHandSpawn,
+                  SubagentHandFolderBad: refuseHandSpawn,
+                  SubagentHandFolderBusy: refuseHandSpawn,
                   SubagentsUnavailable: (error) =>
                     refuse(unavailableText(error)),
                 })
@@ -1945,7 +2347,7 @@ export class SubagentTools extends Context.Service<
                     refuse(notYoursText(error.threadId)),
                   SubagentArchived: (error) =>
                     refuse(
-                      `Subagent ${error.threadId} is archived and takes no more messages. Start a new subagent instead.`
+                      `Subagent ${error.threadId} is archived and takes no more messages. Start a new subagent in the same place instead.`
                     ),
                   SubagentAwaitsAnswer: (error) =>
                     refuse(awaitsAnswerText(error)),
@@ -2016,6 +2418,7 @@ export class SubagentTools extends Context.Service<
                         childThreadId: Option.none(),
                         count: subagents.length,
                         activeCount: subagents.filter(isActive).length,
+                        children: subagents.map(statusLineOf),
                       })
                     )
                   )
@@ -2050,6 +2453,7 @@ export class SubagentTools extends Context.Service<
                         childThreadId: Option.some(childThreadId),
                         count: 1,
                         activeCount: isActive(inspection.subagent) ? 1 : 0,
+                        children: [statusLineOf(inspection.subagent)],
                       })
                     )
                   )
@@ -2533,6 +2937,7 @@ export class SubagentTools extends Context.Service<
           hooks: [resultHooks],
           tools: [
             models,
+            locations,
             spawn,
             send,
             status,

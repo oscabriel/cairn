@@ -10,6 +10,12 @@ import {
   ThreadExists,
   ThreadNotFound,
 } from "@cairn/domain/aggregates/Thread";
+import {
+  HAND_UNSUPPORTED_TEXT,
+  handReadinessOf,
+  LOCATIONS_TEXT,
+  UNCHECKED_HAND,
+} from "@cairn/domain/HandStatus";
 import { ApprovalId, BrainId, ThreadId } from "@cairn/domain/Ids";
 import { PROPOSE_PLAN_TOOL } from "@cairn/domain/PlanTools";
 import { RequestId } from "@cairn/domain/Ports";
@@ -18,6 +24,7 @@ import {
   ASK_PARENT_TOOL,
   askParentOfDetails,
   GOAL_TOOLS,
+  locationsOfDetails,
   MODELS_TOOL,
   modelsOfDetails,
   REPORT_TOOL,
@@ -28,6 +35,7 @@ import {
   spawnOfDetails,
   statusOfDetails,
   stopOfDetails,
+  SUBAGENT_LOCATIONS_TOOL,
   SUBAGENT_REPLY_TOOL,
   SUBAGENT_SEND_TOOL,
   SUBAGENT_SPAWN_TOOL,
@@ -40,7 +48,7 @@ import type {
   SubagentSpawnDetails,
   SubagentStopDetails,
 } from "@cairn/domain/SubagentTools";
-import { ModelSpec } from "@cairn/domain/Types";
+import { HandName, HandPath, ModelSpec, Title } from "@cairn/domain/Types";
 import type { ThreadRole } from "@cairn/domain/Types";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -72,6 +80,7 @@ import type {
 import { assert, describe, it } from "@effect/vitest";
 import { Context, Effect, Layer, Option, Ref } from "effect";
 
+import { STAY_TEXT } from "../src/hands/HandTexts.ts";
 import { ThreadDoc } from "../src/pi/ThreadDoc.ts";
 import { deliverApprovalSignal } from "../src/tools/ApprovalGate.ts";
 import {
@@ -132,6 +141,7 @@ interface Calls {
   readonly reply: ReadonlyArray<ReplyToQuestionRequest>;
   readonly askParent: ReadonlyArray<AskParentRequest>;
   readonly listModels: ReadonlyArray<ThreadId>;
+  readonly listLocations: ReadonlyArray<ThreadId>;
 }
 
 const NO_CALLS: Calls = {
@@ -143,6 +153,7 @@ const NO_CALLS: Calls = {
   reply: [],
   askParent: [],
   listModels: [],
+  listLocations: [],
 };
 
 const totalOf = (calls: Calls): number =>
@@ -168,6 +179,7 @@ const childSummary = (
   },
   questions: [],
   approvalsWithUser: 0,
+  onHand: Option.none(),
   ...overrides,
 });
 
@@ -178,7 +190,14 @@ const spawnOutcome = (
   childThreadId: request.childThreadId,
   title: request.title,
   model: Option.orElse(request.model, () => Option.some(PARENT_MODEL)),
-  place: request.place,
+  place: Option.flatMap(request.place, ({ hand, folder }) =>
+    Option.map(folder, (path) => ({
+      _tag: "HandFolder" as const,
+      hand,
+      folder: path,
+    }))
+  ),
+  handTitle: Option.none(),
   workspaceKind:
     request.workspace === "worktree" ? "GitWorktree" : "ProjectCheckout",
   mode: Option.getOrElse(request.mode, () => "auto" as const),
@@ -205,6 +224,7 @@ const defaultsOf = (spawned: Ref.Ref<ReadonlySet<ThreadId>>): Operations => ({
       delivery: "queued" as const,
       model: Option.none(),
       freshContext: false,
+      onHand: Option.none(),
     }),
   list: () => Effect.succeed([]),
   inspect: () =>
@@ -219,6 +239,8 @@ const defaultsOf = (spawned: Ref.Ref<ReadonlySet<ThreadId>>): Operations => ({
       childThreadId: request.childThreadId,
       title: Option.some("Read the parser"),
       alreadyStopped: false,
+      alreadyAsked: false,
+      onHand: Option.none(),
       hand: Option.none(),
     }),
   reply: (request) =>
@@ -245,6 +267,11 @@ const defaultsOf = (spawned: Ref.Ref<ReadonlySet<ThreadId>>): Operations => ({
       currentModel: Option.some(PARENT_MODEL),
       lastUsedModel: Option.none(),
       unavailable: [],
+    }),
+  listLocations: () =>
+    Effect.succeed({
+      here: { name: Option.some("Desk"), root: Option.some("/srv/parser") },
+      hands: [],
     }),
   queue: () =>
     Effect.fail(
@@ -318,6 +345,14 @@ const makeFake = Effect.fnUntraced(function* (
               listModels: [...all.listModels, request],
             })),
             impl.listModels(request)
+          ),
+        listLocations: (request) =>
+          Effect.andThen(
+            note((all) => ({
+              ...all,
+              listLocations: [...all.listLocations, request],
+            })),
+            impl.listLocations(request)
           ),
         queue: (request) => impl.queue(request),
       })
@@ -677,6 +712,53 @@ describe(SubagentTools, () => {
     );
   });
 
+  describe("subagent_locations", () => {
+    it.effect(
+      "lists this brain and each hand, with its folder, what was found there and what it cannot do",
+      () =>
+        Effect.gen(function* () {
+          const rig = yield* rigWith(() => ({
+            listLocations: () =>
+              Effect.succeed({
+                here: {
+                  name: Option.some(Title.make("Desk")),
+                  root: Option.some("/srv/parser"),
+                },
+                hands: [
+                  {
+                    name: HandName.make("mac"),
+                    title: Title.make("Kitchen Mac"),
+                    folder: Option.none(),
+                    status: UNCHECKED_HAND,
+                    readiness: handReadinessOf(UNCHECKED_HAND),
+                  },
+                ],
+              }),
+          }));
+          const seen = yield* callTool(
+            rig,
+            projectThread,
+            SUBAGENT_LOCATIONS_TOOL,
+            {}
+          );
+          const details = Option.getOrThrow(locationsOfDetails(seen.details));
+
+          assert.isFalse(seen.isError);
+          assert.include(seen.text, "/srv/parser");
+          assert.include(seen.text, '- Kitchen Mac (mac), hand "mac":');
+          assert.include(seen.text, "no folder is registered");
+          assert.include(seen.text, "Never checked.");
+          assert.include(seen.text, LOCATIONS_TEXT);
+          assert.include(seen.text, HAND_UNSUPPORTED_TEXT.join(", "));
+          assert.strictEqual(details.hands[0]?.readiness._tag, "Unknown");
+          assert.deepStrictEqual(
+            callsOf(yield* Ref.get(rig.fake.calls), "listLocations"),
+            [PARENT]
+          );
+        }).pipe(Effect.scoped)
+    );
+  });
+
   describe("subagent_spawn", () => {
     it.effect(
       "spawns with a minted child id and returns as soon as it starts",
@@ -748,6 +830,60 @@ describe(SubagentTools, () => {
           })
         );
       }).pipe(Effect.scoped)
+    );
+
+    it.effect(
+      "passes a hand with or without a folder, and refuses a folder with no hand",
+      () =>
+        Effect.gen(function* () {
+          const rig = yield* rigWith();
+          const hand = HandName.make("mac");
+          const folder = HandPath.make("/Users/me/parser");
+          const alone = yield* callTool(
+            rig,
+            projectThread,
+            SUBAGENT_SPAWN_TOOL,
+            { ...SPAWN_ARGS, hand }
+          );
+
+          yield* callTool(rig, projectThread, SUBAGENT_SPAWN_TOOL, {
+            ...SPAWN_ARGS,
+            hand,
+            hand_folder: folder,
+          });
+
+          const homeless = yield* callTool(
+            rig,
+            projectThread,
+            SUBAGENT_SPAWN_TOOL,
+            { ...SPAWN_ARGS, hand_folder: folder }
+          );
+          const schemed = yield* callTool(
+            rig,
+            projectThread,
+            SUBAGENT_SPAWN_TOOL,
+            { ...SPAWN_ARGS, hand, output_schema: { type: "object" } }
+          );
+
+          assert.isFalse(alone.isError);
+          assert.include(homeless.text, "no hand was passed");
+          assert.include(schemed.text, "no submit_result");
+
+          for (const refused of [homeless, schemed]) {
+            assert.isTrue(refused.isError);
+            assert.isTrue(refused.text.endsWith(STAY_TEXT));
+          }
+
+          assert.deepStrictEqual(
+            callsOf(yield* Ref.get(rig.fake.calls), "spawn").map(
+              ({ place }) => place
+            ),
+            [
+              Option.some({ hand, folder: Option.none() }),
+              Option.some({ hand, folder: Option.some(folder) }),
+            ]
+          );
+        }).pipe(Effect.scoped)
     );
 
     it.effect("refuses bad arguments without calling the port", () =>
@@ -1094,7 +1230,18 @@ describe(SubagentTools, () => {
           childThreadId: Option.none(),
           count: 2,
           activeCount: 1,
+          children: details.children,
         });
+        assert.deepStrictEqual(
+          details.children.map(({ childThreadId, onHand }) => [
+            childThreadId,
+            onHand,
+          ]),
+          [
+            [CHILD, Option.none()],
+            [ThreadId.make("subagent-two"), Option.none()],
+          ]
+        );
         assert.deepStrictEqual(
           callsOf(yield* Ref.get(rig.fake.calls), "list"),
           [PARENT]
@@ -1142,6 +1289,13 @@ describe(SubagentTools, () => {
             childThreadId: Option.some(CHILD),
             count: 1,
             activeCount: 0,
+            children: [
+              {
+                childThreadId: CHILD,
+                title: childSummary({}).title,
+                onHand: Option.none(),
+              },
+            ],
           })
         );
       }).pipe(Effect.scoped)
@@ -1187,6 +1341,8 @@ describe(SubagentTools, () => {
               childThreadId: request.childThreadId,
               title: Option.none(),
               alreadyStopped: true,
+              alreadyAsked: false,
+              onHand: Option.none(),
               hand: Option.none(),
             }),
         }));
@@ -1506,6 +1662,7 @@ describe(SubagentTools, () => {
   describe("the role guard", () => {
     const delegatingCalls: ReadonlyArray<readonly [string, JsonObject]> = [
       [MODELS_TOOL, {}],
+      [SUBAGENT_LOCATIONS_TOOL, {}],
       [SUBAGENT_SPAWN_TOOL, SPAWN_ARGS],
       [SUBAGENT_SEND_TOOL, { thread_id: CHILD, message: "more" }],
       [SUBAGENT_STATUS_TOOL, {}],

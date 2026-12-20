@@ -2,9 +2,11 @@ import type { ThreadId } from "@cairn/domain/Ids";
 import { HandFailed, HandPort, NO_RUN_OUTCOME } from "@cairn/domain/Ports";
 import type { ApprovalSignal } from "@cairn/domain/Ports";
 import type { HandLedgerError } from "@cairn/harness/hands/HandLedger";
+import type { AskAnswer } from "@cairn/harness/hands/HandRun";
 import { Effect, Layer } from "effect";
 
 import { Hands } from "../hand/Hands.ts";
+import type { HandSending } from "../hand/Hands.ts";
 
 const failedWith =
   (threadId: ThreadId, operation: HandFailed["operation"]) =>
@@ -12,14 +14,42 @@ const failedWith =
     new HandFailed({
       threadId,
       operation,
-      detail: cause.message,
+      detail:
+        cause._tag === "ThreadNotOpen"
+          ? "This thread has no conversation on this brain yet."
+          : cause.message,
       retryable: cause._tag === "PiDurableError",
     });
 
-export const acceptsAsk = (signal: ApprovalSignal): boolean =>
-  signal._tag === "Answered" &&
-  signal.answer._tag === "tool_gate" &&
-  signal.answer.decision !== "decline";
+const askAnswerOf = (signal: ApprovalSignal): AskAnswer => {
+  if (signal._tag !== "Answered") {
+    return "lapsed";
+  }
+
+  return signal.answer._tag === "tool_gate" &&
+    signal.answer.decision !== "decline"
+    ? "accepted"
+    : "declined";
+};
+
+const refusedBeginning = (
+  outcome: Exclude<HandSending["outcome"], "admitted" | "known">
+): string => {
+  switch (outcome) {
+    case "read_only": {
+      return "The thread is read only by now, and a hand cannot hold an agent to that.";
+    }
+    case "removed": {
+      return "The hand was removed from this brain, so nothing was sent there.";
+    }
+    case "busy": {
+      return "The thread's last run on the hand has not ended.";
+    }
+    default: {
+      return outcome satisfies never;
+    }
+  }
+};
 
 export const HandPortLive = Layer.effect(
   HandPort,
@@ -42,10 +72,7 @@ export const HandPortLive = Layer.effect(
                   new HandFailed({
                     threadId: assignment.threadId,
                     operation: "begin",
-                    detail:
-                      admission.outcome === "read_only"
-                        ? "The thread is read only by now, and a hand cannot hold an agent to that."
-                        : "The thread's last run on the hand has not ended.",
+                    detail: refusedBeginning(admission.outcome),
                     retryable: false,
                   })
                 )
@@ -70,7 +97,7 @@ export const HandPortLive = Layer.effect(
           hands.decide(
             request.threadId,
             request.approvalId,
-            acceptsAsk(request.signal)
+            askAnswerOf(request.signal)
           ),
           failedWith(request.threadId, "answer")
         ),

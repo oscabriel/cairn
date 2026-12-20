@@ -15,6 +15,21 @@ import {
   originForLaunch,
 } from "../CommandAccess.ts";
 import { ProjectId, RunId, ThreadId } from "../Ids.ts";
+import type { PlacedRun } from "../RunOnHand.ts";
+import {
+  CorrectedEnding,
+  correctedOnHand,
+  EarlierOutcome,
+  endingNotRecorded,
+  HandRunCloser,
+  HandSettling,
+  LostLink,
+  placedOnHand,
+  RecordedOutcome,
+  RunOnHand,
+  runOnHand,
+  settledOnHand,
+} from "../RunOnHand.ts";
 import {
   addSpend,
   Budget,
@@ -55,6 +70,7 @@ export const RunState = Schema.Struct({
   errorDetail: OptionFromAbsentOrNull(DisplayText),
   startedAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
   endedAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
+  onHand: Schema.optionalKey(RunOnHand),
 });
 
 export type RunState = typeof RunState.Type;
@@ -284,6 +300,12 @@ export const RunReport = Schema.Union([
     receipt: SpendReceipt,
     continuedBy: OptionFromAbsentOrNull(RunId),
   }),
+  Schema.TaggedStruct("SettledOnHand", {
+    at: Schema.DateTimeUtc,
+    ...RecordedOutcome.fields,
+    receipt: SpendReceipt,
+    settling: HandSettling,
+  }),
 ]);
 
 export type RunReport = typeof RunReport.Type;
@@ -357,6 +379,33 @@ export class RunSettled extends Domain.Event("RunSettled", {
   receipt: SpendReceipt,
   spentAfter: Spent,
   continuedBy: OptionFromAbsentOrNull(RunId),
+  onHand: absentByDefault(HandSettling),
+}) {}
+
+export class RunStopping extends Domain.Event("RunStopping", {
+  runId: RunId,
+}) {}
+
+export class RunLinkLost extends Domain.Event("RunLinkLost", {
+  runId: RunId,
+  lost: LostLink,
+}) {}
+
+export class RunLinkFound extends Domain.Event("RunLinkFound", {
+  runId: RunId,
+}) {}
+
+export class RunCorrected extends Domain.Event("RunCorrected", {
+  runId: RunId,
+  at: Schema.DateTimeUtc,
+  ...RecordedOutcome.fields,
+  ending: CorrectedEnding,
+  was: EarlierOutcome,
+}) {}
+
+export class HandRunClosed extends Domain.Event("HandRunClosed", {
+  runId: RunId,
+  by: HandRunCloser,
 }) {}
 
 export const endsTurn = (settled: {
@@ -632,6 +681,63 @@ export class RecordRunState extends Domain.Command("RecordRunState", {
   events: [RunStarted, RunSettled],
   rejects: [ThreadNotFound],
 }) {}
+
+export class RecordHandStop extends Domain.Command(
+  "RecordHandStop",
+  {
+    input: { threadId: ThreadId, runId: RunId },
+    events: [RunStopping],
+    rejects: [ThreadNotFound],
+  },
+  {
+    description:
+      "Record that the brain is stopping an open run on a hand for a reason nobody sent a stop for, such as its thread becoming read only. It says nothing about whether the hand has stopped.",
+  }
+) {}
+
+export class RecordHandLink extends Domain.Command(
+  "RecordHandLink",
+  {
+    input: {
+      threadId: ThreadId,
+      runId: RunId,
+      lost: Schema.OptionFromNullOr(LostLink),
+    },
+    events: [RunLinkLost, RunLinkFound],
+    rejects: [ThreadNotFound],
+  },
+  {
+    description:
+      "Record that the brain lost its link to the hand an open run is on, or heard from that hand again. Repeating what is recorded, or naming a run that is not open, changes nothing.",
+  }
+) {}
+
+export const HandCorrection = Schema.Struct({
+  ...RecordedOutcome.fields,
+  ending: CorrectedEnding,
+  was: EarlierOutcome,
+});
+
+export type HandCorrection = typeof HandCorrection.Type;
+
+export class CloseHandRun extends Domain.Command(
+  "CloseHandRun",
+  {
+    input: {
+      threadId: ThreadId,
+      runId: RunId,
+      at: Schema.DateTimeUtc,
+      by: HandRunCloser,
+      correction: Schema.OptionFromNullOr(HandCorrection),
+    },
+    events: [RunCorrected, HandRunClosed],
+    rejects: [ThreadNotFound],
+  },
+  {
+    description:
+      "Close a run that settled before its hand confirmed the end: the hand has now said how it ended, or the hand was removed and is not asked any more. When the hand says something else than what was recorded, the run's outcome is corrected. Nothing is run again and no spend is added.",
+  }
+) {}
 
 export class RequestStop extends Domain.Command("RequestStop", {
   middleware: [AuthMiddleware],
@@ -985,11 +1091,95 @@ export const stopEvents = (
     ? [new StopRequested({ subagents, ...attribution }), new WakeHeld({})]
     : [new StopRequested({ subagents, ...attribution })];
 
+const isLiveRun = ({ activity }: RunState): boolean =>
+  activity === "preparing" || activity === "working";
+
+const settlingNotRecorded = (
+  threadId: ThreadId,
+  runId: RunId,
+  recorded: Pick<RecordedOutcome, "outcome" | "errorClass">
+): HandSettling => ({
+  ending:
+    runId === launchRunId(threadId)
+      ? "never_started"
+      : endingNotRecorded(recorded),
+  leftover: false,
+});
+
+const outcomeOfActivity = (activity: RunActivity): RunOutcome => {
+  if (activity === "failed") {
+    return "failed";
+  }
+
+  return activity === "stopped" ? "stopped" : "completed";
+};
+
+const runNotRecordedOnHand = (
+  threadId: ThreadId,
+  { run, stopRequested }: Pick<ThreadRecord, "run" | "stopRequested">,
+  placed: RunOnHand
+): RunOnHand => {
+  const onHand: RunOnHand = {
+    ...placed,
+    stop: stopRequested ? "requested" : "none",
+  };
+
+  if (Option.isNone(run.runId) || Option.isNone(run.endedAt)) {
+    return onHand;
+  }
+
+  const outcome = outcomeOfActivity(run.activity);
+
+  return settledOnHand(
+    onHand,
+    outcome,
+    settlingNotRecorded(threadId, run.runId.value, {
+      outcome,
+      errorClass: run.errorClass,
+    })
+  );
+};
+
+export const threadRunOnHand = (
+  threadId: ThreadId,
+  thread: Pick<ThreadRecord, "run" | "stopRequested" | "workspace">
+): Option.Option<RunOnHand> =>
+  Option.orElse(runOnHand(thread.run), () =>
+    Option.map(runOnHand(placedOnHand(thread.workspace)), (placed) =>
+      runNotRecordedOnHand(threadId, thread, placed)
+    )
+  );
+
+const changedOnHand = (
+  threadId: ThreadId,
+  thread: ThreadRecord,
+  change: (onHand: RunOnHand) => RunOnHand
+): ThreadRecord =>
+  Option.match(threadRunOnHand(threadId, thread), {
+    onNone: () => thread,
+    onSome: (onHand) => ({
+      ...thread,
+      run: { ...thread.run, onHand: change(onHand) },
+    }),
+  });
+
+const askedToStopThere = (
+  run: RunState,
+  workspace: ThreadRecord["workspace"]
+): RunState => {
+  const onHand = run.onHand ?? placedOnHand(workspace).onHand;
+
+  return onHand === undefined || Option.isSome(run.endedAt)
+    ? run
+    : { ...run, onHand: { ...onHand, stop: "requested" } };
+};
+
 const stopRecorded = (
   thread: ThreadRecord,
   event: StopRequested
 ): ThreadRecord => ({
   ...thread,
+  run: askedToStopThere(thread.run, thread.workspace),
   stopRequested: true,
   limitResume: Option.none(),
   stop: Option.map(event.requestedBy, (requestedBy) => ({
@@ -1027,6 +1217,9 @@ export const deleteEvents = (
     ? [new ThreadDeleted({})]
     : [...stopEvents(thread, "stop", UNATTRIBUTED_STOP), new ThreadDeleted({})];
 };
+
+export const shownTitleOf = (state: ThreadState): Option.Option<Title> =>
+  state._tag === "Thread" && !state.deleted ? state.title : Option.none();
 
 const isSameRun = (run: RunState, runId: RunId): boolean =>
   Option.isSome(run.runId) && run.runId.value === runId;
@@ -1108,10 +1301,39 @@ const startedRun = (
     errorDetail: Option.none(),
     startedAt: Option.some(at),
     endedAt: Option.none(),
+    ...placedOnHand(thread.workspace),
   },
 });
 
-const settledRun = (thread: ThreadRecord, event: RunSettled): ThreadRecord => {
+const settledHere = (
+  threadId: ThreadId,
+  thread: ThreadRecord,
+  event: RunSettled
+): PlacedRun => {
+  const known =
+    isLiveRun(thread.run) || isSameRun(thread.run, event.runId)
+      ? threadRunOnHand(threadId, thread)
+      : runOnHand(placedOnHand(thread.workspace));
+
+  return Option.match(known, {
+    onNone: () => ({}),
+    onSome: (onHand) => ({
+      onHand: settledOnHand(
+        onHand,
+        event.outcome,
+        Option.getOrElse(event.onHand, () =>
+          settlingNotRecorded(threadId, event.runId, event)
+        )
+      ),
+    }),
+  });
+};
+
+const settledRun = (
+  threadId: ThreadId,
+  thread: ThreadRecord,
+  event: RunSettled
+): ThreadRecord => {
   const current =
     thread.run.activity !== "working" || isSameRun(thread.run, event.runId);
   const spent = { ...thread, spent: event.spentAfter };
@@ -1131,10 +1353,139 @@ const settledRun = (thread: ThreadRecord, event: RunSettled): ThreadRecord => {
         errorClass: event.errorClass,
         errorDetail: event.errorDetail,
         endedAt: Option.some(event.at),
+        ...settledHere(threadId, thread, event),
       },
     }),
   });
 };
+
+const isOpenRunOf = (thread: ThreadRecord, runId: RunId): boolean =>
+  thread.run.activity === "working" && isSameRun(thread.run, runId);
+
+const isSettledRunOf = (thread: ThreadRecord, runId: RunId): boolean =>
+  !isLiveRun(thread.run) && isSameRun(thread.run, runId);
+
+const lostLinkOf = (thread: ThreadRecord): Option.Option<LostLink> =>
+  Option.flatMap(runOnHand(thread.run), ({ linkLost }) => linkLost);
+
+const linkEvents = (
+  thread: ThreadRecord,
+  { runId, lost }: RecordHandLink
+): ReadonlyArray<RunLinkLost | RunLinkFound> => {
+  if (!isOpenRunOf(thread, runId)) {
+    return [];
+  }
+
+  const known = lostLinkOf(thread);
+
+  if (Option.isNone(lost)) {
+    return Option.isSome(known) ? [new RunLinkFound({ runId })] : [];
+  }
+
+  const now: LostLink = {
+    ...lost.value,
+    since: Option.match(known, {
+      onNone: () => lost.value.since,
+      onSome: ({ since }) => since,
+    }),
+  };
+
+  return Option.exists(
+    known,
+    ({ detail, asked }) => detail === now.detail && asked === now.asked
+  )
+    ? []
+    : [new RunLinkLost({ runId, lost: now })];
+};
+
+const saysTheSame = (
+  threadId: ThreadId,
+  thread: ThreadRecord,
+  said: HandCorrection
+): boolean =>
+  thread.run.activity === settledActivity(said.outcome) &&
+  Equal.equals(thread.run.errorClass, said.errorClass) &&
+  Option.exists(threadRunOnHand(threadId, thread), ({ ending }) =>
+    Option.contains(ending, said.ending)
+  );
+
+const closingEvents = (
+  thread: ThreadRecord,
+  { threadId, runId, at, by, correction }: CloseHandRun
+): ReadonlyArray<RunCorrected | HandRunClosed> => {
+  const current = isSettledRunOf(thread, runId);
+  const corrected = Option.filter(
+    correction,
+    (said) => !(current && saysTheSame(threadId, thread, said))
+  );
+
+  return [
+    ...Option.toArray(
+      Option.map(
+        corrected,
+        ({ was, ...said }) =>
+          new RunCorrected({
+            runId,
+            at,
+            ...said,
+            was: {
+              ...was,
+              recordedAt: current ? thread.run.endedAt : was.recordedAt,
+            },
+          })
+      )
+    ),
+    new HandRunClosed({ runId, by }),
+  ];
+};
+
+const correctedRun = (
+  threadId: ThreadId,
+  thread: ThreadRecord,
+  event: RunCorrected
+): ThreadRecord =>
+  isSettledRunOf(thread, event.runId)
+    ? changedOnHand(
+        threadId,
+        {
+          ...thread,
+          run: {
+            ...thread.run,
+            activity: settledActivity(event.outcome),
+            errorClass: event.errorClass,
+            errorDetail: event.errorDetail,
+            endedAt: Option.some(event.at),
+          },
+        },
+        (onHand) =>
+          correctedOnHand(onHand, event.outcome, event.ending, {
+            at: event.at,
+            was: event.was,
+          })
+      )
+    : thread;
+
+const closedRun = (
+  threadId: ThreadId,
+  thread: ThreadRecord,
+  { runId }: HandRunClosed
+): ThreadRecord =>
+  isSettledRunOf(thread, runId)
+    ? changedOnHand(threadId, thread, (onHand) => ({
+        ...onHand,
+        leftover: false,
+      }))
+    : thread;
+
+const withLink = (
+  threadId: ThreadId,
+  thread: ThreadRecord,
+  runId: RunId,
+  linkLost: Option.Option<LostLink>
+): ThreadRecord =>
+  isOpenRunOf(thread, runId)
+    ? changedOnHand(threadId, thread, (onHand) => ({ ...onHand, linkLost }))
+    : thread;
 
 const permissionEvents = (
   thread: ThreadRecord,
@@ -1178,7 +1529,12 @@ const runEvents = (
           errorDetail: report.errorDetail,
           receipt: report.receipt,
           spentAfter: addSpend(thread.spent, report.receipt),
-          continuedBy: report.continuedBy,
+          ...(report._tag === "Settled"
+            ? { continuedBy: report.continuedBy, onHand: Option.none() }
+            : {
+                continuedBy: Option.none(),
+                onHand: Option.some(report.settling),
+              }),
         }),
       ];
 };
@@ -1217,6 +1573,9 @@ export class Thread extends Domain.Aggregate(
       SetToolSwitches,
       SetBudget,
       RecordRunState,
+      RecordHandStop,
+      RecordHandLink,
+      CloseHandRun,
       RequestStop,
       RequestSubagentStop,
       ArchiveThread,
@@ -1447,6 +1806,35 @@ export class Thread extends Domain.Aggregate(
           ? runEvents(present, command.runId, command.report)
           : present;
       },
+      RecordHandStop: (thread, { threadId, runId }) => {
+        const present = presentThread(thread, threadId);
+
+        if (present._tag !== "Thread") {
+          return present;
+        }
+
+        return isOpenRunOf(present, runId) &&
+          Option.exists(
+            threadRunOnHand(threadId, present),
+            ({ stop }) => stop === "none"
+          )
+          ? [new RunStopping({ runId })]
+          : [];
+      },
+      RecordHandLink: (thread, command) => {
+        const present = presentThread(thread, command.threadId);
+
+        return present._tag === "Thread"
+          ? linkEvents(present, command)
+          : present;
+      },
+      CloseHandRun: (thread, command) => {
+        const present = presentThread(thread, command.threadId);
+
+        return present._tag === "Thread"
+          ? closingEvents(present, command)
+          : present;
+      },
       RequestStop: Effect.fn("Thread.RequestStop")(function* (thread, command) {
         const live = liveThread(thread, command.threadId);
 
@@ -1579,6 +1967,7 @@ export class Thread extends Domain.Aggregate(
                 errorDetail: Option.none(),
                 startedAt: Option.none(),
                 endedAt: Option.none(),
+                ...placedOnHand(event.workspace),
               },
               launched: false,
               stopRequested: false,
@@ -1644,8 +2033,27 @@ export class Thread extends Domain.Aggregate(
         thread._tag === "Thread"
           ? startedRun(thread, event.runId, event.at)
           : thread,
-      RunSettled: (thread, event) =>
-        thread._tag === "Thread" ? settledRun(thread, event) : thread,
+      RunSettled: (thread, event, { id }) =>
+        thread._tag === "Thread" ? settledRun(id, thread, event) : thread,
+      RunStopping: (thread, { runId }, { id }) =>
+        thread._tag === "Thread" && isOpenRunOf(thread, runId)
+          ? changedOnHand(id, thread, (onHand) => ({
+              ...onHand,
+              stop: "requested",
+            }))
+          : thread,
+      RunLinkLost: (thread, event, { id }) =>
+        thread._tag === "Thread"
+          ? withLink(id, thread, event.runId, Option.some(event.lost))
+          : thread,
+      RunLinkFound: (thread, event, { id }) =>
+        thread._tag === "Thread"
+          ? withLink(id, thread, event.runId, Option.none())
+          : thread,
+      RunCorrected: (thread, event, { id }) =>
+        thread._tag === "Thread" ? correctedRun(id, thread, event) : thread,
+      HandRunClosed: (thread, event, { id }) =>
+        thread._tag === "Thread" ? closedRun(id, thread, event) : thread,
       StopRequested: (thread, event) =>
         thread._tag === "Thread" ? stopRecorded(thread, event) : thread,
       WakeHeld: (thread) =>

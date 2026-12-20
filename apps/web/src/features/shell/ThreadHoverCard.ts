@@ -5,7 +5,11 @@ import type { Html } from "effect/ui/html";
 import { TYPE, WEIGHT_MEDIUM } from "../../kit/Classes.ts";
 import { Icon, ProviderMark } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
-import { spentText, titleOr } from "../Describe.ts";
+import { TONE_TEXT } from "../../kit/Tone.ts";
+import { rowStandingOf, spentText, titleOr } from "../Describe.ts";
+import { handRunLines, standingStatus } from "../HandStanding.ts";
+import { folderTail, placeText, withFolder } from "../machines/MachinePlace.ts";
+import type { MachinePlace } from "../machines/MachinePlace.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { formatFullTimestamp } from "../thread/TimeFormat.ts";
 
@@ -69,7 +73,7 @@ const cardLine = <Msg>(
   slot: string,
   icon: IconName,
   text: string,
-  code = false
+  options: { readonly code?: boolean; readonly title?: string } = {}
 ) =>
   h.div
     .attr("data-slot", slot)
@@ -79,15 +83,49 @@ const cardLine = <Msg>(
         .attr("aria-hidden", "true")
         .class("inline-flex shrink-0 text-ink-3")
         .children(Icon(h, icon, "small")),
-      h.span.class("min-w-0 truncate", code ? CODE_FACE : "").children(text)
+      h.span
+        .attr("title", options.title)
+        .class("min-w-0 truncate", options.code === true ? CODE_FACE : "")
+        .children(text)
     );
+
+const handRunCard = <Msg>(
+  h: Html.H<Msg>,
+  row: ThreadRow,
+  { title }: MachinePlace
+) => {
+  const { run } = row;
+  const standing = Option.map(rowStandingOf(row, true), standingStatus);
+  const lines = handRunLines(run, title);
+
+  return (
+    (Option.isSome(standing) || lines.length > 0) &&
+    h.div
+      .attr("data-slot", "card-run")
+      .class("flex min-w-0 flex-col gap-(--space-1)")
+      .children(
+        Option.isSome(standing) &&
+          h.span
+            .class(TONE_TEXT[standing.value.tone], WEIGHT_MEDIUM)
+            .children(standing.value.word),
+        lines.map((line) =>
+          h.p.key(line).class("[overflow-wrap:anywhere]").children(line)
+        )
+      )
+  );
+};
 
 export const threadHoverCardContent = <Msg>(
   h: Html.H<Msg>,
   row: ThreadRow,
-  fallbackTitle: string
+  fallbackTitle: string,
+  place: Option.Option<MachinePlace>
 ) => {
   const parsedModel = Option.map(row.model, parseModelSpec);
+  const folder = Option.flatMap(
+    place,
+    (shown) => withFolder(shown, row.folder).folder
+  );
 
   return [
     h.div
@@ -96,8 +134,23 @@ export const threadHoverCardContent = <Msg>(
     h.div
       .class("flex flex-col gap-(--space-1-5) text-ink-2", TYPE.micro)
       .children(
+        Option.isSome(place) &&
+          cardLine(
+            h,
+            "card-place",
+            "Desktop",
+            placeText({ ...place.value, folder: Option.none() })
+          ),
+        Option.isSome(folder) &&
+          cardLine(h, "card-folder", "Folder", folderTail(folder.value), {
+            code: true,
+            title: folder.value,
+          }),
+        Option.isSome(place) && handRunCard(h, row, place.value),
         Option.isSome(row.branch) &&
-          cardLine(h, "card-branch", "GitBranch", row.branch.value, true),
+          cardLine(h, "card-branch", "GitBranch", row.branch.value, {
+            code: true,
+          }),
         Option.isSome(parsedModel) &&
           h.div
             .attr("data-slot", "card-model")

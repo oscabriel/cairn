@@ -1,9 +1,25 @@
+import type {
+  HandLocation,
+  SubagentHandSide,
+  SubagentLocationsDetails,
+  SubagentStatusDetails,
+  SubagentStatusLine,
+} from "@cairn/domain/SubagentTools";
 import { HAND_COMMAND_TOOL, HAND_EDIT_TOOL } from "@cairn/domain/Types";
 import { Option, Predicate, Schema } from "effect";
 import type { Html } from "effect/ui/html";
 
+import type { Status } from "../../kit/Badge.ts";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
+import { TONE_TEXT } from "../../kit/Tone.ts";
+import { sideStandingOf, sideStatusOf } from "../HandStanding.ts";
+import {
+  folderTail,
+  machineTitleOr,
+  shownMachineTitle,
+} from "../machines/MachinePlace.ts";
+import { readinessStatus } from "../machines/MachineStatus.ts";
 import { highlightedLines } from "./ChatMarkdown.ts";
 import { highlight, languageOf, languageOfPath } from "./SyntaxHighlight.ts";
 import type { HighlightLine } from "./SyntaxHighlight.ts";
@@ -391,17 +407,20 @@ const bashInspector = <Msg>(
         h.p
           .class("shimmer px-3 py-2 text-ink-3", TYPE.small)
           .children("Running"),
-      Option.match(exit, {
-        onNone: () => null,
-        onSome: (code) =>
-          h.p
-            .attr("data-slot", "exit-code")
-            .class(
-              "px-3 pb-2 font-(family-name:--font-code) text-tone-failed",
-              TYPE.micro
-            )
-            .children(`exit ${String(code)}`),
-      })
+      Option.match(
+        Option.filter(exit, (code) => code !== 0 || item.status === "failed"),
+        {
+          onNone: () => null,
+          onSome: (code) =>
+            h.p
+              .attr("data-slot", "exit-code")
+              .class(
+                "px-3 pb-2 font-(family-name:--font-code) text-tone-failed",
+                TYPE.micro
+              )
+              .children(`exit ${String(code)}`),
+        }
+      )
     );
 };
 
@@ -535,7 +554,13 @@ const handEditInspector = <Msg>(
         Option.getOrElse(stringArg(args, ...PATH_ARGS), () => "file"),
         []
       ),
-      isError(item) && errorBlock(h, resultText(item)),
+      isError(item) &&
+        (item.status === "failed"
+          ? errorBlock(h, resultText(item))
+          : h.p
+              .attr("data-slot", "declined-result")
+              .class("px-3 py-2 text-ink-2", TYPE.small)
+              .children(resultText(item))),
       h.pre
         .attr("data-slot", "diff")
         .class("tool-output max-h-80")
@@ -842,6 +867,269 @@ const webSearchInspector = <Msg>(h: Html.H<Msg>, search: WebSearch) => {
     );
 };
 
+interface PlacedLine {
+  readonly key: string;
+  readonly title: string;
+  readonly folder: Option.Option<string>;
+  readonly note: Option.Option<string>;
+  readonly status: Option.Option<Status>;
+}
+
+const HERE_STATUS: Status = { tone: "done", mark: "done", word: "Ready" };
+
+const handLocationLine = ({
+  folder,
+  name,
+  readiness,
+  title,
+}: HandLocation): PlacedLine => ({
+  key: `hand:${name}`,
+  title: shownMachineTitle(name, title),
+  folder: Option.map(folder, (known) => known.folder),
+  note: Option.flatMap(folder, ({ branch }) => branch),
+  status: Option.some(readinessStatus(readiness)),
+});
+
+const locationLines = ({
+  hands,
+  here,
+}: SubagentLocationsDetails): ReadonlyArray<PlacedLine> => [
+  {
+    key: "here",
+    title: "This brain",
+    folder: here.root,
+    note: here.name,
+    status: Option.some(HERE_STATUS),
+  },
+  ...hands.map(handLocationLine),
+];
+
+const statusWord = <Msg>(h: Html.H<Msg>, { tone, word }: Status) =>
+  h.span.class("shrink-0", TONE_TEXT[tone], TYPE.micro).children(word);
+
+const placedRow = <Msg>(
+  h: Html.H<Msg>,
+  slot: string,
+  line: PlacedLine,
+  folderText: {
+    readonly none: string;
+    readonly shown: (folder: string) => string;
+  }
+) =>
+  h.li
+    .key(line.key)
+    .attr("data-slot", slot)
+    .class("border-t border-stroke-1 px-3 py-2 first:border-t-0", TYPE.small)
+    .children(
+      h.div
+        .class("flex min-w-0 items-baseline gap-(--space-2)")
+        .children(
+          h.span.class("min-w-0 truncate text-ink-1").children(line.title),
+          Option.isSome(line.note) &&
+            h.span
+              .class("min-w-0 truncate text-ink-3", TYPE.micro)
+              .children(line.note.value),
+          Option.isSome(line.status) &&
+            h.span
+              .class("ms-auto shrink-0")
+              .children(statusWord(h, line.status.value))
+        ),
+      Option.match(line.folder, {
+        onNone: () =>
+          h.p.class("text-ink-3", TYPE.micro).children(folderText.none),
+        onSome: (folder) =>
+          h.p
+            .attr("title", folder)
+            .class(
+              "break-words font-(family-name:--font-code) text-ink-3",
+              TYPE.micro
+            )
+            .children(folderText.shown(folder)),
+      })
+    );
+
+const locationsInspector = <Msg>(
+  h: Html.H<Msg>,
+  details: SubagentLocationsDetails
+) =>
+  h.div
+    .attr("data-slot", "tool-inspector")
+    .attr("data-tool", "subagent_locations")
+    .class("tool-card")
+    .children(
+      h.ul.class("max-h-80 overflow-auto").children(
+        locationLines(details).map((line) =>
+          placedRow(h, "location", line, {
+            none: "No folder for this project",
+            shown: (folder) => folder,
+          })
+        )
+      )
+    );
+
+const statusOutput = <Msg>(h: Html.H<Msg>, output: string) =>
+  output.trim() !== "" &&
+  h.pre
+    .attr("data-slot", "tool-output")
+    .class("tool-output max-h-80 border-t border-stroke-1")
+    .children(ansiView(h, output));
+
+const sideName = ({ hand, title }: SubagentHandSide): string =>
+  machineTitleOr(hand, title);
+
+const modelOnSide = (side: SubagentHandSide): Option.Option<string> =>
+  Option.map(
+    Option.fromUndefinedOr(side.model),
+    (model) => `Codex on ${sideName(side)} chose ${model}`
+  );
+
+const sideRows = (
+  side: SubagentHandSide
+): ReadonlyArray<readonly [string, string]> => [
+  ["Machine", sideName(side)],
+  ["Folder", folderTail(side.folder)],
+  ...Option.toArray(
+    Option.map(modelOnSide(side), (model): readonly [string, string] => [
+      "Model",
+      model,
+    ])
+  ),
+  ...Option.toArray(
+    Option.map(sideStandingOf(side), ({ word }): readonly [string, string] => [
+      "State then",
+      word,
+    ])
+  ),
+];
+
+const argRow = (
+  args: Schema.Json,
+  arg: string,
+  label: string
+): ReadonlyArray<readonly [string, string]> =>
+  Option.toArray(
+    Option.map(stringArg(args, arg), (text): readonly [string, string] => [
+      label,
+      text,
+    ])
+  );
+
+const onHandInspector = <Msg>(
+  h: Html.H<Msg>,
+  rows: ReadonlyArray<readonly [string, string]>,
+  output: string
+) =>
+  h.div
+    .attr("data-slot", "tool-inspector")
+    .attr("data-tool", "subagent_on_hand")
+    .class("tool-card")
+    .children(
+      h.dl
+        .class("tool-args")
+        .children(
+          rows.flatMap(([name, value]) => [
+            h.dt.key(`k:${name}`).children(name),
+            h.dd.key(`v:${name}`).children(value),
+          ])
+        ),
+      statusOutput(h, output)
+    );
+
+const childLine = ({
+  childThreadId,
+  onHand,
+  title,
+}: SubagentStatusLine): PlacedLine => ({
+  key: childThreadId,
+  title: Option.getOrElse(title, () => "Subagent"),
+  folder: Option.map(onHand, ({ folder }) => folder),
+  note: Option.map(onHand, sideName),
+  status: Option.map(onHand, sideStatusOf),
+});
+
+const statusInspector = <Msg>(
+  h: Html.H<Msg>,
+  { childThreadId, children }: SubagentStatusDetails,
+  output: string
+) => {
+  const [only] = children;
+  const side = Option.flatMap(
+    Option.fromUndefinedOr(only),
+    ({ onHand }) => onHand
+  );
+
+  if (Option.isSome(childThreadId) && Option.isSome(side)) {
+    return Option.some(
+      onHandInspector(
+        h,
+        [
+          ...sideRows({ ...side.value, standing: Option.none() }),
+          ["State then", sideStatusOf(side.value).word],
+        ],
+        output
+      )
+    );
+  }
+
+  return children.some(({ onHand }) => Option.isSome(onHand))
+    ? Option.some(
+        h.div
+          .attr("data-slot", "tool-inspector")
+          .attr("data-tool", "subagent_status")
+          .class("tool-card")
+          .children(
+            h.ul.class("max-h-80 overflow-auto").children(
+              children.map((child) =>
+                placedRow(h, "child-line", childLine(child), {
+                  none: "On this brain",
+                  shown: folderTail,
+                })
+              )
+            ),
+            statusOutput(h, output)
+          )
+      )
+    : Option.none();
+};
+
+const delegationInspector = <Msg>(
+  h: Html.H<Msg>,
+  item: WorkItem,
+  args: Schema.Json
+) => {
+  const delegation = Option.flatMap(item.result, (result) =>
+    result.isError ? Option.none() : result.delegation
+  );
+
+  if (Option.isNone(delegation)) {
+    return Option.none();
+  }
+
+  const known = delegation.value;
+
+  if (known._tag === "Locations") {
+    return Option.some(locationsInspector(h, known.details));
+  }
+
+  if (known._tag === "Status") {
+    return statusInspector(h, known.details, resultText(item));
+  }
+
+  return known._tag === "Send" || known._tag === "Stop"
+    ? Option.map(known.details.onHand, (side) =>
+        onHandInspector(
+          h,
+          [
+            ...sideRows(side),
+            ...argRow(args, "message", "Message"),
+            ...argRow(args, "reason", "Reason"),
+          ],
+          ""
+        )
+      )
+    : Option.none();
+};
+
 const INSPECTORS = [
   HAND_COMMAND_TOOL,
   HAND_EDIT_TOOL,
@@ -879,6 +1167,12 @@ export const toolInspector = <Msg>(
 
       if (Option.isSome(search)) {
         return webSearchInspector(h, search.value);
+      }
+
+      const delegated = delegationInspector(h, item, tool.args);
+
+      if (Option.isSome(delegated)) {
+        return delegated.value;
       }
 
       if (!isInspectorName(name)) {

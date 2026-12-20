@@ -1,5 +1,5 @@
 import { couldNotStart } from "@cairn/domain/aggregates/Thread";
-import { BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
 import type { ThreadRow } from "@cairn/domain/views/ShellSidebarView";
 import { ProjectRow } from "@cairn/domain/views/ShellSidebarView";
@@ -37,8 +37,11 @@ import {
   commandFailureText,
   describeThreadRow,
   relationWord,
+  shortRowWord,
   titleOr,
 } from "../Describe.ts";
+import { machinesOf, placesOfThreads } from "../machines/MachinePlace.ts";
+import type { MachinePlace } from "../machines/MachinePlace.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { threadDragData } from "../thread/ComposerTrigger.ts";
 import {
@@ -155,6 +158,9 @@ export const ProjectThreadsModel = Schema.Struct({
 
 export type ProjectThreadsModel = typeof ProjectThreadsModel.Type;
 
+const isSubagentRow = ({ relation }: ThreadRow): boolean =>
+  Option.contains(relation, "subagent");
+
 const ProjectThreadsDef = Html.component({
   name: "ProjectThreads",
   props: ProjectThreadsProps,
@@ -168,6 +174,11 @@ const ProjectThreadsDef = Html.component({
         model.previousOpen
           ? { input: { projectId: props.row.projectId } }
           : undefined,
+    },
+    machines: {
+      query: CairnUi.MachinesView,
+      args: ({ props }) =>
+        props.row.managed.some(isSubagentRow) ? { key: BRAIN_KEY } : undefined,
     },
   },
 });
@@ -208,6 +219,7 @@ type RowButton = ReturnType<Html.H<ProjectThreadsMessage>["button"]["attr"]>;
 interface RowCard {
   readonly open: boolean;
   readonly nowMs: number;
+  readonly place: Option.Option<MachinePlace>;
 }
 
 const withHoverCard = (
@@ -244,7 +256,9 @@ const withHoverCard = (
               .popup(h.div)
               .attr("data-slot", "thread-hover-card")
               .class(HOVER_CARD_CLASS)
-              .children(threadHoverCardContent(h, row, fallbackTitle))
+              .children(
+                threadHoverCardContent(h, row, fallbackTitle, card.place)
+              )
           )
       ),
   });
@@ -847,15 +861,19 @@ const managedThreadButton = (
   card: RowCard,
   nav: RowNav
 ) => {
-  const tone = toneOf(row);
+  const { tone, word } = describeThreadRow(row, Option.isSome(card.place));
   const parsedModel = Option.map(row.model, parseModelSpec);
   const settled = tone === "neutral";
-  const subtitle = Option.match(parsedModel, {
-    onSome: (parsed) => parsed.shortName,
+  const relation = Option.match(row.relation, {
+    onSome: relationWord,
+    onNone: () => "Thread",
+  });
+  const subtitle = Option.match(card.place, {
+    onSome: ({ title }) => `${relation} · on ${title}`,
     onNone: () =>
-      Option.match(row.relation, {
-        onSome: relationWord,
-        onNone: () => "Thread",
+      Option.match(parsedModel, {
+        onSome: (parsed) => parsed.shortName,
+        onNone: () => relation,
       }),
   });
   const titleWeight = row.unseen
@@ -876,7 +894,7 @@ const managedThreadButton = (
         type: "button",
         "data-slot": "thread-row",
         "data-thread": row.threadId,
-        "data-state": stateWordOf(row).toLowerCase(),
+        "data-state": word.toLowerCase(),
         "data-unseen": row.unseen ? "true" : undefined,
         "aria-current": active ? "page" : undefined,
       })
@@ -913,22 +931,42 @@ const managedThreadButton = (
             rowAge(h, row, card.nowMs)
           ),
         h.div
+          .attr("data-slot", "row-meta")
           .class(
-            "flex items-center justify-between gap-(--space-2) ps-[22px] text-ink-3",
+            "flex items-center justify-between gap-x-(--space-2) ps-[22px] text-ink-3",
             TYPE.micro
           )
           .children(
             h.span
               .class("inline-flex min-w-0 items-center gap-1 truncate")
               .children(
-                Option.isSome(parsedModel) &&
+                Option.isNone(card.place) &&
+                  Option.isSome(parsedModel) &&
                   ProviderMark(h, parsedModel.value.spec, "small"),
-                h.span.class("shrink-0 truncate").children(subtitle),
+                Option.isSome(card.place) &&
+                  h.span
+                    .attr("aria-hidden", "true")
+                    .class("inline-flex shrink-0")
+                    .children(Icon(h, "Desktop", "small")),
+                h.span
+                  .attrs({ "data-slot": "row-subtitle", title: subtitle })
+                  .class(
+                    Option.isNone(card.place)
+                      ? "shrink-0 truncate"
+                      : "min-w-0 truncate"
+                  )
+                  .children(
+                    Option.match(card.place, {
+                      onNone: () => subtitle,
+                      onSome: ({ title }) => title,
+                    })
+                  ),
                 rowBranch(h, row)
               ),
             h.span
+              .attrs({ "data-slot": "row-state", title: word })
               .class("shrink-0", stateToneClass(tone))
-              .children(stateWordOf(row))
+              .children(shortRowWord(row, Option.isSome(card.place)))
           )
       )
   );
@@ -1108,9 +1146,11 @@ export const ProjectThreadsNoDeps = ProjectThreadsDef.make({
   view: (h, model) => {
     const { row, activeThreadId } = h.props;
     const { awake, resting } = orderedManaged(row.managed);
+    const places = placesOfThreads(machinesOf(h.queries.machines));
     const cardOf = (thread: ThreadRow): RowCard => ({
       open: Option.exists(model.hoverCard, (id) => id === thread.threadId),
       nowMs: model.nowMs,
+      place: Option.fromUndefinedOr(places.get(thread.threadId)),
     });
 
     const header = Option.match(model.renaming, {

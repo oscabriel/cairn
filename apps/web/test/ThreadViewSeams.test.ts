@@ -129,7 +129,7 @@ describe("the thread view's regions", () => {
           { brainId: BRAIN_A, ...own },
         ]);
         assert.deepStrictEqual(placedProps(currentView, ThreadRequestsNoDeps), [
-          own,
+          { ...own, brainId: BRAIN_A },
         ]);
         assert.deepStrictEqual(placedProps(currentView, ReadOnlyBarNoDeps), []);
         assert.lengthOf(placedProps(currentView, ComposerNoDeps), 1);

@@ -1,6 +1,8 @@
 import type { RequestedApproval } from "@cairn/domain/aggregates/Approval";
 import type { CriterionRecord } from "@cairn/domain/aggregates/Goal";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
+import { UNCHECKED_HAND } from "@cairn/domain/HandStatus";
+import type { HandStatus } from "@cairn/domain/HandStatus";
 import {
   AccountId,
   ApprovalId,
@@ -9,9 +11,19 @@ import {
   ProjectId,
   ThreadId,
 } from "@cairn/domain/Ids";
-import { ModelSpec, NOTHING_SPENT } from "@cairn/domain/Types";
+import {
+  HandName,
+  HandPath,
+  ModelSpec,
+  NOTHING_SPENT,
+} from "@cairn/domain/Types";
 import type { ApprovalPayload, Budget, Judge } from "@cairn/domain/Types";
 import type { GoalPanel } from "@cairn/domain/views/GoalPanelView";
+import type {
+  HandLine,
+  HandThreadLine,
+  Machines,
+} from "@cairn/domain/views/MachinesView";
 import type {
   BrainSettings,
   ProviderLine,
@@ -264,3 +276,59 @@ export const launchModelOf = (args: unknown): unknown =>
   Predicate.hasProperty(args.input.launch, "model")
     ? args.input.launch.model
     : undefined;
+
+export const MAC = HandName.make("mac");
+
+export const MAC_FOLDER = HandPath.make("/Users/me/beds");
+
+export const ON_MAC: ThreadRecord["workspace"] = {
+  _tag: "HandFolder",
+  hand: MAC,
+  folder: MAC_FOLDER,
+};
+
+export const handLine = (
+  fields: {
+    readonly name?: HandName;
+    readonly title?: string;
+    readonly status?: HandStatus;
+    readonly folders?: Extract<
+      HandLine["hand"],
+      { readonly _tag: "Registered" }
+    >["folders"];
+  } = {}
+): HandLine => ({
+  name: fields.name ?? MAC,
+  hand: {
+    _tag: "Registered",
+    title: fields.title ?? "Potting shed Mac",
+    host: "shed.invalid",
+    runtime: "/opt/homebrew/bin/node",
+    agent: "/opt/homebrew/bin/codex",
+    home: ".cairn-hand",
+    folders: fields.folders ?? [],
+    status: fields.status ?? UNCHECKED_HAND,
+    registeredAt: AT,
+  },
+});
+
+export const handThread = (
+  fields: Partial<HandThreadLine> = {}
+): HandThreadLine => ({
+  threadId: THREAD,
+  hand: MAC,
+  folder: MAC_FOLDER,
+  working: false,
+  leftovers: [],
+  deleted: false,
+  ...fields,
+});
+
+export const machinesView = (fields: Partial<Machines> = {}) =>
+  viewOf<Machines>({
+    brainName: Option.some("Attic"),
+    projects: [],
+    hands: [],
+    threads: [],
+    ...fields,
+  });

@@ -595,8 +595,6 @@ export const SUBMIT_RETRY_BASE = Duration.millis(100);
 
 export const SUBMIT_RETRY_TIMES = 5;
 
-export const SUBMIT_CATCH_UP_STATUSES: ReadonlyArray<number> = [404, 409];
-
 export const SubmitFailed = Schema.Union([
   BrainRequestFailed,
   BrainUnavailable,
@@ -605,19 +603,14 @@ export const SubmitFailed = Schema.Union([
 
 export type SubmitFailed = typeof SubmitFailed.Type;
 
-const FINAL_TURN_REFUSAL_CODES: ReadonlySet<string> = new Set([
-  "thread_busy",
-  "thread_archived",
-  "nothing_to_continue",
-  "launch_failed",
+const CATCHING_UP_CODES: ReadonlySet<string> = new Set([
+  "not_found",
+  "thread_not_open",
 ]);
 
 export const isCatchingUp = (failure: SubmitFailed): boolean =>
   failure._tag === "BrainRequestFailed" &&
-  Option.exists(failure.status, (status) =>
-    SUBMIT_CATCH_UP_STATUSES.includes(status)
-  ) &&
-  !Option.exists(failure.code, (code) => FINAL_TURN_REFUSAL_CODES.has(code));
+  Option.exists(failure.code, (code) => CATCHING_UP_CODES.has(code));
 
 export const SUBMIT_RESENDS = 2;
 

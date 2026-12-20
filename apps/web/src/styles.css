@@ -3,6 +3,7 @@
 @custom-variant dark (&:is(.dark, .dark *));
 @custom-variant light (&:not(.dark, .dark *));
 
+@custom-variant short (@media (max-height: 30rem));
 @custom-variant any-hover {
   @media (any-hover: hover) {
     &:hover {
@@ -487,6 +488,22 @@ html[data-chat-width="wide"] {
 
   .file-link-labeled > .file-chip {
     margin-inline-start: 0.25rem;
+  }
+
+  .remote-file {
+    display: inline-flex;
+    max-width: 100%;
+    align-items: baseline;
+    gap: 0.25rem;
+    color: var(--ink-2);
+    font-family: var(--font-code);
+    font-size: 0.875em;
+  }
+
+  .remote-file > svg {
+    flex: none;
+    align-self: center;
+    color: var(--ink-3);
   }
 
   .thread-chip {

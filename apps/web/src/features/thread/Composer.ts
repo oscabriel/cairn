@@ -90,12 +90,19 @@ import {
 } from "../../queries/FileQueries.ts";
 import type { PathSearch } from "../../queries/FileQueries.ts";
 import {
-  callFailureText,
   commandFailureText,
   modeDescription,
   modeWord,
   PICKABLE_MODES,
+  sendFailureText,
 } from "../Describe.ts";
+import {
+  heldForGood,
+  heldUntilRunEnds,
+  isGone,
+  MachinePlace,
+  stoppingText,
+} from "../machines/MachinePlace.ts";
 import {
   ModelPickerNoDeps,
   NO_OPEN_REQUEST,
@@ -161,6 +168,7 @@ import {
   ComposerWidths,
   footerControlsClass,
   footerLayoutOf,
+  handPill,
   isCollapsed,
   isFolded,
   modeItemContent,
@@ -349,7 +357,7 @@ export const ComposerProps = Schema.Struct({
   sendShortcut: SendShortcut,
   followUp: FollowUpBehaviour,
   workspaceLabel: Schema.String,
-  onHand: Schema.optionalKey(Schema.Boolean),
+  place: Schema.optionalKey(MachinePlace),
   placeholder: Schema.String,
   history: Schema.Array(Schema.String),
 });
@@ -514,14 +522,14 @@ const brainSettingsOf = (
   AsyncResult.isSuccess(result) ? result.value.state : Option.none();
 
 export const modelChoiceOf = (
-  { target, onHand = false }: ComposerProps,
+  { target, place }: ComposerProps,
   heroModel: Option.Option<ModelSpec>,
   settings: Option.Option<BrainSettings>
 ): ModelChoice => {
   const fallback = Option.flatMap(settings, resolveFallbackModel);
   const named = target._tag === "Thread" ? target.model : heroModel;
 
-  if (onHand) {
+  if (place !== undefined) {
     return {
       chosen: Option.none(),
       stamp: Option.none(),
@@ -566,11 +574,74 @@ const sidebarOf = (queries: MenuQueries): Option.Option<SidebarFacts> =>
 const currentThreadOf = (target: ComposerTarget): Option.Option<ThreadId> =>
   target._tag === "Thread" ? Option.some(target.threadId) : Option.none();
 
+const placeOfProps = ({ place }: ComposerProps): Option.Option<MachinePlace> =>
+  Option.fromUndefinedOr(place);
+
+export const heldNoteOf = (props: ComposerProps): Option.Option<string> => {
+  const { target } = props;
+
+  return Option.flatMap(placeOfProps(props), (place) => {
+    if (target._tag !== "Thread") {
+      return Option.none();
+    }
+
+    if (target.working) {
+      return Option.some(
+        target.stopRequested ? stoppingText(place) : heldUntilRunEnds(place)
+      );
+    }
+
+    return isGone(place) ? Option.some(heldForGood(place)) : Option.none();
+  });
+};
+
+const heldNote = (
+  h: Html.H<ComposerMessage>,
+  held: Option.Option<string>,
+  collapsed: boolean
+) =>
+  Option.isSome(held) &&
+  !collapsed &&
+  h.p
+    .attrs({ role: "status", "data-slot": "hand-holds" })
+    .class("w-full px-2 pt-1 text-ink-2 [overflow-wrap:anywhere]", TYPE.small)
+    .children(held.value);
+
+const placePill = (
+  h: Html.H<ComposerMessage>,
+  layout: FooterLayout,
+  place: Option.Option<MachinePlace>,
+  label: string
+) =>
+  Option.match(place, {
+    onNone: () => workspaceLabel(h, layout, label),
+    onSome: (shown) => handPill(h, layout, shown),
+  });
+
+const footerLayoutFor = (
+  model: ComposerModel,
+  facts: {
+    readonly working: boolean;
+    readonly held: boolean;
+    readonly onHand: boolean;
+  }
+): FooterLayout =>
+  footerLayoutOf({
+    width: Option.map(
+      model.width,
+      (width) => width - dictateWidthOf(model.dictation)
+    ),
+    showsFollowUps: facts.working && hasWords(model) && !facts.held,
+    showsStash: model.stashed.length > 0,
+    onHand: facts.onHand,
+  });
+
 const offeredAppCommands = (
-  target: ComposerTarget,
+  { target, place }: ComposerProps,
   queries: MenuQueries
 ): ReadonlyArray<AppCommand> =>
   appCommandsOf({
+    picksModel: place === undefined,
     inThread: target._tag === "Thread",
     working:
       target._tag === "Thread" && target.working && !target.stopRequested,
@@ -600,7 +671,7 @@ const menuOf = (
       }
 
       const items = matchingItems(
-        offeredAppCommands(props.target, queries),
+        offeredAppCommands(props, queries),
         listedCommands(queries.commands),
         trigger
       );
@@ -634,7 +705,7 @@ const submitted = (
           ? ComposerMessage.RefusedSendAttachments({
               attachments: failure.attachments,
             })
-          : ComposerMessage.FailedSend({ reason: callFailureText(failure) }),
+          : ComposerMessage.FailedSend({ reason: sendFailureText(failure) }),
     })
   );
 
@@ -913,6 +984,10 @@ const sendAs = (steer: boolean) =>
         : finishing.run(finishDictation(listening.value.id));
     }
 
+    if (Option.isSome(heldNoteOf($.props))) {
+      return $.model;
+    }
+
     const plan = sendPlan($.props, $.model, steer, choiceNow($));
 
     return $.set(plan.model)
@@ -1075,6 +1150,9 @@ interface AddedPlan {
   readonly commands: ReadonlyArray<ReturnType<typeof stagedOf>>;
 }
 
+const noFilesOn = ({ title }: MachinePlace): string =>
+  `This thread runs on ${title}, which takes text only. The files were not added.`;
+
 const addedPlan = (
   props: ComposerProps,
   model: ComposerModel,
@@ -1082,6 +1160,17 @@ const addedPlan = (
 ): AddedPlan => {
   if (files.length === 0 || model.inFlight) {
     return { model: { ...model, dragging: false }, commands: [] };
+  }
+
+  if (props.place !== undefined) {
+    return {
+      model: {
+        ...model,
+        dragging: false,
+        error: Option.some(noFilesOn(props.place)),
+      },
+      commands: [],
+    };
   }
 
   const added = addedFiles(
@@ -2556,6 +2645,7 @@ const handleDictated = ComposerDef.update(
 
 interface SendActionsInput {
   readonly working: boolean;
+  readonly held: boolean;
   readonly hasDraft: boolean;
   readonly blocked: boolean;
   readonly waiting: boolean;
@@ -2603,6 +2693,7 @@ const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
 
   return h.div.class("flex shrink-0 items-center gap-1.5").children(
     working &&
+      !input.held &&
       hasDraft && [
         followUpButton(h, input, !steersByDefault),
         followUpButton(h, input, steersByDefault),
@@ -2615,7 +2706,8 @@ const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
           size: "small",
           variant: "primary",
           isBusy: (sending || waiting) && !steer,
-          isDisabled: !hasDraft || input.blocked || sending || waiting,
+          isDisabled:
+            !hasDraft || input.held || input.blocked || sending || waiting,
           onPress: Option.some(ComposerMessage.PressedSend()),
         },
         ["Send"]
@@ -2626,7 +2718,7 @@ const sendActions = (h: Html.H<ComposerMessage>, input: SendActionsInput) => {
         {
           ...buttonDefaults<ComposerMessage>(),
           size: "small",
-          variant: hasDraft ? "secondary" : "danger",
+          variant: hasDraft && !input.held ? "secondary" : "danger",
           isBusy: input.stopping,
           isDisabled: input.stopRequested,
           onPress: Option.some(ComposerMessage.ClickedStop()),
@@ -2912,10 +3004,12 @@ export const ComposerNoDeps = ComposerDef.make({
     FailedChange: ($, { reason }) => $.evolve({ error: Option.some(reason) }),
     ChangedKeyboard: ($, { open }) => $.evolve({ keyboardOpen: open }),
     PressedPickerKey: ($, { part }) =>
-      $.evolve({
-        expanded: true,
-        pickerRequest: { count: $.model.pickerRequest.count + 1, part },
-      }),
+      $.props.place === undefined
+        ? $.evolve({
+            expanded: true,
+            pickerRequest: { count: $.model.pickerRequest.count + 1, part },
+          })
+        : $.model,
     ChangedModeMenu: ($, { open, byKey }) =>
       $.evolve({ modeMenuOpen: open, modeMenuByKey: open && byKey }),
     MeasuredWidth: ($, { width }) => $.evolve({ width: Option.some(width) }),
@@ -3000,17 +3094,16 @@ export const ComposerNoDeps = ComposerDef.make({
       draft: model.draft,
       empty: !hasContent(model),
     };
+    const place = placeOfProps(h.props);
+    const held = heldNoteOf(h.props);
     const onSendKey = sendKey(sendContext);
     const hasDraft = hasWords(model);
     const waiting = Option.isSome(model.pendingSend);
     const lengthNotice = lengthNoticeOf(model.draft.trim().length);
-    const layout = footerLayoutOf({
-      width: Option.map(
-        model.width,
-        (width) => width - dictateWidthOf(model.dictation)
-      ),
-      showsFollowUps: working && hasDraft,
-      showsStash: model.stashed.length > 0,
+    const layout = footerLayoutFor(model, {
+      working,
+      held: Option.isSome(held),
+      onHand: Option.isSome(place),
     });
     const collapsed = collapsedOf(model, target, menuOpen);
     const look = composerLookOf(collapsed);
@@ -3125,17 +3218,18 @@ export const ComposerNoDeps = ComposerDef.make({
                 return ComposerMessage.AddedFiles({ files });
               }
 
-              return pastesAsFile({
-                text,
-                draftLength: model.draft.length,
-                attachmentCount: model.attachments.length,
-                inFlight: model.inFlight,
-              })
+              return h.props.place === undefined &&
+                pastesAsFile({
+                  text,
+                  draftLength: model.draft.length,
+                  attachmentCount: model.attachments.length,
+                  inFlight: model.inFlight,
+                })
                 ? ComposerMessage.PastedText({
                     text,
                     file: pastedFile(
                       text,
-                      model.attachments.map((held) => held.name)
+                      model.attachments.map(({ name }) => name)
                     ),
                   })
                 : undefined;
@@ -3155,7 +3249,7 @@ export const ComposerNoDeps = ComposerDef.make({
           .class(look.footer)
           .children(
             h.div.class(footerControlsClass(look, layout)).children(
-              attachButton(h, scope, h.props.onHand === true),
+              attachButton(h, scope, Option.isSome(place)),
               dictateButton(
                 h,
                 model.dictation,
@@ -3165,7 +3259,7 @@ export const ComposerNoDeps = ComposerDef.make({
               modelPicker(h, {
                 scope,
                 choice,
-                onHand: h.props.onHand === true,
+                onHand: Option.isSome(place),
                 openRequest: model.pickerRequest,
               }),
               modeControl(h, {
@@ -3190,14 +3284,15 @@ export const ComposerNoDeps = ComposerDef.make({
                   ComposerMessage.ChangedStashMenu({ open, byKey: false }),
                 onPick: (id) => ComposerMessage.PickedStash({ id }),
               }),
-              workspaceLabel(h, layout, h.props.workspaceLabel)
+              placePill(h, layout, place, h.props.workspaceLabel)
             ),
             h.span
               .attr("id", hintId)
               .class("sr-only")
-              .children(sendHint(sendContext)),
+              .children(Option.getOrElse(held, () => sendHint(sendContext))),
             sendActions(h, {
               working,
+              held: Option.isSome(held),
               hasDraft,
               blocked: needsModel,
               waiting,
@@ -3209,6 +3304,7 @@ export const ComposerNoDeps = ComposerDef.make({
               followUp: h.props.followUp,
             })
           ),
+        heldNote(h, held, look.collapsed),
         Option.isSome(lengthNotice) &&
           h.p
             .attrs({ role: "status", "data-slot": "length-left" })

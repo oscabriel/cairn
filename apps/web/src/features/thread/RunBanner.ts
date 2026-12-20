@@ -16,6 +16,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
+import type { Status } from "../../kit/Badge.ts";
 import { Banner } from "../../kit/Banner.ts";
 import { Button, buttonDefaults, IconButton } from "../../kit/Button.ts";
 import { TYPE } from "../../kit/Classes.ts";
@@ -29,10 +30,21 @@ import {
   launchFailureText,
   providerWordsText,
   runFailureText,
+  threadStandingOf,
   usageLimitResetText,
   usageLimitResumeText,
+  withoutOutcomeLead,
 } from "../Describe.ts";
 import type { CommandFailure } from "../Describe.ts";
+import {
+  handRunLines,
+  handStandingOf,
+  isCorrected,
+  lostLinkDetail,
+  standingStatus,
+} from "../HandStanding.ts";
+import type { HandStanding } from "../HandStanding.ts";
+import { MachinePlace } from "../machines/MachinePlace.ts";
 import { threadOf } from "./ThreadDetailResult.ts";
 import { LOCAL_ZONE } from "./TimeFormat.ts";
 
@@ -55,6 +67,7 @@ export const RunBannerMessage = UiSchema.TaggedEnum({
   ClickedLimitResume: { failureKey: FailureKey, arm: Schema.Boolean },
   LimitResumeChanged: {},
   LimitResumeFailed: { failureKey: FailureKey, reason: Schema.String },
+  ToggledWhole: { failureKey: FailureKey },
 });
 
 export type RunBannerMessage = typeof RunBannerMessage.Type;
@@ -62,6 +75,7 @@ export type RunBannerMessage = typeof RunBannerMessage.Type;
 export const RunBannerProps = Schema.Struct({
   brainId: BrainId,
   threadId: ThreadId,
+  place: Schema.optionalKey(MachinePlace),
 });
 
 export const RunBannerModel = Schema.Struct({
@@ -69,6 +83,7 @@ export const RunBannerModel = Schema.Struct({
   continuing: Schema.Option(FailureKey),
   retrying: Schema.Option(FailureKey),
   changingResume: Schema.Option(FailureKey),
+  whole: Schema.Option(FailureKey),
   refusal: Schema.Option(
     Schema.Struct({ failureKey: FailureKey, reason: Schema.String })
   ),
@@ -85,6 +100,8 @@ interface FailedRun {
   readonly couldNotStart: boolean;
   readonly canTryAgain: boolean;
   readonly onHand: boolean;
+  readonly run: ThreadRecord["run"];
+  readonly standing: Option.Option<HandStanding>;
   readonly resumable: boolean;
   readonly resumesAt: Option.Option<DateTime.Utc>;
 }
@@ -94,9 +111,10 @@ const titleOf = (failed: FailedRun): string => {
     return "This thread could not start.";
   }
 
-  return failed.onHand && failed.failure === "unknown"
-    ? "How this thread's last run ended is not known."
-    : "This thread's last run failed.";
+  return Option.match(failed.standing, {
+    onNone: () => "This thread's last run failed.",
+    onSome: (standing) => `${standingStatus(standing).word}.`,
+  });
 };
 
 const failedRunOf =
@@ -112,6 +130,8 @@ const failedRunOf =
           couldNotStart: couldNotStart(threadId, thread.run),
           canTryAgain: canRetryLaunch(thread),
           onHand: thread.workspace._tag === "HandFolder",
+          run: thread.run,
+          standing: threadStandingOf(threadId, thread),
           resumable: Option.isSome(limitedRunOf(thread, threadId)),
           resumesAt: Option.flatMap(thread.run.runId, (runId) =>
             Option.map(armedFor(thread, runId), (armed) => armed.at)
@@ -320,6 +340,11 @@ const runDetailOf = (
         ...Option.toArray(Option.map(failed.providerWords, providerWordsText)),
       ].join(" ");
 
+const FIRST_SENTENCE = /^.*?[.!?](?=\s)/su;
+
+export const leadingSentence = (text: string): string =>
+  FIRST_SENTENCE.exec(text)?.[0] ?? text;
+
 const launchDetailOf = (failed: FailedRun): string =>
   Option.getOrElse(failed.providerWords, () =>
     launchFailureText(failed.failure)
@@ -385,11 +410,118 @@ const limitResumeButton = (
     [Option.isSome(failed.resumesAt) ? "Cancel auto-resume" : "Resume at reset"]
   );
 
+const wholeButton = (
+  h: Html.H<RunBannerMessage>,
+  failed: FailedRun,
+  whole: boolean
+) =>
+  Button(
+    h,
+    {
+      ...buttonDefaults<RunBannerMessage>(),
+      size: "small",
+      variant: "ghost",
+      label: Option.some(whole ? "Less about this run" : "More about this run"),
+      onPress: Option.some(
+        RunBannerMessage.ToggledWhole({ failureKey: failed.failureKey })
+      ),
+    },
+    [whole ? "Less" : "More"]
+  );
+
 const offersTryAgain = (failed: FailedRun): boolean =>
   failed.couldNotStart && failed.canTryAgain;
 
 const offersContinue = (failed: FailedRun): boolean =>
   !failed.couldNotStart && !failed.archived && !failed.onHand;
+
+interface HandNotice {
+  readonly status: Status;
+  readonly lines: ReadonlyArray<string>;
+  readonly dismisses: Option.Option<FailureKey>;
+}
+
+const CORRECTED: Status = {
+  tone: "neutral",
+  mark: "info",
+  word: "Outcome corrected",
+};
+
+const UNCONFIRMED: Status = {
+  tone: "waiting",
+  mark: "warning",
+  word: "End not confirmed",
+};
+
+const handNoticeOf = (
+  { run }: ThreadRecord,
+  title: string
+): Option.Option<HandNotice> => {
+  const lines = handRunLines(run, title);
+
+  if (lines.length === 0) {
+    return Option.none();
+  }
+
+  const live = Option.map(
+    Option.filter(
+      handStandingOf(run, true),
+      (standing) => standing !== "stopped"
+    ),
+    standingStatus
+  );
+
+  if (Option.isSome(live)) {
+    return Option.map(lostLinkDetail(run), (detail) => ({
+      status: live.value,
+      lines: [...lines, detail],
+      dismisses: Option.none(),
+    }));
+  }
+
+  return Option.some({
+    status: isCorrected(run) ? CORRECTED : UNCONFIRMED,
+    lines,
+    dismisses: Option.some({ runId: run.runId, endedAt: run.endedAt }),
+  });
+};
+
+const dismissButton = (h: Html.H<RunBannerMessage>, failureKey: FailureKey) =>
+  IconButton(
+    h,
+    {
+      ...buttonDefaults<RunBannerMessage>(),
+      size: "small",
+      variant: "ghost",
+      onPress: Option.some(RunBannerMessage.ClickedDismiss({ failureKey })),
+    },
+    "Dismiss",
+    Icon(h, "X", "small")
+  );
+
+const BANNER_STACK =
+  "flex flex-col gap-(--space-1) px-(--space-4) pb-(--space-2)";
+
+const handNotice = (
+  h: Html.H<RunBannerMessage>,
+  { dismisses, lines, status }: HandNotice
+) =>
+  h.div.class("contents").children(
+    h.div
+      .attr("data-slot", "hand-notice")
+      .class(BANNER_STACK)
+      .children(
+        Banner(h, {
+          tone: status.tone,
+          mark: Option.some(status.mark),
+          title: `${status.word}.`,
+          detail: Option.some(lines.join(" ")),
+          actions: Option.toArray(
+            Option.map(dismisses, (key) => dismissButton(h, key))
+          ),
+        })
+      )
+  );
 
 const hiddenBy = (model: RunBannerModel, failed: FailedRun): boolean =>
   !offersTryAgain(failed) && sameFailure(model.dismissed, failed.failureKey);
@@ -400,9 +532,16 @@ export const RunBannerNoDeps = RunBannerDef.make({
     continuing: Option.none(),
     retrying: Option.none(),
     changingResume: Option.none(),
+    whole: Option.none(),
     refusal: Option.none(),
   }),
   update: {
+    ToggledWhole: ($, { failureKey }) =>
+      $.evolve({
+        whole: sameFailure($.model.whole, failureKey)
+          ? Option.none()
+          : Option.some(failureKey),
+      }),
     ClickedContinue: handleClickedContinue,
     MintedContinue: handleMintedContinue,
     ContinueAccepted: ($) => $.model,
@@ -416,68 +555,77 @@ export const RunBannerNoDeps = RunBannerDef.make({
     LimitResumeFailed: handleLimitResumeFailed,
   },
   view: (h, model) => {
-    const shown = Option.filter(
-      Option.flatMap(threadOf(h.queries.detail), failedRunOf(h.props.threadId)),
-      (failed) => !hiddenBy(model, failed)
-    );
+    const thread = threadOf(h.queries.detail);
+    const shown = Option.flatMap(thread, failedRunOf(h.props.threadId));
+    const machine = h.props.place?.title ?? "That machine";
 
     if (Option.isNone(shown)) {
-      return h.div.class("contents");
+      const notice = Option.filter(
+        Option.flatMap(thread, (known) => handNoticeOf(known, machine)),
+        ({ dismisses }) =>
+          !Option.exists(dismisses, (key) => sameFailure(model.dismissed, key))
+      );
+
+      return Option.isSome(notice)
+        ? handNotice(h, notice.value)
+        : h.div.class("contents");
     }
 
     const failed = shown.value;
+
+    if (hiddenBy(model, failed)) {
+      return h.div.class("contents");
+    }
+
     const reset =
       failed.failure === "usage_limit"
         ? usageResetFrom(h.queries.usage, failed.model)
         : Option.none();
-    const detail = failed.couldNotStart
+    const told = failed.couldNotStart
       ? launchDetailOf(failed)
-      : runDetailOf(failed, reset);
+      : Option.match(failed.standing, {
+          onNone: () => runDetailOf(failed, reset),
+          onSome: () => withoutOutcomeLead(runDetailOf(failed, reset)),
+        });
+    const lead = leadingSentence(told);
+    const folds = Option.isSome(failed.standing) && lead !== told;
+    const whole = sameFailure(model.whole, failed.failureKey);
+    const detail = folds && !whole ? lead : told;
+    const look = Option.map(failed.standing, standingStatus);
+    const lines = failed.onHand ? handRunLines(failed.run, machine) : [];
     const refusal = Option.filter(model.refusal, (refused) =>
       Equal.equals(refused.failureKey, failed.failureKey)
     );
-    const dismiss = IconButton(
-      h,
-      {
-        ...buttonDefaults<RunBannerMessage>(),
-        size: "small",
-        variant: "ghost",
-        onPress: Option.some(
-          RunBannerMessage.ClickedDismiss({ failureKey: failed.failureKey })
-        ),
-      },
-      "Dismiss",
-      Icon(h, "X", "small")
-    );
+    const dismiss = dismissButton(h, failed.failureKey);
 
     return h.div.class("contents").children(
-      h.div
-        .class("flex flex-col gap-(--space-1) px-(--space-4) pb-(--space-2)")
-        .children(
-          Banner(h, {
-            tone: "failed",
-            mark: Option.none(),
-            title: titleOf(failed),
-            detail: Option.some(detail),
-            actions: [
-              ...(offersTryAgain(failed)
-                ? [tryAgainButton(h, model, failed)]
-                : []),
-              ...(failed.resumable
-                ? [limitResumeButton(h, model, failed)]
-                : []),
-              ...(offersContinue(failed)
-                ? [continueButton(h, model, failed)]
-                : []),
-              ...(offersTryAgain(failed) ? [] : [dismiss]),
-            ],
+      h.div.class(BANNER_STACK).children(
+        Banner(h, {
+          tone: Option.match(look, {
+            onNone: () => "failed" as const,
+            onSome: ({ tone }) => tone,
           }),
-          Option.isSome(refusal) &&
-            h.p
-              .attrs({ role: "alert", "data-slot": "run-banner-error" })
-              .class("text-tone-failed", TYPE.small)
-              .children(refusal.value.reason)
-        )
+          mark: Option.map(look, ({ mark }) => mark),
+          title: titleOf(failed),
+          detail: Option.some([detail, ...lines].join(" ")),
+          actions: [
+            ...(offersTryAgain(failed)
+              ? [tryAgainButton(h, model, failed)]
+              : []),
+            ...(failed.resumable ? [limitResumeButton(h, model, failed)] : []),
+            ...(offersContinue(failed)
+              ? [continueButton(h, model, failed)]
+              : []),
+            ...(folds ? [wholeButton(h, failed, whole)] : []),
+            ...(offersTryAgain(failed) ? [] : [dismiss]),
+          ],
+        }),
+        Option.isSome(refusal) &&
+          h.p
+            .attrs({ role: "alert", "data-slot": "run-banner-error" })
+            .class("text-tone-failed", TYPE.small)
+            .children(refusal.value.reason)
+      )
     );
   },
 });

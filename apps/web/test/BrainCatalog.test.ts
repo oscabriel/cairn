@@ -518,6 +518,7 @@ describe(ClientSettings, () => {
       panelWidth: 560,
       sidebarWidth: 256,
       sidebarHidden: false,
+      advancedSettingsOpen: false,
       thinkingByModel: {},
       keyBindings: {},
       terminalFontFamily: "",

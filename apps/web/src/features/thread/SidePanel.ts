@@ -21,6 +21,7 @@ import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
 import { SCRIM_CLASS } from "../../kit/Sheet.ts";
 import { SaveClientSettings } from "../../queries/ClientCommands.ts";
+import { MachinePlace, NOT_ON_A_HAND_YET } from "../machines/MachinePlace.ts";
 import { pressedKey } from "../shell/ThreadKeys.ts";
 import type { ThreadKeyPayload } from "../shell/ThreadKeys.ts";
 import { ChangesPanelNoDeps } from "./changes/ChangesPanel.ts";
@@ -58,6 +59,7 @@ export const SidePanelProps = Schema.Struct({
   keys: PanelKeys,
   escapeHeld: Schema.Boolean,
   hasComposer: Schema.Boolean,
+  place: Schema.optionalKey(MachinePlace),
 });
 
 export type SidePanelProps = typeof SidePanelProps.Type;
@@ -817,7 +819,11 @@ const tabBody = (
           h.p
             .attr("role", "status")
             .class("p-(--space-4) text-ink-3", TYPE.ui)
-            .children("This thread has no folder to open files from."),
+            .children(
+              props.place === undefined
+                ? "This thread has no folder to open files from."
+                : `This thread's files are on ${props.place.title}. Cairn cannot open them from here yet.`
+            ),
         onSome: (root) =>
           FilePreviewPanelNoDeps(h, {
             key: `${Option.getOrElse(owner, () => props.threadId)}:${target.path}`,
@@ -977,6 +983,20 @@ export const SurfaceFocus = Mount.make(
     })
 );
 
+const OFF_A_HAND: ReadonlySet<string> = new Set([
+  "Terminal",
+  "Files",
+  "Changes",
+]);
+
+export const unavailableWhy = (
+  { place }: SidePanelProps,
+  { available, label }: Surface
+): Option.Option<string> =>
+  !available && place !== undefined && OFF_A_HAND.has(label)
+    ? Option.some(NOT_ON_A_HAND_YET)
+    : Option.none();
+
 const launcher = (h: Html.H<SidePanelMessage>, props: SidePanelProps) =>
   h.div
     .attrs({
@@ -1001,20 +1021,34 @@ const launcher = (h: Html.H<SidePanelMessage>, props: SidePanelProps) =>
               .attrs({
                 type: "button",
                 disabled: item.available ? undefined : "",
-                "aria-label": item.label,
+                "aria-label": [
+                  item.label,
+                  ...Option.toArray(unavailableWhy(props, item)),
+                ].join(", "),
                 "aria-keyshortcuts": item.shortcut,
               })
               .class(
                 classNames(
-                  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-(--radius-small) px-2.5 text-start text-ink-2 enabled:hover:bg-select-2 enabled:hover:text-ink-1 disabled:cursor-default disabled:opacity-40",
+                  "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-(--radius-small) px-2.5 text-start text-ink-2 enabled:hover:bg-select-2 enabled:hover:text-ink-1 disabled:cursor-default disabled:text-ink-3",
                   FOCUS_RING_INSET
                 ),
                 TYPE.ui
               )
               .on("click", pickedSurface(item.tab))
               .children(
-                Icon(h, item.icon),
-                h.span.class("flex-1").children(item.label),
+                h.span
+                  .class(
+                    "flex min-w-0 flex-1 items-center gap-2.5",
+                    !item.available && "opacity-40"
+                  )
+                  .children(Icon(h, item.icon), h.span.children(item.label)),
+                Option.isSome(unavailableWhy(props, item)) &&
+                  h.span
+                    .attr("data-slot", "surface-why")
+                    .class("shrink-0 text-ink-2", TYPE.small)
+                    .children(
+                      Option.getOrElse(unavailableWhy(props, item), () => "")
+                    ),
                 h.kbd
                   .class(
                     "inline-flex size-5 items-center justify-center rounded-(--radius-small) bg-select-1 font-sans text-ink-3",

@@ -22,6 +22,7 @@ export interface AppCommand {
 
 export interface AppCommandStanding {
   readonly inThread: boolean;
+  readonly picksModel: boolean;
   readonly working: boolean;
   readonly refreshable: boolean;
 }
@@ -37,12 +38,16 @@ export const appCommandLabel = (listed: AppCommand): string =>
 export const appCommandsOf = (
   standing: AppCommandStanding
 ): ReadonlyArray<AppCommand> => [
-  command(
-    "model",
-    standing.inThread
-      ? "Choose the model for this thread"
-      : "Choose the model for the new thread"
-  ),
+  ...(standing.picksModel
+    ? [
+        command(
+          "model",
+          standing.inThread
+            ? "Choose the model for this thread"
+            : "Choose the model for the new thread"
+        ),
+      ]
+    : []),
   ...(standing.inThread ? [command("find", "Find text in this thread")] : []),
   ...(standing.working ? [command("stop", "Stop the running turn")] : []),
   ...(standing.refreshable

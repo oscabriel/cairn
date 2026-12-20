@@ -27,6 +27,7 @@ import {
   Title,
 } from "@cairn/domain/Types";
 import type { CheckpointLine } from "@cairn/domain/views/ChangedFilesView";
+import type { Machines } from "@cairn/domain/views/MachinesView";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
 import type {
@@ -104,8 +105,17 @@ import {
   commandFailureText,
   describeThreadState,
   modesOffered,
+  threadStandingOf,
   titleOr,
 } from "../Describe.ts";
+import { stopAskedThere } from "../HandStanding.ts";
+import {
+  machinesOf,
+  onPlace,
+  placeOfWorkspace,
+  placesOfThreads,
+} from "../machines/MachinePlace.ts";
+import type { MachinePlace } from "../machines/MachinePlace.ts";
 import { resolveFallbackModel } from "../models/ModelResolution.ts";
 import { LoadAttachmentImage } from "./AttachmentImage.ts";
 import {
@@ -114,7 +124,13 @@ import {
   checkpointsOf,
 } from "./changes/ChangedFilesCard.ts";
 import { ComposerNoDeps, ComposerTarget, OutboxState } from "./Composer.ts";
-import { openingFocus, pasteAtEnd, strayPastes } from "./ComposerFocus.ts";
+import {
+  COARSE_POINTER,
+  openingFocus,
+  pasteAtEnd,
+  strayPastes,
+  takesOpeningFocus,
+} from "./ComposerFocus.ts";
 import {
   DownloadFolderFile,
   folderDownloadFailureText,
@@ -192,7 +208,7 @@ import {
   TerminalRequest,
 } from "./terminal/TerminalRequests.ts";
 import { canDeleteThread } from "./ThreadDelete.ts";
-import { detailOf, threadOf } from "./ThreadDetailResult.ts";
+import { detailOf, threadOf, usesHand } from "./ThreadDetailResult.ts";
 import {
   earlierMatchesOf,
   findBar,
@@ -357,6 +373,7 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   JumpedTo: { key: Schema.String },
   PressedEscape: {},
   TypedToFocus: { key: Schema.String },
+  SettledLastRequest: {},
   GotOutbox: {
     requestId: Schema.String,
     text: Schema.String,
@@ -450,6 +467,8 @@ export const FIND_DEBOUNCE = Duration.millis(100);
 export const THREAD_PLACEHOLDER =
   "Write to this thread. @ files, $ skills, / commands";
 
+export const HAND_THREAD_PLACEHOLDER = "Write to this thread. / commands";
+
 export const TICK_WORKING = Duration.seconds(1);
 
 export const TICK_IDLE = Duration.seconds(30);
@@ -494,6 +513,11 @@ const ThreadViewDef = Html.component({
     sidebar: {
       query: CairnUi.ShellSidebarView,
       args: () => ({ key: BRAIN_KEY }),
+    },
+    machines: {
+      query: CairnUi.MachinesView,
+      args: ({ queries }) =>
+        usesHand(detailOf(queries.detail)) ? { key: BRAIN_KEY } : undefined,
     },
     checkpoints: {
       query: CairnUi.ChangedFilesView,
@@ -566,6 +590,23 @@ const FocusComposer = Command.make(
           "end"
         );
         field.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+
+      return ThreadViewMessage.Ignored();
+    })
+);
+
+export const ReturnToComposer = Command.make(
+  "ReturnToComposer",
+  { args: { threadId: Schema.String } },
+  ({ threadId }) =>
+    Effect.sync(() => {
+      const coarse = globalThis.matchMedia(COARSE_POINTER).matches;
+
+      if (takesOpeningFocus(document.activeElement, coarse)) {
+        document
+          .querySelector<HTMLTextAreaElement>(composerSelector(threadId))
+          ?.focus({ preventScroll: true });
       }
 
       return ThreadViewMessage.Ignored();
@@ -659,6 +700,7 @@ const isWorking = (thread: Option.Option<ThreadRecord>): boolean =>
 const childrenOf = (detail: ThreadDetail): ReadonlyArray<SubagentChild> =>
   detail.children.map((child) => {
     const state = describeThreadState({
+      standing: threadStandingOf(child.threadId, child.thread),
       activity: child.thread.run.activity,
       failure: child.thread.run.errorClass,
       couldNotStart: couldNotStart(child.threadId, child.thread.run),
@@ -672,6 +714,7 @@ const childrenOf = (detail: ThreadDetail): ReadonlyArray<SubagentChild> =>
         .map((line) => line.approval.kind),
       liveChildren: 0,
       unseen: false,
+      isSubagent: true,
     });
 
     return {
@@ -720,6 +763,7 @@ const deriveContext = (
 
   return {
     phase,
+    stopping: Option.exists(thread, ({ run }) => stopAskedThere(run)),
     runStartedAtMs: Option.flatMap(thread, (shown) =>
       Option.map(shown.run.startedAt, DateTime.toEpochMillis)
     ),
@@ -915,7 +959,7 @@ const handleMintedRefresh = ThreadViewDef.update(
     if (Option.isNone(workspace)) {
       return $.evolve({
         error: Option.some(
-          "This thread's agent runs on a hand, so its conversation cannot start over from here."
+          "This thread's agent runs on another machine, so its conversation cannot start over from here."
         ),
       });
     }
@@ -1795,6 +1839,23 @@ export const keyMessage =
       : ThreadViewMessage.TypedToFocus({ key: payload.key });
   };
 
+const placesOf = (
+  machines: Option.Option<Machines>,
+  detail: Option.Option<ThreadDetail>
+): ReadonlyMap<string, MachinePlace> =>
+  new Map<string, MachinePlace>([
+    ...placesOfThreads(machines),
+    ...Option.match(detail, {
+      onNone: () => [],
+      onSome: ({ children }) =>
+        children.flatMap(({ thread, threadId }) =>
+          Option.toArray(placeOfWorkspace(machines, thread.workspace)).map(
+            (place) => [threadId, place] as const
+          )
+        ),
+    }),
+  ]);
+
 const workspaceLabel = (thread: ThreadRecord): string =>
   Match.valueTags(thread.workspace, {
     ProjectCheckout: ({ branch }) => titleOr(branch, "Project checkout"),
@@ -1853,7 +1914,9 @@ const rowContext = (
   folder: Option.Option<string>,
   sidebar: Option.Option<ShellSidebar>,
   quotable: boolean,
-  rewind: Option.Option<RewindActions<ThreadViewMessage>>
+  rewind: Option.Option<RewindActions<ThreadViewMessage>>,
+  place: Option.Option<MachinePlace>,
+  places: ReadonlyMap<string, MachinePlace>
 ): RowContext<ThreadViewMessage> => ({
   brainId: props.brainId,
   threadId: props.threadId,
@@ -1900,6 +1963,8 @@ const rowContext = (
       ThreadViewMessage.ClickedDownloadFile({ path: target.path })
     ),
   })),
+  elsewhere: place,
+  places,
   onRunInTerminal: Option.map(
     folder,
     () => (command: string) => ThreadViewMessage.RanInTerminal({ command })
@@ -1977,7 +2042,7 @@ const onScreenSlots = (h: Html.H<ThreadViewMessage>, props: ThreadViewProps) =>
             .class("items-center justify-center text-ink-3")
             .children(Icon(h, "Image", "small"))
         ),
-    (line: ApprovalLine) => requestCard(h, line),
+    (line: ApprovalLine) => requestCard(h, line, Option.some(props.brainId)),
     (attachment: AttachmentRef) =>
       h.span
         .key(attachment.id)
@@ -2075,7 +2140,9 @@ const transcriptBody = (
   found: AsyncResult.AsyncResult<
     { readonly matches: ReadonlyArray<ThreadFindMatch> },
     unknown
-  >
+  >,
+  place: Option.Option<MachinePlace>,
+  places: ReadonlyMap<string, MachinePlace>
 ) => {
   const list = framedList(model.list, rows, entries, model.outbox);
   const matches = model.findOpen
@@ -2105,7 +2172,9 @@ const transcriptBody = (
     folder,
     sidebar,
     quotable,
-    rewind
+    rewind,
+    place,
+    places
   );
   const unlinked = { ...context, linkedRequest: Option.none() };
   const live = onScreenSlots(h, props);
@@ -2211,11 +2280,20 @@ const opensTerminal = (
   Option.isSome(folder) &&
   Option.exists(thread, (shown) => !shown.archived && !shown.deleted);
 
+const handProp = (
+  place: Option.Option<MachinePlace>
+): { readonly place?: MachinePlace } =>
+  Option.match(place, {
+    onNone: () => ({}),
+    onSome: (shown) => ({ place: shown }),
+  });
+
 const footerOf = (
   h: Html.H<ThreadViewMessage>,
   props: ThreadViewProps,
   thread: Option.Option<ThreadRecord>,
-  history: ReadonlyArray<string>
+  history: ReadonlyArray<string>,
+  place: Option.Option<MachinePlace>
 ) =>
   Option.match(thread, {
     onNone: () => null,
@@ -2242,13 +2320,19 @@ const footerOf = (
                     working:
                       shown.run.activity === "working" ||
                       shown.run.activity === "preparing",
-                    stopRequested: shown.stopRequested,
+                    stopRequested:
+                      shown.stopRequested || stopAskedThere(shown.run),
                   }),
                   sendShortcut: props.sendShortcut,
                   followUp: props.followUp,
-                  workspaceLabel: workspaceLabel(shown),
-                  onHand: shown.workspace._tag === "HandFolder",
-                  placeholder: THREAD_PLACEHOLDER,
+                  workspaceLabel: Option.match(place, {
+                    onNone: () => workspaceLabel(shown),
+                    onSome: onPlace,
+                  }),
+                  ...handProp(place),
+                  placeholder: Option.isSome(place)
+                    ? HAND_THREAD_PLACEHOLDER
+                    : THREAD_PLACEHOLDER,
                   history,
                 },
                 onEmit: {
@@ -2687,6 +2771,8 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     PressedEscape: handlePressedEscape,
     TypedToFocus: ($, { key }) =>
       $.run(FocusComposer.make({ key, threadId: $.props.threadId })),
+    SettledLastRequest: ($) =>
+      $.run(ReturnToComposer.make({ threadId: $.props.threadId })),
     GotOutbox: handleGotOutbox,
     WithdrewQueued: ($, { requestIds }) =>
       $.evolve({
@@ -2802,6 +2888,10 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
         shown.workspace._tag !== "ScratchDir"
     );
     const folder = shownFolderOf(thread, props.projectRoot);
+    const machines = machinesOf(h.queries.machines);
+    const place = Option.flatMap(thread, ({ workspace }) =>
+      placeOfWorkspace(machines, workspace)
+    );
     const link = shownLink(props, h.reads.openedLink);
     const transcriptState = transcriptOf(h.queries.transcript);
     const history = Option.match(transcriptState, {
@@ -2827,6 +2917,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
     const header = threadHeader(h, {
       thread,
       untitled: untitledOf(props, thread, sidebar),
+      place,
       namesProject: props.isProjectThread,
       panel: model.panelShown,
       goal,
@@ -2900,7 +2991,9 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                   }),
               })
             : Option.none(),
-          h.queries.find
+          h.queries.find,
+          place,
+          placesOf(machines, detail)
         ),
     });
 
@@ -2984,8 +3077,9 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .children(
                 ThreadRequestsNoDeps(h, {
                   key: props.threadId,
-                  props: { threadId: props.threadId },
+                  props: { threadId: props.threadId, brainId: props.brainId },
                   onEmit: {
+                    SettledLast: () => ThreadViewMessage.SettledLastRequest(),
                     OpenedThread: ({ threadId }) =>
                       ThreadViewMessage.OpenedThread({ threadId }),
                   },
@@ -3001,7 +3095,11 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
               .children(
                 RunBannerNoDeps(h, {
                   key: props.threadId,
-                  props: { brainId: props.brainId, threadId: props.threadId },
+                  props: {
+                    brainId: props.brainId,
+                    threadId: props.threadId,
+                    ...handProp(place),
+                  },
                 })
               ),
             h.div
@@ -3030,7 +3128,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
             h.div
               .key("thread-footer")
               .class("contents")
-              .children(footerOf(h, props, thread, history)),
+              .children(footerOf(h, props, thread, history, place)),
             h.div
               .key("thread-terminal")
               .class("contents")
@@ -3090,6 +3188,7 @@ export const ThreadViewNoDeps = ThreadViewDef.make({
                   keys: panelKeysOf(props),
                   escapeHeld: escapes(model),
                   hasComposer: hasComposer(thread),
+                  ...handProp(place),
                 },
                 onEmit: {
                   Changed: ({ maximised, panel, open, terminal }) =>

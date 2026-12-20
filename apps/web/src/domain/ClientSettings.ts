@@ -160,6 +160,7 @@ export const Settings = Schema.Struct({
   keyBindings: KeyOverrides,
   terminalFontFamily: TerminalFontFamily,
   terminalFontSize: TerminalFontSize,
+  advancedSettingsOpen: Schema.Boolean,
 });
 
 export type Settings = typeof Settings.Type;
@@ -182,6 +183,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keyBindings: {},
   terminalFontFamily: "",
   terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
+  advancedSettingsOpen: false,
 };
 
 export const StoredSettings = Schema.Struct({
@@ -202,6 +204,7 @@ export const StoredSettings = Schema.Struct({
   keyBindings: Schema.optionalKey(KeyOverrides),
   terminalFontFamily: Schema.optionalKey(TerminalFontFamily),
   terminalFontSize: Schema.optionalKey(TerminalFontSize),
+  advancedSettingsOpen: Schema.optionalKey(Schema.Boolean),
 });
 
 export type SettingsPatch = Partial<Settings>;

@@ -1,5 +1,5 @@
 import { Option } from "effect";
-import type { View } from "effect/ui";
+import type { Renderer, View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { Field as KitField, Input } from "effect/ui/kit";
 
@@ -8,6 +8,7 @@ import {
   FEEDBACK_MOTION,
   FOCUS_WITHIN_RING,
   HIT_HEIGHT,
+  TOUCH_INPUT_TEXT,
   TYPE,
   WEIGHT_MEDIUM,
 } from "./Classes.ts";
@@ -21,17 +22,24 @@ export type FieldKind =
   | "time"
   | "datetime-local";
 
+export type FieldContent = "words" | "identifier" | "path";
+
+export type FieldEnter = "done" | "go";
+
 export interface FieldConfig<Msg> {
   readonly key: string;
   readonly label: string;
   readonly value: string;
   readonly kind: FieldKind;
+  readonly holds: FieldContent;
+  readonly enter: Option.Option<FieldEnter>;
   readonly placeholder: Option.Option<string>;
   readonly hint: Option.Option<string>;
   readonly error: Option.Option<string>;
   readonly isDisabled: boolean;
   readonly keepsOutOfPasswordManagers: boolean;
   readonly trailing: Option.Option<View.Input<Msg>>;
+  readonly inputRef: Option.Option<Renderer.Ref<HTMLInputElement>>;
   readonly onInput: (value: string) => Msg;
 }
 
@@ -45,12 +53,15 @@ export const fieldDefaults = <Msg>(
   label,
   value,
   kind: "text",
+  holds: "words",
+  enter: Option.none(),
   placeholder: Option.none(),
   hint: Option.none(),
   error: Option.none(),
   isDisabled: false,
   keepsOutOfPasswordManagers: false,
   trailing: Option.none(),
+  inputRef: Option.none(),
   onInput,
 });
 
@@ -63,10 +74,21 @@ const SHELL = classNames(
 const optedOut = (kept: boolean): string | undefined =>
   kept ? "true" : undefined;
 
+const typedExactly = (holds: FieldContent): Readonly<Record<string, string>> =>
+  holds === "words"
+    ? {}
+    : {
+        autocapitalize: "none",
+        autocorrect: "off",
+        spellcheck: "false",
+        ...(holds === "path" ? { inputmode: "url" } : {}),
+      };
+
 const CONTROL = classNames(
   "h-8 min-w-0 flex-1 bg-transparent text-ink-1 outline-none placeholder:text-ink-3 disabled:cursor-not-allowed",
   TYPE.ui,
-  HIT_HEIGHT
+  HIT_HEIGHT,
+  TOUCH_INPUT_TEXT
 );
 
 export const TextField = <Msg>(h: Html.H<Msg>, config: FieldConfig<Msg>) =>
@@ -92,8 +114,13 @@ export const TextField = <Msg>(h: Html.H<Msg>, config: FieldConfig<Msg>) =>
             .children(
               Input(h, {
                 element: field.control(
-                  h.input
+                  Option.match(config.inputRef, {
+                    onNone: () => h.input,
+                    onSome: (ref) => h.input.ref(ref),
+                  })
                     .attr("type", config.kind)
+                    .attrs(typedExactly(config.holds))
+                    .attr("enterkeyhint", Option.getOrUndefined(config.enter))
                     .attr(
                       "placeholder",
                       Option.getOrUndefined(config.placeholder)

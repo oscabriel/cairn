@@ -24,10 +24,12 @@ import { CairnUi } from "../../queries/CairnUi.ts";
 import { SaveClientSettings } from "../../queries/ClientCommands.ts";
 import type { ContextUsage } from "../../queries/TranscriptState.ts";
 import { commandFailureText, moneyOf, titleOr, tokensOf } from "../Describe.ts";
+import { folderTail, onPlace, placeText } from "../machines/MachinePlace.ts";
+import type { MachinePlace } from "../machines/MachinePlace.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import type { GoalChip } from "./GoalPanel.ts";
 import { canDeleteThread, DeleteConfirmNoDeps } from "./ThreadDelete.ts";
-import { detailsToggle } from "./ThreadDetails.ts";
+import { DETAILS_LABEL, detailsToggle } from "./ThreadDetails.ts";
 import { FocusInput } from "./ThreadFindBar.ts";
 import { ThreadToolsSheetNoDeps } from "./ThreadToolsSheet.ts";
 import { runStatus } from "./WorkPanel.ts";
@@ -53,6 +55,7 @@ export const HeaderAction = {
 export interface HeaderInput<Msg> {
   readonly thread: Option.Option<ThreadRecord>;
   readonly untitled: string;
+  readonly place: Option.Option<MachinePlace>;
   readonly namesProject: boolean;
   readonly panel: ThreadPanelName;
   readonly goal: Option.Option<GoalChip>;
@@ -525,6 +528,34 @@ const metaChips = <Msg>(
   ];
 };
 
+const placeChip = <Msg>(h: Html.H<Msg>, place: MachinePlace, onPress: Msg) =>
+  h.button
+    .attrs({
+      type: "button",
+      "data-slot": "place-chip",
+      "aria-label": `${placeText(place)}. ${DETAILS_LABEL}`,
+      title: placeText(place),
+    })
+    .class(
+      classNames(
+        "relative inline-flex h-[22px] max-w-32 shrink-0 cursor-pointer items-center gap-(--space-1) rounded-(--radius-round) bg-select-1 px-(--space-2) text-ink-2 after:absolute after:inset-x-0 after:-inset-y-[11px] hover:bg-select-2 hover:text-ink-1 @3xl/header:max-w-96",
+        FOCUS_RING
+      ),
+      TYPE.small
+    )
+    .on("click", onPress)
+    .children(
+      Icon(h, "Desktop", "small"),
+      h.span.class("min-w-0 truncate").children(onPlace(place)),
+      Option.isSome(place.folder) &&
+        h.span
+          .class(
+            "hidden min-w-0 truncate font-(family-name:--font-code) text-ink-3 @3xl/header:inline",
+            TYPE.micro
+          )
+          .children(folderTail(place.folder.value))
+    );
+
 const narrowHidden = <Msg>(h: Html.H<Msg>, word: string) =>
   h.span.class("@max-2xl/header:sr-only").children(word);
 
@@ -568,6 +599,9 @@ export const threadHeader = <Msg>(h: Html.H<Msg>, input: HeaderInput<Msg>) => {
           .children(
             StatusBadge(h, runStatus(input.threadId, input.thread.value))
           ),
+      Option.isNone(input.renaming) &&
+        Option.isSome(input.place) &&
+        placeChip(h, input.place.value, input.onDetails),
       h.div
         .class(
           "ms-auto flex shrink-0 items-center gap-1.5",

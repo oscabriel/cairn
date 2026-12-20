@@ -26,6 +26,7 @@ import {
   BrainBubble,
   BrainBubbleEvents,
   BrainBubbleNoDeps,
+  brainInitials,
   BrainSwitcherEvents,
   BrainSwitcherNoDeps,
 } from "../src/features/brains/BrainSwitcher.ts";
@@ -772,6 +773,12 @@ const projectBubble = (name: string) =>
   Locator.and(slot("project-bubble"), Locator.attr("aria-label", name));
 
 describe("several brains", () => {
+  it("keeps an emoji whole when it starts a name", () => {
+    assert.strictEqual(brainInitials("🌱 seed shed"), "🌱S");
+    assert.strictEqual(brainInitials("👩‍🌾 garden"), "👩‍🌾G");
+    assert.strictEqual(brainInitials("potting shed"), "PS");
+  });
+
   it.effect("counts what needs you on each brain without mixing them", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(BrainSwitcherNoDeps, {

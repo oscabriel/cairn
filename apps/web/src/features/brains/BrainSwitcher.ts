@@ -44,12 +44,17 @@ export const CONNECTION_TONE: Readonly<Record<ConnectionState, Tone>> = {
   offline: "failed",
 };
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+const firstGrapheme = (word: string): string =>
+  [...graphemes.segment(word)][0]?.segment ?? "";
+
 export const brainInitials = (name: string): string =>
   name
     .split(/\s+/u)
     .filter((word) => word !== "")
     .slice(0, 2)
-    .map((word) => word.slice(0, 1).toUpperCase())
+    .map((word) => firstGrapheme(word).toUpperCase())
     .join("") || "B";
 
 export const BrainBubbleMessage = UiSchema.TaggedEnum({

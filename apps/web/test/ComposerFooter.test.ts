@@ -152,8 +152,12 @@ const foldedAt = (
   showsFollowUps: boolean,
   showsStash: boolean
 ) =>
-  footerLayoutOf({ width: Option.some(width), showsFollowUps, showsStash })
-    .folded;
+  footerLayoutOf({
+    width: Option.some(width),
+    showsFollowUps,
+    onHand: false,
+    showsStash,
+  }).folded;
 
 describe("the composer footer's layout", () => {
   it("keeps the paperclip and send inline at 320 px and folds the model, mode and checkout into More", () => {
@@ -161,6 +165,7 @@ describe("the composer footer's layout", () => {
       footerLayoutOf({
         width: Option.some(320),
         showsFollowUps: false,
+        onHand: false,
         showsStash: false,
       }).folded,
       ["model", "mode", "workspace"]
@@ -172,6 +177,7 @@ describe("the composer footer's layout", () => {
       footerLayoutOf({
         width: Option.some(768),
         showsFollowUps: false,
+        onHand: false,
         showsStash: false,
       }).folded,
       []
@@ -197,6 +203,7 @@ describe("the composer footer's layout", () => {
       footerLayoutOf({
         width: Option.none(),
         showsFollowUps: true,
+        onHand: false,
         showsStash: false,
       }).folded,
       []

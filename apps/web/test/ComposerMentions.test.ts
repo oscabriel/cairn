@@ -56,6 +56,7 @@ import {
   THREAD,
   threadRecord,
   viewOf,
+  machinesView,
 } from "./Fixtures.ts";
 
 const ORCHARD = ProjectId.make("project-orchard");
@@ -220,7 +221,12 @@ const labelsFor = (text: string, working: boolean, refreshable: boolean) =>
     onNone: () => [],
     onSome: (trigger) =>
       matchingItems(
-        appCommandsOf({ inThread: true, working, refreshable }),
+        appCommandsOf({
+          inThread: true,
+          picksModel: true,
+          working,
+          refreshable,
+        }),
         LISTED.commands,
         trigger
       ).map((item) => `/${item.command.name}`),
@@ -339,6 +345,7 @@ describe("app commands in the / menu", () => {
     assert.deepStrictEqual(
       appCommandsOf({
         inThread: false,
+        picksModel: true,
         working: false,
         refreshable: false,
       }).map((command) => command.name),
@@ -519,6 +526,8 @@ describe("dragging a thread", () => {
         activeThreadId: Option.none(),
       });
 
+      s.loaded("machines", machinesView());
+
       s.expect(Locator.attr("data-thread", THREAD))
         .toHaveAttribute("draggable", "true")
         .expect(Locator.attr("data-thread", SEEDLINGS))
@@ -536,6 +545,8 @@ describe("dragging a thread", () => {
         row: SIDEBAR.rows[0] ?? assert.fail("no project row"),
         activeThreadId: Option.some(THREAD),
       });
+
+      s.loaded("machines", machinesView());
 
       s.drop(Locator.attr("data-thread", SEEDLINGS), { files: [file] })
         .emitted(ProjectThreadsEvents.OpenedThread({ threadId: SEEDLINGS }))

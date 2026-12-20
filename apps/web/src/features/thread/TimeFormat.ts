@@ -113,6 +113,15 @@ export const formatTimestamp = (
     : dateLabel(parts, now);
 };
 
+export const formatDayClock = (
+  atMs: number,
+  zone: DateTime.TimeZone = LOCAL_ZONE
+): string => {
+  const parts = partsAt(atMs, zone);
+
+  return `${clockOf(parts)} on ${monthDay(parts)}`;
+};
+
 export const formatFullTimestamp = (
   atMs: number,
   zone: DateTime.TimeZone = LOCAL_ZONE

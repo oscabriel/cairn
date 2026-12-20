@@ -369,6 +369,7 @@ const MarkdownHost = Html.component({
               HostMessage.DownloadedFile({ target })
             ),
           }),
+          elsewhere: Option.none(),
           folderImage: Option.none(),
           threads: Option.none(),
           runInTerminal: Option.none(),

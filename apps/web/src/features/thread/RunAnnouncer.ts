@@ -13,7 +13,7 @@ import { Html } from "effect/ui/html";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
-import { describeThreadState } from "../Describe.ts";
+import { describeThreadState, threadStandingOf } from "../Describe.ts";
 import { detailOf, threadOf } from "./ThreadDetailResult.ts";
 import { humanToolName } from "./ToolPresentation.ts";
 import { decodedArgsSummary } from "./TranscriptView.ts";
@@ -158,6 +158,7 @@ const outcomeOf = (
   thread.run.activity === "stopped"
     ? STOPPED_WORD
     : describeThreadState({
+        standing: threadStandingOf(threadId, thread),
         activity: thread.run.activity,
         failure: thread.run.errorClass,
         couldNotStart: couldNotStart(threadId, thread.run),
@@ -183,6 +184,7 @@ export const runSnapshotOf = (
   requests: detail.approvals.filter(isAsked).map((line) => ({
     key: line.approvalId,
     label: describeThreadState({
+      standing: Option.none(),
       activity: thread.run.activity,
       failure: Option.none(),
       couldNotStart: false,

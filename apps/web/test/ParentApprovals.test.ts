@@ -15,9 +15,10 @@ import {
   Queue,
   Redacted,
   Schema,
+  Stream,
 } from "effect";
 import { UiSchema } from "effect/ui";
-import { Html } from "effect/ui/html";
+import { Html, HtmlCommand } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 
@@ -42,6 +43,7 @@ import type {
 } from "../src/features/thread/TranscriptModel.ts";
 import { CairnUi, mountBrainUi } from "../src/queries/CairnUi.ts";
 import { MintId } from "../src/queries/ClientCommands.ts";
+import { TranscriptQuery } from "../src/queries/TranscriptQuery.ts";
 import {
   applyEvent,
   emptyTranscript,
@@ -63,6 +65,7 @@ import {
   THREAD,
   threadRecord,
 } from "./Fixtures.ts";
+import { focusTarget } from "./FocusTarget.ts";
 
 const CHILD = ThreadId.make("thread-seedlings");
 
@@ -201,15 +204,22 @@ describe("a subagent's request in its parent thread", () => {
           .toHaveAttribute("aria-label", "2 subagents are asking you")
           .expect(askingStatus)
           .toHaveText("2 subagents are asking you")
+          .expect(Locator.attr("data-slot", "waiting-ask"))
+          .toHaveText("Allow a tool?From a subagent");
+
+        assert.deepStrictEqual(placedCards(s.root), [cardProps(childAsk)]);
+
+        s.click(Locator.attr("data-slot", "waiting-ask"));
+        assert.strictEqual(focusTarget(s), "From a subagent");
+        s.resolve(HtmlCommand.Focus, { found: true })
           .expect(button("Open thread a subagent"))
           .toExist()
           .expect(Locator.attr("aria-label", "From a subagent"))
-          .toExist();
+          .toExist()
+          .expect(Locator.attr("data-slot", "waiting-ask"))
+          .toHaveText("Allow a tool?From Seedlings");
 
-        assert.deepStrictEqual(placedCards(s.root), [
-          cardProps(childAsk),
-          cardProps(trays),
-        ]);
+        assert.deepStrictEqual(placedCards(s.root), [cardProps(trays)]);
 
         s.loaded(
           "detail",
@@ -246,8 +256,8 @@ describe("a subagent's request in its parent thread", () => {
         assert.deepStrictEqual(
           Locator.all(
             s.root,
-            Locator.and(
-              Locator.className("max-h-[50dvh]"),
+            Locator.inside(
+              Locator.attr("data-slot", "descendant-requests"),
               Locator.className("overflow-y-auto")
             )
           ).flatMap(placedCards),
@@ -350,6 +360,7 @@ const brainLayer = Effect.fn("ParentApprovals.brainLayer")(function* (
           Effect.succeed(({ prefix }) => Effect.succeed(`${prefix}-minted`))
         )
       ),
+      Layer.provideMerge(TranscriptQuery.toLayer(() => Stream.never)),
       Layer.provideMerge(TestHost.layer())
     ),
   };

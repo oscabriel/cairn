@@ -1,4 +1,4 @@
-import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { ProjectId, RunId, ThreadId } from "@cairn/domain/Ids";
 import { shellSidebarOf } from "@cairn/domain/views/ShellSidebarView";
 import type {
   ProjectRow,
@@ -45,7 +45,15 @@ import { SaveClientSettings } from "../src/queries/ClientCommands.ts";
 import { ProjectFavicons } from "../src/queries/ProjectFavicons.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
-import { AT, BRAIN_A, SONNET, viewOf } from "./Fixtures.ts";
+import {
+  AT,
+  BRAIN_A,
+  handLine,
+  handThread,
+  machinesView,
+  SONNET,
+  viewOf,
+} from "./Fixtures.ts";
 
 const PROJECT = ProjectId.make("project-garden");
 
@@ -206,6 +214,8 @@ describe("a thread row's time and branch", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
 
+        s.loaded("machines", machinesView());
+
         s.expect(ageIn(GARDEN))
           .toBeAbsent()
           .subscription(CLOCK, tick)
@@ -235,6 +245,8 @@ describe("a thread row's hover card", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+        s.loaded("machines", machinesView());
 
         s.subscription(CLOCK, tick)
           .expect(card)
@@ -272,6 +284,8 @@ describe("a thread row's hover card", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
 
+      s.loaded("machines", machinesView());
+
       s.childEmit(
         Tooltip,
         `hover-card:${SEEDLINGS}`,
@@ -287,9 +301,57 @@ describe("a thread row's hover card", () => {
     })
   );
 
+  it.effect(
+    "says the same as its row for a thread on a hand that could not start",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(ProjectThreadsNoDeps, {
+          ...props,
+          row: {
+            ...gardenRow,
+            managed: [
+              rowOf(SEEDLINGS, "Seedlings", {
+                relation: Option.some("subagent"),
+                run: {
+                  activity: "failed",
+                  runId: Option.some(RunId.make(SEEDLINGS)),
+                  errorClass: Option.some("unknown"),
+                  errorDetail: Option.none(),
+                  startedAt: Option.none(),
+                  endedAt: Option.some(AT),
+                },
+              }),
+            ],
+          },
+        });
+
+        s.loaded(
+          "machines",
+          machinesView({
+            hands: [handLine()],
+            threads: [handThread({ threadId: SEEDLINGS })],
+          })
+        );
+
+        s.childEmit(
+          Tooltip,
+          `hover-card:${SEEDLINGS}`,
+          TooltipEvents.RequestedOpen()
+        )
+          .expect(rowFor(SEEDLINGS))
+          .toHaveAttribute("data-state", "could not start")
+          .expect(cardLine("card-place"))
+          .toHaveText("On Potting shed Mac")
+          .expect(Locator.inside(card, Locator.text("Outcome unknown")))
+          .toBeAbsent();
+      })
+  );
+
   it.effect("keeps the row's own click and closes the card on it", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+      s.loaded("machines", machinesView());
 
       s.childEmit(
         Tooltip,

@@ -43,6 +43,7 @@ import {
   PROJECT,
   RECEIPT,
   viewOf,
+  machinesView,
 } from "./Fixtures.ts";
 
 const GARDEN = ThreadId.make("thread-garden");
@@ -201,6 +202,8 @@ describe("a thread row's menu", () => {
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
 
+        s.loaded("machines", machinesView());
+
         s.expect(item(RowAction.copyId))
           .toBeAbsent()
           .childEmit(KitMenu, "row-menu", openMenuOn(SEEDLINGS))
@@ -222,6 +225,8 @@ describe("a thread row's menu", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
 
+      s.loaded("machines", machinesView());
+
       s.expect(Locator.attr("id", rowTriggerId(GARDEN)))
         .toHaveAttribute("data-menu-context")
         .expect(Locator.attr("id", rowTriggerId(SEEDLINGS)))
@@ -234,6 +239,8 @@ describe("a thread row's menu", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+        s.loaded("machines", machinesView());
         const confirm = HtmlLocator.role("group", {
           name: "Archive this thread?",
         });
@@ -274,6 +281,8 @@ describe("a thread row's menu", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
 
+      s.loaded("machines", machinesView());
+
       s.childEmit(KitMenu, "row-menu", openMenuOn(BEDS))
         .expect(item(RowAction.archive))
         .toHaveAttribute("aria-disabled", "true")
@@ -292,6 +301,8 @@ describe("a thread row's menu", () => {
           row: gardenRow,
           activeThreadId: Option.some(SEEDLINGS),
         });
+
+        s.loaded("machines", machinesView());
 
         s.childEmit(KitMenu, "row-menu", openMenuOn(SEEDLINGS))
           .childEmit(KitMenu, "row-menu", picked(RowAction.delete))
@@ -314,6 +325,8 @@ describe("a thread row's menu", () => {
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
 
+      s.loaded("machines", machinesView());
+
       s.childEmit(KitMenu, "row-menu", openMenuOn(GARDEN))
         .childEmit(KitMenu, "row-menu", picked(RowAction.markUnread))
         .expectExact(CairnUi.MarkThreadUnread);
@@ -329,6 +342,8 @@ describe("a thread row's menu", () => {
   it.effect("copies a row's thread ID and branch", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+      s.loaded("machines", machinesView());
 
       s.childEmit(KitMenu, "row-menu", openMenuOn(SEEDLINGS))
         .childEmit(KitMenu, "row-menu", picked(RowAction.copyId))
@@ -372,6 +387,8 @@ describe("renaming a row", () => {
   it.effect("starts on F2 and sends RenameThread on Enter", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+      s.loaded("machines", machinesView());
       const field = HtmlLocator.role("textbox", { name: "Thread title" });
 
       s.keydown(rowFor(GARDEN), "F2")
@@ -403,6 +420,8 @@ describe("renaming a row", () => {
   it.effect("starts from the menu and refuses an empty title", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+      s.loaded("machines", machinesView());
       const field = HtmlLocator.role("textbox", { name: "Thread title" });
 
       s.childEmit(KitMenu, "row-menu", openMenuOn(SEEDLINGS))
@@ -425,6 +444,8 @@ describe("moving through the rows with the keyboard", () => {
     () =>
       Effect.gen(function* () {
         const s = yield* HtmlScene.make(ProjectThreadsNoDeps, props);
+
+        s.loaded("machines", machinesView());
 
         s.expect(rowFor(GARDEN))
           .toHaveAttribute("tabindex", "0")
@@ -465,6 +486,8 @@ describe("moving through the rows with the keyboard", () => {
         row: gardenRow,
         activeThreadId: Option.some(SEEDLINGS),
       });
+
+      s.loaded("machines", machinesView());
 
       s.expect(rowFor(SEEDLINGS))
         .toHaveAttribute("tabindex", "0")

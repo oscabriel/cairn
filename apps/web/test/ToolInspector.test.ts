@@ -40,7 +40,8 @@ const workItem = (
   name: string,
   args: Schema.Json,
   output: string,
-  isError: boolean
+  isError: boolean,
+  details?: Schema.Json
 ): WorkItem => ({
   key: "item:1",
   kind: name === "bash" ? "command" : "edit",
@@ -56,6 +57,10 @@ const workItem = (
     isError,
     images: [],
     htmlRender: Option.none(),
+    delegation: Option.flatMap(
+      settledCall(name, details),
+      ({ delegation }) => delegation
+    ),
     nestedCalls: 0,
     truncated: false,
   }),
@@ -124,6 +129,7 @@ const InspectorHost = Html.component({
     args: Schema.Json,
     output: Schema.String,
     isError: Schema.Boolean,
+    details: Schema.optional(Schema.Json),
   }),
   model: Schema.Struct({ copied: Schema.Option(Schema.String) }),
   message: InspectorMessage,
@@ -136,13 +142,224 @@ const InspectorHost = Html.component({
     h.div.children(
       toolInspector(
         h,
-        workItem(h.props.name, h.props.args, h.props.output, h.props.isError),
+        workItem(
+          h.props.name,
+          h.props.args,
+          h.props.output,
+          h.props.isError,
+          h.props.details
+        ),
         {
           copied: model.copied,
           onCopy: (key) => InspectorMessage.Copied({ key }),
         }
       )
     ),
+});
+
+const OLD_TITLE = "Potting\u200Bshed\tMac";
+
+const SIDE = {
+  hand: "mac",
+  title: OLD_TITLE,
+  folder: "/Users/me/beds",
+  activity: "working",
+  errorClass: null,
+  standing: {
+    hand: "mac",
+    stop: "requested",
+    linkLost: {
+      since: "2026-12-20T17:58:39.587Z",
+      detail: "No route to host",
+      asked: true,
+    },
+    ending: null,
+    leftover: false,
+    correction: null,
+  },
+};
+
+const LOCATIONS = {
+  here: { name: "Attic", root: "/home/me/garden" },
+  hands: [
+    {
+      name: "mac",
+      title: OLD_TITLE,
+      folder: { folder: "/Users/me/beds", isGit: true, branch: "main" },
+      status: {
+        reach: "reachable",
+        detail: null,
+        system: null,
+        runtime: "ready",
+        agent: { provider: "codex", state: "signed_out", version: null },
+        checkedAt: "2026-12-20T17:58:39.587Z",
+      },
+      readiness: { _tag: "Unavailable", reason: "agent_signed_out" },
+    },
+  ],
+};
+
+const startedOn = (handTitle: string) =>
+  summaryOf(
+    "subagent_spawn",
+    { title: "Beds", task: "Measure.", hand: "mac" },
+    {
+      childThreadId: BEDS,
+      title: "Measure the beds",
+      workspaceKind: "HandFolder",
+      place: { _tag: "HandFolder", hand: "mac", folder: "/Users/me/beds" },
+      handTitle,
+      mode: "auto-accept-edits",
+      status: "starting",
+    }
+  );
+
+describe("a subagent tool that reaches a hand", () => {
+  it("names the machine a subagent started on by its shown title", () => {
+    expect(startedOn(OLD_TITLE)).toBe(
+      'Started subagent "Measure the beds" on Potting shed Mac'
+    );
+    expect(startedOn("\u200B")).toBe(
+      'Started subagent "Measure the beds" on mac'
+    );
+  });
+
+  it("says a stop on a hand was asked for, not done", () => {
+    const stopped = {
+      childThreadId: BEDS,
+      title: "Measure the beds",
+      alreadyStopped: false,
+    };
+
+    expect(
+      summaryOf(
+        "subagent_stop",
+        { thread_id: BEDS },
+        { ...stopped, hand: "mac", onHand: SIDE }
+      )
+    ).toBe(
+      'Asked Potting shed Mac to stop subagent "Measure the beds" · not confirmed yet'
+    );
+    expect(summaryOf("subagent_stop", { thread_id: BEDS }, stopped)).toBe(
+      'Stopped subagent "Measure the beds"'
+    );
+  });
+
+  it("names the machine by its title", () => {
+    expect(
+      summaryOf(
+        "subagent_send",
+        { thread_id: BEDS, message: "Go on." },
+        {
+          childThreadId: BEDS,
+          title: "Measure the beds",
+          delivery: "started",
+          onHand: { ...SIDE, standing: null },
+        }
+      )
+    ).toBe('Messaged subagent "Measure the beds" on Potting shed Mac');
+    expect(summaryOf("subagent_locations", {}, LOCATIONS)).toBe(
+      "Checked where subagents can run · this brain and 1 machine"
+    );
+  });
+
+  it("checks a subagent with its machine and state, as the other tools do", () => {
+    const line = { childThreadId: BEDS, title: "Measure the beds" };
+    const one = { childThreadId: BEDS, count: 1, activeCount: 1 };
+
+    expect(
+      summaryOf(
+        "subagent_status",
+        { thread_id: BEDS },
+        { ...one, children: [{ ...line, onHand: SIDE }] }
+      )
+    ).toBe(
+      'Checked subagent "Measure the beds" on Potting shed Mac · stopping, connection lost'
+    );
+    expect(
+      summaryOf(
+        "subagent_status",
+        { thread_id: BEDS },
+        { ...one, children: [{ ...line, onHand: null }] }
+      )
+    ).toBe('Checked subagent "Measure the beds"');
+    expect(summaryOf("subagent_status", { thread_id: BEDS }, one)).toBe(
+      'Checked subagent "Measure the beds"'
+    );
+  });
+
+  it.effect("shows where one subagent runs, its state and its model", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(InspectorHost, {
+        name: "subagent_status",
+        args: { thread_id: BEDS },
+        output: "It has measured two of three.",
+        isError: false,
+        details: {
+          childThreadId: BEDS,
+          count: 1,
+          activeCount: 1,
+          children: [
+            {
+              childThreadId: BEDS,
+              title: "Measure the beds",
+              onHand: { ...SIDE, standing: null, model: "gpt-5.9-codex" },
+            },
+          ],
+        },
+      });
+
+      s.expect(Locator.attr("data-slot", "tool-inspector")).toHaveText(
+        /Potting shed Mac.*Folder.*beds.*Codex on Potting shed Mac chose gpt-5\.9-codex.*State then.*Working.*measured two of three/u
+      );
+    })
+  );
+
+  it.effect("lists each subagent with its place when one is on a machine", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(InspectorHost, {
+        name: "subagent_status",
+        args: {},
+        output: "Two subagents.",
+        isError: false,
+        details: {
+          childThreadId: null,
+          count: 2,
+          activeCount: 1,
+          children: [
+            { childThreadId: BEDS, title: "Measure the beds", onHand: SIDE },
+            { childThreadId: "thr-path", title: "Lay a path", onHand: null },
+          ],
+        },
+      });
+
+      s.expect(Locator.attr("data-slot", "child-line"))
+        .toHaveCount(2)
+        .expect(HtmlLocator.role("list"))
+        .toHaveText(
+          /Measure the beds.*Potting shed Mac.*Stopping, connection lost.*…\/me\/beds.*Lay a path.*On this brain/u
+        );
+    })
+  );
+
+  it.effect("lists this brain and each machine in place of raw JSON", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(InspectorHost, {
+        name: "subagent_locations",
+        args: {},
+        output: "- This brain",
+        isError: false,
+        details: LOCATIONS,
+      });
+
+      s.expect(Locator.attr("data-slot", "location"))
+        .toHaveCount(2)
+        .expect(HtmlLocator.role("list"))
+        .toHaveText(
+          /This brain.*Attic.*Ready.*\/home\/me\/garden.*Potting shed Mac.*main.*Codex signed out.*\/Users\/me\/beds/u
+        );
+    })
+  );
 });
 
 describe("the tool inspector", () => {
@@ -349,6 +566,17 @@ describe("the tool inspector", () => {
     ]);
   });
 
+  it("does not call a machine by the bare name a captain typed", () => {
+    expect(
+      toolSummary(
+        "subagent_spawn",
+        { title: "Measure the beds", task: "Measure.", hand: "mbp-shed" },
+        Option.none(),
+        true
+      )
+    ).toBe('Starting subagent "Measure the beds"');
+  });
+
   it("falls back to the call's arguments when its details are missing or unreadable", () => {
     const beds = { title: "Measure the beds", task: "Measure." };
     const send = { thread_id: BEDS, message: "More." };
@@ -419,6 +647,27 @@ describe("the tool inspector", () => {
         .click(HtmlLocator.role("button", { name: "Copy command" }))
         .expect(HtmlLocator.role("button", { name: "Copied" }))
         .toExist();
+    })
+  );
+
+  it.effect("shows no exit code under a command that completed", () =>
+    Effect.gen(function* () {
+      for (const { isError, shown } of [
+        { isError: false, shown: 0 },
+        { isError: true, shown: 1 },
+      ]) {
+        const s = yield* HtmlScene.make(InspectorHost, {
+          name: "hand_command",
+          args: { command: "ls beds" },
+          output: "north\nsouth\n[exit code 0]",
+          isError,
+        });
+
+        s.expect(Locator.attr("data-slot", "terminal-output"))
+          .toHaveText("north south")
+          .expect(Locator.attr("data-slot", "exit-code"))
+          .toHaveCount(shown);
+      }
     })
   );
 

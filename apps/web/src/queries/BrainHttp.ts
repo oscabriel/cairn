@@ -1,3 +1,25 @@
+import {
+  ClearHandFolderRequest,
+  HandAnswer,
+  DiscoverHandRequest,
+  HandCheckAnswer,
+  HandDiscovery,
+  HandFolderAnswer,
+  HANDS_CHECK_PATH,
+  HANDS_CLEAR_FOLDER_PATH,
+  HANDS_DISCOVER_PATH,
+  HANDS_PROBE_PATH,
+  HANDS_REGISTER_PATH,
+  HANDS_REMOVE_PATH,
+  HANDS_SET_FOLDER_PATH,
+  HANDS_UPDATE_PATH,
+  NamedHandRequest,
+  ProbeHandRequest,
+  RegisterHandRequest,
+  RemoveHandRequest,
+  SetHandFolderRequest,
+  UpdateHandRequest,
+} from "@cairn/domain/HandRequests";
 import type {
   ApprovalId,
   AttachmentId,
@@ -76,6 +98,12 @@ import type { ContentSearchRequest } from "./ContentSearchWire.ts";
 import { DeviceKeyFailed } from "./DeviceKeys.ts";
 import { DeviceSessions, PROOF_HEADER } from "./DeviceSessions.ts";
 import {
+  HandHeldRefusal,
+  HandFolderCleared,
+  HandIsHeld,
+  HandRemoved,
+} from "./HandWire.ts";
+import {
   CommitList,
   commitsPath,
   ReviewSummary,
@@ -136,6 +164,14 @@ export const BrainOperation = Schema.Literals([
   "stopBackgroundCommand",
   "listThreadTools",
   "closeTerminal",
+  "discoverHand",
+  "probeHand",
+  "registerHand",
+  "updateHand",
+  "removeHand",
+  "checkHand",
+  "setHandFolder",
+  "clearHandFolder",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -250,6 +286,8 @@ export interface HistoryPage {
 }
 
 const decodeRefusal = Schema.decodeUnknownOption(Refusal);
+
+const decodeHandHeld = Schema.decodeUnknownOption(HandHeldRefusal);
 
 const decodeAttachmentsRefused = Schema.decodeUnknownOption(AttachmentsRefused);
 
@@ -525,6 +563,38 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       request: PeerLinkRequest
     ): Effect.Effect<LinkedPeer, BrainRequestFailed>;
+    discoverHand(
+      target: BrainTarget,
+      request: typeof DiscoverHandRequest.Type
+    ): Effect.Effect<HandDiscovery, BrainRequestFailed>;
+    probeHand(
+      target: BrainTarget,
+      request: typeof ProbeHandRequest.Type
+    ): Effect.Effect<typeof HandCheckAnswer.Type, BrainRequestFailed>;
+    registerHand(
+      target: BrainTarget,
+      request: typeof RegisterHandRequest.Type
+    ): Effect.Effect<typeof HandAnswer.Type, BrainRequestFailed>;
+    updateHand(
+      target: BrainTarget,
+      request: typeof UpdateHandRequest.Type
+    ): Effect.Effect<typeof HandAnswer.Type, BrainRequestFailed | HandIsHeld>;
+    removeHand(
+      target: BrainTarget,
+      request: typeof RemoveHandRequest.Type
+    ): Effect.Effect<HandRemoved, BrainRequestFailed | HandIsHeld>;
+    checkHand(
+      target: BrainTarget,
+      request: typeof NamedHandRequest.Type
+    ): Effect.Effect<typeof HandAnswer.Type, BrainRequestFailed>;
+    setHandFolder(
+      target: BrainTarget,
+      request: typeof SetHandFolderRequest.Type
+    ): Effect.Effect<typeof HandFolderAnswer.Type, BrainRequestFailed>;
+    clearHandFolder(
+      target: BrainTarget,
+      request: typeof ClearHandFolderRequest.Type
+    ): Effect.Effect<HandFolderCleared, BrainRequestFailed>;
     fetchVapidKey(
       target: BrainTarget
     ): Effect.Effect<VapidKey, BrainRequestFailed>;
@@ -884,6 +954,41 @@ export class BrainHttp extends Context.Service<
         return yield* call(operation, target, request, success);
       });
 
+      const postUnlessHandHeld = Effect.fnUntraced(
+        function* <
+          B extends Schema.Top & { readonly EncodingServices: never },
+          S extends Schema.Top & { readonly DecodingServices: never },
+        >(
+          operation: BrainOperation,
+          target: BrainTarget,
+          path: string,
+          body: { readonly schema: B; readonly value: B["Type"] },
+          success: S
+        ) {
+          const request = yield* withBody(
+            operation,
+            authorized(HttpClientRequest.post(urlOf(target, path))),
+            body.schema,
+            body.value
+          );
+          const response = yield* execute(operation, target, request);
+
+          if (response.status !== 409) {
+            return yield* answered(operation, response, success);
+          }
+
+          const held = Option.flatMap(
+            yield* response.json.pipe(Effect.option),
+            decodeHandHeld
+          );
+
+          return yield* Option.isSome(held)
+            ? new HandIsHeld(held.value)
+            : refused(operation, response);
+        },
+        (effect, operation) => bounded(effect, operation)
+      );
+
       const postEmpty = <
         S extends Schema.Top & { readonly DecodingServices: never },
       >(
@@ -1080,6 +1185,79 @@ export class BrainHttp extends Context.Service<
             { schema: PeerLinkRequest, value: request },
             LinkedPeer
           )
+        ),
+        discoverHand: Effect.fn("BrainHttp.discoverHand")((target, request) =>
+          post(
+            "discoverHand",
+            target,
+            HANDS_DISCOVER_PATH,
+            { schema: DiscoverHandRequest, value: request },
+            HandDiscovery
+          )
+        ),
+        probeHand: Effect.fn("BrainHttp.probeHand")((target, request) =>
+          post(
+            "probeHand",
+            target,
+            HANDS_PROBE_PATH,
+            { schema: ProbeHandRequest, value: request },
+            HandCheckAnswer
+          )
+        ),
+        registerHand: Effect.fn("BrainHttp.registerHand")((target, request) =>
+          post(
+            "registerHand",
+            target,
+            HANDS_REGISTER_PATH,
+            { schema: RegisterHandRequest, value: request },
+            HandAnswer
+          )
+        ),
+        updateHand: Effect.fn("BrainHttp.updateHand")((target, request) =>
+          postUnlessHandHeld(
+            "updateHand",
+            target,
+            HANDS_UPDATE_PATH,
+            { schema: UpdateHandRequest, value: request },
+            HandAnswer
+          )
+        ),
+        removeHand: Effect.fn("BrainHttp.removeHand")((target, request) =>
+          postUnlessHandHeld(
+            "removeHand",
+            target,
+            HANDS_REMOVE_PATH,
+            { schema: RemoveHandRequest, value: request },
+            HandRemoved
+          )
+        ),
+        checkHand: Effect.fn("BrainHttp.checkHand")((target, request) =>
+          post(
+            "checkHand",
+            target,
+            HANDS_CHECK_PATH,
+            { schema: NamedHandRequest, value: request },
+            HandAnswer
+          )
+        ),
+        setHandFolder: Effect.fn("BrainHttp.setHandFolder")((target, request) =>
+          post(
+            "setHandFolder",
+            target,
+            HANDS_SET_FOLDER_PATH,
+            { schema: SetHandFolderRequest, value: request },
+            HandFolderAnswer
+          )
+        ),
+        clearHandFolder: Effect.fn("BrainHttp.clearHandFolder")(
+          (target, request) =>
+            post(
+              "clearHandFolder",
+              target,
+              HANDS_CLEAR_FOLDER_PATH,
+              { schema: ClearHandFolderRequest, value: request },
+              HandFolderCleared
+            )
         ),
         fetchVapidKey: Effect.fn("BrainHttp.fetchVapidKey")((target) =>
           get("fetchVapidKey", target, "/api/push/vapid", VapidKey)

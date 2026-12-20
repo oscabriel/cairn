@@ -1,11 +1,13 @@
 import { htmlRenderOfDetails } from "@cairn/domain/HtmlRender";
 import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
 import { HarnessNote } from "@cairn/domain/Ports";
+import { isDeclinedResult, isUnansweredResult } from "@cairn/domain/RunOnHand";
 import {
   ASK_PARENT_TOOL,
   ASK_USER_TOOL,
   askParentOfDetails,
   askUserOfDetails,
+  locationsOfDetails,
   MODELS_TOOL,
   modelsOfDetails,
   replyOfDetails,
@@ -15,6 +17,7 @@ import {
   spawnOfDetails,
   statusOfDetails,
   stopOfDetails,
+  SUBAGENT_LOCATIONS_TOOL,
   SUBAGENT_REPLY_TOOL,
   SUBAGENT_SEND_TOOL,
   SUBAGENT_SPAWN_TOOL,
@@ -26,13 +29,19 @@ import type {
   AskUserDetails,
   ModelsDetails,
   ReportDetails,
+  SubagentLocationsDetails,
   SubagentReplyDetails,
   SubagentSendDetails,
   SubagentSpawnDetails,
   SubagentStatusDetails,
   SubagentStopDetails,
 } from "@cairn/domain/SubagentTools";
-import { AttachmentRef, ThinkingLevel } from "@cairn/domain/Types";
+import {
+  AttachmentRef,
+  HAND_COMMAND_TOOL,
+  HAND_EDIT_TOOL,
+  ThinkingLevel,
+} from "@cairn/domain/Types";
 import { Option, Predicate, Schema } from "effect";
 
 import type { TranscriptItem } from "../../queries/TranscriptWire.ts";
@@ -62,6 +71,7 @@ export type DividerKind = "compaction" | "reset" | "model";
 
 export type DelegationDetails =
   | { readonly _tag: "Models"; readonly details: ModelsDetails }
+  | { readonly _tag: "Locations"; readonly details: SubagentLocationsDetails }
   | { readonly _tag: "Spawn"; readonly details: SubagentSpawnDetails }
   | { readonly _tag: "Send"; readonly details: SubagentSendDetails }
   | { readonly _tag: "Status"; readonly details: SubagentStatusDetails }
@@ -71,12 +81,42 @@ export type DelegationDetails =
   | { readonly _tag: "AskUser"; readonly details: AskUserDetails }
   | { readonly _tag: "Report"; readonly details: ReportDetails };
 
+const DECLINED_BEFORE_DETAILS: Readonly<Record<string, string>> = {
+  [HAND_COMMAND_TOOL]: "Declined, so it did not run.",
+  [HAND_EDIT_TOOL]: "Declined, so nothing was changed.",
+};
+
+interface OldResult {
+  readonly toolName: string;
+  readonly text: string;
+  readonly isError: boolean;
+  readonly truncated: boolean;
+  readonly details: ReadonlyArray<unknown>;
+}
+
+const declinedBeforeDetails = ({
+  details,
+  isError,
+  text,
+  toolName,
+  truncated,
+}: OldResult): boolean =>
+  isError &&
+  !truncated &&
+  text.trim() === DECLINED_BEFORE_DETAILS[toolName] &&
+  details.every(Predicate.isNullish);
+
 const DELEGATION_PARSERS: Readonly<
   Record<string, (details: unknown) => Option.Option<DelegationDetails>>
 > = {
   [MODELS_TOOL]: (details) =>
     Option.map(modelsOfDetails(details), (parsed) => ({
       _tag: "Models",
+      details: parsed,
+    })),
+  [SUBAGENT_LOCATIONS_TOOL]: (details) =>
+    Option.map(locationsOfDetails(details), (parsed) => ({
+      _tag: "Locations",
       details: parsed,
     })),
   [SUBAGENT_SPAWN_TOOL]: (details) =>
@@ -185,6 +225,8 @@ export type ParsedEntry =
       readonly toolName: string;
       readonly text: string;
       readonly isError: boolean;
+      readonly declined: boolean;
+      readonly unanswered: boolean;
       readonly durationMs: Option.Option<number>;
       readonly timestampMs: Option.Option<number>;
       readonly images: ReadonlyArray<ImageRef>;
@@ -333,7 +375,9 @@ const decodeTypedData = Schema.decodeUnknownOption(TypedData);
 
 const decodeRequestData = Schema.decodeUnknownOption(RequestData);
 
-const decodeHarnessNote = Schema.decodeUnknownOption(HarnessNote);
+const decodeHarnessNote = Schema.decodeUnknownOption(
+  Schema.toCodecJson(HarnessNote)
+);
 
 const decodeSteeredData = Schema.decodeUnknownOption(SteeredData);
 
@@ -567,6 +611,21 @@ export const parseTranscriptItem = (item: TranscriptItem): ParsedEntry => {
       isError: Option.getOrElse(
         firstDefined(messages, (message) => message.isError),
         () => false
+      ),
+      declined:
+        messages.some((message) => isDeclinedResult(message.details)) ||
+        declinedBeforeDetails({
+          toolName,
+          text,
+          isError: Option.getOrElse(
+            firstDefined(messages, (message) => message.isError),
+            () => false
+          ),
+          truncated: item.truncated,
+          details: messages.map((message) => message.details),
+        }),
+      unanswered: messages.some((message) =>
+        isUnansweredResult(message.details)
       ),
       durationMs: firstDefined(messages, (message) => message.durationMs),
       timestampMs,

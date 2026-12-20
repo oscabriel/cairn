@@ -35,6 +35,7 @@ const actions: MarkdownActions<HostMessage> = {
     onOpen: (target: FileTarget) => HostMessage.OpenedFile({ target }),
     onDownload: Option.none(),
   }),
+  elsewhere: Option.none(),
   folderImage: Option.some((h, image) =>
     h.output.attr("data-slot", "folder-image").children(image.path)
   ),

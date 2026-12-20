@@ -188,9 +188,7 @@ describe("the composer", () => {
 
         s.fail(SubmitTurn, caughtUp)
           .expect(HtmlLocator.role("alert"))
-          .toHaveText(
-            "The brain refused the request (refused: thread_not_open). This thread has not started yet."
-          )
+          .toHaveText("This thread has not started yet.")
           .expect(message)
           .toHaveValue(FIRST_MESSAGE)
           .click(send)

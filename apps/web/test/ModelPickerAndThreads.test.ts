@@ -45,6 +45,7 @@ import {
   RECEIPT,
   SONNET,
   viewOf,
+  machinesView,
 } from "./Fixtures.ts";
 
 const button = (name: string) => HtmlLocator.role("button", { name });
@@ -553,6 +554,8 @@ describe("the project thread tree", () => {
           activeThreadId: Option.some(root.threadId),
         });
 
+        s.loaded("machines", machinesView());
+
         const rootRow = Locator.attr("data-thread", root.threadId);
         const authRow = Locator.attr("data-thread", waitingChild.threadId);
         const failedRow = Locator.attr("data-thread", failedChild.threadId);
@@ -577,7 +580,7 @@ describe("the project thread tree", () => {
           .toExist()
           .expect(Locator.text("Failed"))
           .toExist()
-          .expect(Locator.text("Settled"))
+          .expect(Locator.text("Finished"))
           .toExist()
           .expect(Locator.text("3/4"))
           .toExist()

@@ -320,7 +320,7 @@ describe("settings on a fresh brain", () => {
         .toExist()
         .expect(textbox("Allowed origins"))
         .toHaveValue("")
-        .expect(section("Authorized devices"))
+        .expect(section("Devices"))
         .toExist()
         .expect(section("Peer brains"))
         .toHaveText(/No peers linked/u)
@@ -815,6 +815,9 @@ describe("settings: peers", () => {
       s.expect(slot("peer"))
         .toHaveText("Cellarhttps://cellar.exampleHealthyUnlink")
         .click(button("Unlink Cellar"))
+        .expect(button("Unlink now"))
+        .toExist()
+        .click(button("Unlink now"))
         .expectExact(CairnUi.UnlinkPeerBrain);
 
       assert.deepStrictEqual(s.pending[0]?.command.args, {

@@ -346,15 +346,22 @@ describe("the failed run banner", () => {
 });
 
 describe("a refusal to continue", () => {
-  it("is not retried as a brain catching up, while an unopened thread is", () => {
+  it("is retried only while the brain may still be opening the thread", () => {
     assert.deepStrictEqual(
       [
-        refusedWith("thread_busy"),
-        refusedWith("thread_archived"),
-        refusedWith("nothing_to_continue"),
-        refusedWith("thread_not_open"),
-      ].map(isCatchingUp),
-      [false, false, false, true]
+        "attachment_unavailable",
+        "hand_removed",
+        "launch_failed",
+        "no_model_configured",
+        "nothing_to_continue",
+        "on_a_hand",
+        "read_only",
+        "thread_archived",
+        "thread_busy",
+        "not_found",
+        "thread_not_open",
+      ].filter((code) => isCatchingUp(refusedWith(code))),
+      ["not_found", "thread_not_open"]
     );
   });
 });

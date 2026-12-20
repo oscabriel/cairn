@@ -814,6 +814,8 @@ const taskCard = (
       Card(h, {
         tone: "neutral",
         rule: true,
+        pinsActions: false,
+        notice: [],
         title: task.title,
         aside: [StatusBadge(h, statusOf(task))],
         body: [

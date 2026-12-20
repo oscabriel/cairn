@@ -1,13 +1,13 @@
 import { RequestedApproval } from "@cairn/domain/aggregates/Approval";
-import { ApprovalId, ThreadId } from "@cairn/domain/Ids";
+import { ApprovalId, BRAIN_KEY, BrainId, ThreadId } from "@cairn/domain/Ids";
 import {
   AcceptDecision,
   BriefDecision,
-  HAND_COMMAND_TOOL,
   HAND_EDIT_TOOL,
   LaunchDecision,
   ToolGateDecision,
   toolGateOffers,
+  toolGateTakesNote,
 } from "@cairn/domain/Types";
 import type {
   Budget,
@@ -16,6 +16,7 @@ import type {
   QuestionPayload,
   RichQuestion,
 } from "@cairn/domain/Types";
+import type { Machines } from "@cairn/domain/views/MachinesView";
 import { Match, Option, Redacted, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
@@ -25,11 +26,14 @@ import { Button, buttonDefaults } from "../../kit/Button.ts";
 import type { ButtonVariant } from "../../kit/Button.ts";
 import { Card, RecordLines } from "../../kit/Card.ts";
 import { Chip } from "../../kit/Chip.ts";
-import { TYPE } from "../../kit/Classes.ts";
+import { classNames, TYPE, WEIGHT_MEDIUM } from "../../kit/Classes.ts";
 import { fieldDefaults, TextField } from "../../kit/Field.ts";
+import { Icon, StatusGlyph } from "../../kit/Icons.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
 import { ProvideSecret } from "../../queries/SecretCommands.ts";
+import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
+import type { TranscriptState } from "../../queries/TranscriptState.ts";
 import type { CommandFailure } from "../Describe.ts";
 import {
   budgetText,
@@ -41,7 +45,11 @@ import {
   spentText,
   titleOr,
 } from "../Describe.ts";
+import { TOUCH_CONTROLS } from "../machines/MachineParts.ts";
+import { machinesOf, onPlace } from "../machines/MachinePlace.ts";
 import { replacedObjectiveOf } from "./GoalPanel.ts";
+import { handAskOf, handAskTitle, heldWorkOf, isHandAsk } from "./HandAsk.ts";
+import type { HandAsk, HeldWork } from "./HandAsk.ts";
 import { LaunchPlanLines } from "./LaunchPlanLines.ts";
 import {
   RichQuestionList,
@@ -49,6 +57,7 @@ import {
   withCustom,
   withPick,
 } from "./RichQuestionForm.ts";
+import { parseTranscriptItems } from "./TranscriptParse.ts";
 
 export const ApprovalCardMessage = UiSchema.TaggedEnum({
   UpdatedNote: { text: Schema.String },
@@ -69,6 +78,7 @@ export const ApprovalCardMessage = UiSchema.TaggedEnum({
   UpdatedSecret: { value: Schema.Redacted(Schema.String) },
   ClickedProvideSecret: {},
   ClickedDeclineSecret: {},
+  ToggledReading: {},
   SucceededAnswer: {},
   FailedAnswer: { reason: Schema.String },
 });
@@ -83,6 +93,8 @@ export const ApprovalCardProps = Schema.Struct({
   threadId: ThreadId,
   approvalId: ApprovalId,
   approval: RequestedApproval,
+  brainId: Schema.optionalKey(BrainId),
+  pinsActions: Schema.optionalKey(Schema.Boolean),
 });
 
 export type ApprovalCardProps = typeof ApprovalCardProps.Type;
@@ -94,6 +106,7 @@ export const ApprovalCardModel = Schema.Struct({
   secret: Schema.Redacted(Schema.String),
   picks: Schema.Array(Schema.Array(Schema.String)),
   customs: Schema.Array(Schema.String),
+  reading: Schema.Boolean,
   error: Schema.Option(Schema.String),
 });
 
@@ -129,15 +142,14 @@ export const BUDGET_UNREADABLE = "Write the budget in dollars, such as 12.50.";
 const budgetUnreadable = (model: ApprovalCardModel, base: Budget): boolean =>
   model.budget.trim() !== "" && Option.isNone(budgetOverride(model, base));
 
-const HAND_TITLE: Readonly<Record<string, string>> = {
-  [HAND_COMMAND_TOOL]: "Let the hand run this?",
-  [HAND_EDIT_TOOL]: "Let the hand make this change?",
-};
-
-const titleOfKind = (approval: RequestedApproval): string =>
-  approval.payload._tag === "tool_gate"
-    ? (HAND_TITLE[approval.payload.toolName] ?? TITLE.tool_gate)
-    : TITLE[approval.kind];
+const titleOfKind = (
+  approval: RequestedApproval,
+  machines: Option.Option<Machines>
+): string =>
+  Option.match(handAskOf(approval, machines), {
+    onNone: () => TITLE[approval.kind],
+    onSome: handAskTitle,
+  });
 
 const TITLE: Readonly<Record<RequestedApproval["kind"], string>> = {
   tool_gate: "Allow a tool?",
@@ -157,56 +169,225 @@ export const SECRET_HINT =
 const heldByParent = (approval: RequestedApproval): boolean =>
   approval.kind === "question" && approval.route === "parent";
 
-interface HandWork {
-  readonly facts: string;
-  readonly work: string;
-  readonly where: string;
+const NO_MACHINES: Option.Option<Machines> = Option.none();
+
+const askedPlace = (h: Html.H<ApprovalCardMessage>, ask: HandAsk) => [
+  ask.where !== "" &&
+    h.span
+      .attr("data-slot", "gated-asked-place")
+      .class("block wrap-anywhere text-ink-2")
+      .children(ask.where),
+  Option.isSome(ask.workingDirectory) &&
+    h.span
+      .attr("data-slot", "gated-working-directory")
+      .class("block wrap-anywhere text-ink-2")
+      .children(
+        "Working directory: ",
+        h.span
+          .class("font-(family-name:--font-code)")
+          .children(ask.workingDirectory.value)
+      ),
+];
+
+const placeLine = (h: Html.H<ApprovalCardMessage>, ask: HandAsk) =>
+  h.p
+    .attr("data-slot", "gated-place")
+    .class(
+      "mb-(--space-2) flex min-w-0 items-start gap-(--space-1-5) text-ink-1",
+      TYPE.small
+    )
+    .children(
+      h.span
+        .class("flex h-5 shrink-0 items-center text-ink-3")
+        .children(Icon(h, "Desktop", "small")),
+      Option.match(ask.place, {
+        onNone: () => h.span.class("wrap-anywhere").children(ask.where),
+        onSome: (place) =>
+          h.span
+            .class("min-w-0")
+            .children(
+              h.span.class(WEIGHT_MEDIUM).children(onPlace(place)),
+              Option.isSome(place.folder) && [
+                " · ",
+                h.span
+                  .class("wrap-anywhere font-(family-name:--font-code)")
+                  .children(place.folder.value),
+              ],
+              askedPlace(h, ask)
+            ),
+      })
+    );
+
+type Read = AsyncResult.AsyncResult<TranscriptState, unknown>;
+
+export const NOT_FOUND_WHOLE =
+  "All of it is in the thread. Open the thread to read it before you allow this.";
+
+interface CutWords {
+  readonly start: string;
+  readonly open: string;
+  readonly close: string;
+  readonly loading: string;
+  readonly absent: string;
 }
 
-const handWorkOf = (toolName: string, summary: string): HandWork => {
-  const first = toolName === HAND_EDIT_TOOL ? summary.indexOf("\n\n") : -1;
-  const facts = first === -1 ? "" : summary.slice(0, first);
-  const rest = first === -1 ? summary : summary.slice(first + 2);
-  const at = rest.lastIndexOf("\n\n");
-
-  return at === -1
-    ? { facts, work: first === -1 ? rest : "", where: first === -1 ? "" : rest }
-    : { facts, work: rest.slice(0, at), where: rest.slice(at + 2) };
+const CUT_WORDS: Readonly<Record<"everywhere" | "in_thread", CutWords>> = {
+  in_thread: {
+    start: "Only the start is shown. Read all of it before you allow this.",
+    open: "Read all of it",
+    close: "Show the start",
+    loading: "Loading all of it.",
+    absent: NOT_FOUND_WHOLE,
+  },
+  everywhere: {
+    start: "Only the start is shown.",
+    open: "Show more of it",
+    close: "Show less",
+    loading: "Loading more of it.",
+    absent: "The thread holds no more of it.",
+  },
 };
 
-const gatedWork = (
-  h: Html.H<ApprovalCardMessage>,
-  toolName: string,
-  summary: string
-) => {
-  if (toolName !== HAND_COMMAND_TOOL && toolName !== HAND_EDIT_TOOL) {
-    return [h.p.children(summary)];
+const heldNote = (
+  words: CutWords,
+  held: Option.Option<HeldWork>,
+  read: Read
+): string => {
+  if (Option.isSome(held)) {
+    return held.value.whole
+      ? "This is all of it."
+      : "This is more of it, but not all. The thread does not hold the rest.";
   }
 
-  const { facts, work, where } = handWorkOf(toolName, summary);
+  return AsyncResult.isInitial(read) ? words.loading : words.absent;
+};
+
+const UNREADABLE_TEXT: Readonly<Record<string, string>> = {
+  [HAND_EDIT_TOOL]:
+    "These changes are too long for Cairn to show in full. You see only the start, so allowing them means allowing something you cannot read in full.",
+};
+
+const UNREADABLE_COMMAND_TEXT =
+  "This command is too long for Cairn to show in full. You see only the start, so allowing it means allowing something you cannot read in full.";
+
+const unreadableWarning = (h: Html.H<ApprovalCardMessage>, ask: HandAsk) =>
+  h.p
+    .attrs({ role: "note", "data-slot": "gated-unreadable" })
+    .class(
+      "flex items-start gap-(--space-2) rounded-(--radius-small) bg-tone-waiting-wash px-3 py-2 text-ink-1",
+      TYPE.small,
+      WEIGHT_MEDIUM
+    )
+    .children(
+      h.span
+        .class("flex h-5 shrink-0 items-center text-tone-waiting")
+        .children(StatusGlyph(h, "warning", "small")),
+      h.span
+        .class("min-w-0")
+        .children(UNREADABLE_TEXT[ask.tool] ?? UNREADABLE_COMMAND_TEXT)
+    );
+
+const cutControl = (
+  h: Html.H<ApprovalCardMessage>,
+  words: CutWords,
+  reading: boolean,
+  held: Option.Option<HeldWork>,
+  read: Read
+) =>
+  h.div
+    .attr("data-slot", "gated-cut")
+    .class(
+      "mb-(--space-2) flex flex-wrap items-center justify-between gap-(--space-2)",
+      TYPE.small
+    )
+    .children(
+      h.span
+        .attr("role", "status")
+        .class("min-w-0 flex-1 basis-40 text-ink-2")
+        .children(reading ? heldNote(words, held, read) : words.start),
+      Button(
+        h,
+        {
+          ...buttonDefaults<ApprovalCardMessage>(),
+          size: "small",
+          variant: "secondary",
+          onPress: Option.some(ApprovalCardMessage.ToggledReading()),
+        },
+        [reading ? words.close : words.open]
+      )
+    );
+
+const handAskBody = (
+  h: Html.H<ApprovalCardMessage>,
+  ask: HandAsk,
+  reading: boolean,
+  canRead: boolean,
+  read: Read,
+  scrolls: boolean
+) => {
+  const held = Option.filter(
+    reading && AsyncResult.isSuccess(read)
+      ? heldWorkOf(ask, parseTranscriptItems(read.value.items))
+      : Option.none(),
+    ({ text, whole }) => whole || text !== ask.work
+  );
+  const focusable = scrolls ? { tabindex: "0" } : {};
 
   return [
-    facts !== "" &&
+    placeLine(h, ask),
+    ask.facts !== "" &&
       h.p
-        .attr("data-slot", "gated-facts")
+        .attrs({ "data-slot": "gated-facts", ...focusable })
         .class(
-          "mb-(--space-2) whitespace-pre-wrap wrap-anywhere font-medium text-ink-1"
+          "mb-(--space-2) whitespace-pre-wrap wrap-anywhere text-ink-1",
+          scrolls && "max-h-32 overflow-y-auto",
+          TYPE.small,
+          WEIGHT_MEDIUM
         )
-        .children(facts),
-    work !== "" &&
-      h.pre
-        .attr("data-slot", "gated-work")
+        .children(ask.facts),
+    Option.isSome(ask.reason) &&
+      h.p
+        .attrs({ "data-slot": "gated-reason", ...focusable })
         .class(
-          "mb-(--space-2) max-h-80 overflow-auto rounded-(--radius-small) bg-select-1 px-3 py-2 whitespace-pre-wrap break-words font-(family-name:--font-code) text-ink-1",
+          "mb-(--space-2) whitespace-pre-wrap wrap-anywhere text-ink-2",
+          scrolls && "max-h-16 overflow-y-auto",
           TYPE.small
         )
-        .children(work),
-    h.p.class("whitespace-pre-wrap break-words").children(where),
+        .children(`The agent's reason: ${ask.reason.value}`),
+    ask.cut !== "none" &&
+      canRead &&
+      cutControl(h, CUT_WORDS[ask.cut], reading, held, read),
+    ask.cut === "in_thread" &&
+      !canRead &&
+      h.p.class("mb-(--space-2)", TYPE.small).children(NOT_FOUND_WHOLE),
+    ask.work !== "" &&
+      h.pre
+        .attrs({ "data-slot": "gated-work", ...focusable })
+        .class(
+          "mb-(--space-2) rounded-(--radius-small) bg-select-1 px-3 py-2 whitespace-pre-wrap wrap-anywhere font-(family-name:--font-code) text-ink-1",
+          scrolls &&
+            "max-h-[min(20rem,28vh)] overflow-auto overscroll-contain supports-[height:1dvh]:max-h-[min(20rem,28dvh)]",
+          TYPE.small
+        )
+        .children(
+          Option.match(held, {
+            onNone: () => ask.work,
+            onSome: ({ text }) => text,
+          })
+        ),
   ];
 };
 
-export const approvalTitle = (approval: RequestedApproval): string =>
-  heldByParent(approval) ? "Asked its parent" : titleOfKind(approval);
+export const approvalTitle = (
+  approval: RequestedApproval,
+  machines = NO_MACHINES
+): string =>
+  heldByParent(approval) ? "Asked its parent" : titleOfKind(approval, machines);
+
+const HAND_ASK_CONTROLS = classNames(
+  TOUCH_CONTROLS,
+  "max-md:[&_footer]:gap-(--space-3) max-md:[&_footer>button]:flex-1 max-md:[&_header>:not(h3)]:hidden"
+);
 
 const ApprovalCardDef = Html.component({
   name: "ApprovalCard",
@@ -220,6 +401,18 @@ const ApprovalCardDef = Html.component({
       args: ({ props }) =>
         props.approval.payload._tag === "goal_criteria"
           ? { key: props.threadId }
+          : undefined,
+    },
+    machines: {
+      query: CairnUi.MachinesView,
+      args: ({ props }) =>
+        isHandAsk(props.approval) ? { key: BRAIN_KEY } : undefined,
+    },
+    transcript: {
+      query: TranscriptQuery,
+      args: ({ model, props }) =>
+        model.reading && props.brainId !== undefined
+          ? { brainId: props.brainId, threadId: props.threadId }
           : undefined,
     },
   },
@@ -694,9 +887,11 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
     secret: NO_SECRET,
     picks: [],
     customs: [],
+    reading: false,
     error: Option.none(),
   }),
   update: {
+    ToggledReading: ($) => $.evolve({ reading: !$.model.reading }),
     UpdatedNote: ($, { text }) => $.evolve({ note: text }),
     UpdatedAnswer: ($, { text }) => $.evolve({ answer: text }),
     UpdatedBudget: ($, { text }) => $.evolve({ budget: text }),
@@ -729,6 +924,10 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
   view: (h, model) => {
     const { approval } = h.props;
     const { payload } = approval;
+    const pinsActions = h.props.pinsActions ?? false;
+    const machines = machinesOf(h.queries.machines);
+    const handAsk = handAskOf(approval, machines);
+    const title = approvalTitle(approval, machines);
     const busy =
       h.isRunning(CairnUi.AnswerToolApproval) ||
       h.isRunning(CairnUi.AnswerApproval) ||
@@ -741,11 +940,27 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
     const idle = { busy, disabled: false };
 
     const body = Match.valueTags(payload, {
-      tool_gate: (shown) => [
-        ...gatedWork(h, shown.toolName, shown.summary),
-        RecordLines(h, [["Tool", shown.toolName]]),
-        noteField(h, model, "Note (optional)"),
-      ],
+      tool_gate: (shown) =>
+        Option.match(handAsk, {
+          onNone: () => [
+            h.p.children(shown.summary),
+            RecordLines(h, [["Tool", shown.toolName]]),
+            toolGateTakesNote(shown.toolName) &&
+              noteField(h, model, "Note (optional)"),
+          ],
+          onSome: (ask) => [
+            ...handAskBody(
+              h,
+              ask,
+              model.reading,
+              h.props.brainId !== undefined,
+              h.queries.transcript,
+              !pinsActions
+            ),
+            toolGateTakesNote(shown.toolName) &&
+              noteField(h, model, "Note (optional)"),
+          ],
+        }),
       subagent_brief: (shown) => [
         h.p.children(shown.task),
         RecordLines(h, [
@@ -1027,14 +1242,19 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
       .attrs({
         "data-slot": "approval-card",
         "data-kind": approval.kind,
-        "aria-label": approvalTitle(approval),
+        "aria-label": title,
         role: "group",
       })
+      .class(
+        Option.isSome(handAsk) && HAND_ASK_CONTROLS,
+        pinsActions && "flex min-h-0 flex-col short:shrink-0"
+      )
       .children(
         Card(h, {
           tone: heldByParent(approval) ? "neutral" : "waiting",
           rule: true,
-          title: approvalTitle(approval),
+          pinsActions,
+          title,
           aside: [
             heldByParent(approval)
               ? Chip(h, "neutral", {
@@ -1056,6 +1276,9 @@ export const ApprovalCardNoDeps = ApprovalCardDef.make({
                 .class("text-tone-failed")
                 .children(model.error.value),
           ],
+          notice: Option.toArray(
+            Option.filter(handAsk, ({ cut }) => cut === "everywhere")
+          ).map((ask) => unreadableWarning(h, ask)),
           actions,
         })
       );

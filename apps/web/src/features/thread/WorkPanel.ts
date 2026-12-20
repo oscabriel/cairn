@@ -2,6 +2,7 @@ import { couldNotStart } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import type { WorkflowNode } from "@cairn/domain/aggregates/Workflow";
 import {
+  BRAIN_KEY,
   BrainId,
   NodeId,
   ProjectId,
@@ -9,6 +10,7 @@ import {
   WorkflowId,
 } from "@cairn/domain/Ids";
 import type { RelationToParent } from "@cairn/domain/Types";
+import type { Machines } from "@cairn/domain/views/MachinesView";
 import { isLiveChild } from "@cairn/domain/views/ThreadDetailView";
 import type { ChildLine } from "@cairn/domain/views/ThreadDetailView";
 import type { WorkflowStep } from "@cairn/domain/views/WorkflowStepsView";
@@ -28,12 +30,22 @@ import {
   describeThreadState,
   moneyOf,
   spentText,
+  threadStandingOf,
   titleOr,
   tokensOf,
 } from "../Describe.ts";
+import {
+  activityStatus,
+  asSubagentStatus,
+  standingStatus,
+  stopAskedThere,
+} from "../HandStanding.ts";
+import { childPlace } from "../machines/MachineParts.ts";
+import { machinesOf, placeOfWorkspace } from "../machines/MachinePlace.ts";
 import { BackgroundCommandsPanelNoDeps } from "./BackgroundCommandsPanel.ts";
 import { OpenBeside } from "./OpenBeside.ts";
 import { canDeleteChild, deleteThreadCommand } from "./ThreadDelete.ts";
+import { detailOf, usesHand } from "./ThreadDetailResult.ts";
 import { TodoStepsPanelNoDeps } from "./TodoStepsPanel.ts";
 
 export const StopTarget = UiSchema.TaggedEnum({
@@ -104,6 +116,11 @@ const WorkPanelDef = Html.component({
     detail: {
       query: CairnUi.ThreadDetailView,
       args: ({ props }) => ({ key: props.threadId }),
+    },
+    machines: {
+      query: CairnUi.MachinesView,
+      args: ({ queries }) =>
+        usesHand(detailOf(queries.detail)) ? { key: BRAIN_KEY } : undefined,
     },
   },
 });
@@ -201,19 +218,18 @@ const WORKFLOW_STATUS: Readonly<
   declined: { tone: "neutral", mark: "idle", word: "Declined" },
 };
 
-const RUN_STATUS: Readonly<Record<ThreadRecord["run"]["activity"], Status>> = {
-  preparing: { tone: "working", mark: "busy", word: "Preparing" },
-  idle: { tone: "neutral", mark: "idle", word: "Resting" },
-  working: { tone: "working", mark: "busy", word: "Working" },
-  failed: { tone: "failed", mark: "failed", word: "Failed" },
-  stopped: { tone: "neutral", mark: "idle", word: "Stopped" },
-};
+export const runStatus = (threadId: ThreadId, thread: ThreadRecord): Status => {
+  const standing = threadStandingOf(threadId, thread);
 
-export const runStatus = (threadId: ThreadId, thread: ThreadRecord): Status =>
-  couldNotStart(threadId, thread.run)
+  if (Option.isSome(standing)) {
+    return standingStatus(standing.value);
+  }
+
+  return couldNotStart(threadId, thread.run)
     ? {
-        ...RUN_STATUS.failed,
+        ...activityStatus("failed"),
         word: describeThreadState({
+          standing: Option.none(),
           activity: thread.run.activity,
           failure: thread.run.errorClass,
           couldNotStart: true,
@@ -222,7 +238,19 @@ export const runStatus = (threadId: ThreadId, thread: ThreadRecord): Status =>
           unseen: false,
         }).word,
       }
-    : RUN_STATUS[thread.run.activity];
+    : activityStatus(thread.run.activity);
+};
+
+export const childStatus = ({ thread, threadId }: ChildLine): Status => {
+  const status = runStatus(threadId, thread);
+
+  return Option.exists(
+    thread.lineage,
+    ({ relation }) => relation === "subagent"
+  )
+    ? asSubagentStatus(status, thread.run.activity)
+    : status;
+};
 
 const stopControl = (
   h: Html.H<WorkPanelMessage>,
@@ -280,8 +308,11 @@ const stopControl = (
     );
 };
 
+const isStopping = ({ run, stopRequested }: ThreadRecord): boolean =>
+  stopRequested || stopAskedThere(run);
+
 const isStoppableChild = (child: ChildLine): boolean =>
-  isLiveChild(child) && !child.thread.stopRequested;
+  isLiveChild(child) && !isStopping(child.thread);
 
 const threadStop = (
   h: Html.H<WorkPanelMessage>,
@@ -293,7 +324,7 @@ const threadStop = (
   const working =
     (thread.run.activity === "working" ||
       thread.run.activity === "preparing") &&
-    !thread.stopRequested;
+    !isStopping(thread);
 
   if (children.some(isStoppableChild)) {
     return stopControl(
@@ -445,19 +476,19 @@ const childRow = (
   model: WorkPanelModel,
   parentId: ThreadId,
   child: ChildLine,
+  machines: Option.Option<Machines>,
   busy: boolean
 ) => {
   const title = titleOr(child.thread.title, child.threadId);
+  const place = placeOfWorkspace(machines, child.thread.workspace);
 
   return h.li
     .key(child.threadId)
-    .class("flex flex-wrap items-center gap-(--space-2)")
+    .class("flex flex-wrap items-center gap-x-(--space-2) gap-y-(--space-1)")
     .children(
       StatusBadge(
         h,
-        child.thread.archived
-          ? ARCHIVED_STATUS
-          : runStatus(child.threadId, child.thread)
+        child.thread.archived ? ARCHIVED_STATUS : childStatus(child)
       ),
       threadLink(h, child.threadId, title),
       OpenBeside(h, {
@@ -486,7 +517,9 @@ const childRow = (
                 `Delete ${title}`,
                 busy
               )
-          )
+          ),
+      Option.isSome(place) &&
+        h.span.class("flex basis-full min-w-0").children(childPlace(h, place))
     );
 };
 
@@ -790,6 +823,8 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
       h.isRunning(CairnUi.ArchiveProjectThread) ||
       h.isRunning(CairnUi.DeleteThread);
 
+    const machines = machinesOf(h.queries.machines);
+
     const lineage = AsyncResult.match(h.queries.detail, {
       onInitial: () => [h.p.class("text-ink-3").children("Loading")],
       onFailure: () => [
@@ -836,7 +871,7 @@ export const WorkPanelNoDeps = WorkPanelDef.make({
                 .class("flex flex-col gap-(--space-1)")
                 .children(
                   children.map((child) =>
-                    childRow(h, model, h.props.threadId, child, busy)
+                    childRow(h, model, h.props.threadId, child, machines, busy)
                   )
                 ),
         ];

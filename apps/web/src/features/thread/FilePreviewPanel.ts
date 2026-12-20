@@ -689,6 +689,7 @@ const markdownView = (
             FilePreviewMessage.ClickedDownloadFile({ path: target.path })
           ),
         })),
+        elsewhere: Option.none(),
         folderImage: Option.map(shown.folder, (props) =>
           folderImageView<FilePreviewMessage>(props, (url, alt) =>
             FilePreviewMessage.ClickedImage({ url, alt })

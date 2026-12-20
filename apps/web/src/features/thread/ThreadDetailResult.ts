@@ -15,3 +15,14 @@ export const threadOf = (result: DetailResult): Option.Option<ThreadRecord> =>
   Option.flatMap(detailOf(result), ({ thread }) =>
     thread._tag === "Thread" ? Option.some(thread) : Option.none()
   );
+
+const onAHand = (thread: ThreadRecord): boolean =>
+  thread.workspace._tag === "HandFolder";
+
+export const usesHand = (detail: Option.Option<ThreadDetail>): boolean =>
+  Option.exists(
+    detail,
+    ({ children, thread }) =>
+      (thread._tag === "Thread" && onAHand(thread)) ||
+      children.some((child) => onAHand(child.thread))
+  );

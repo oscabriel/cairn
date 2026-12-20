@@ -69,6 +69,7 @@ const STARTED = 1_765_000_000_000;
 const minutesAfter = (minutes: number) => DateTime.add(AT, { minutes });
 
 const quiet: ThreadStateInput = {
+  standing: Option.none(),
   activity: "idle",
   failure: Option.none(),
   couldNotStart: false,

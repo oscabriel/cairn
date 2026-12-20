@@ -16,6 +16,7 @@ import type { Html } from "effect/ui/html";
 import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
+import type { MachinePlace } from "../machines/MachinePlace.ts";
 import { FileChipMenuNoDeps } from "./FileChipMenu.ts";
 import {
   basenameOf,
@@ -104,6 +105,7 @@ export interface MarkdownActions<Msg, R = never> {
   readonly onToggleWrap: (key: string) => Msg;
   readonly onOpenImage: (url: string, alt: string) => Msg;
   readonly files: Option.Option<FileLinkActions<Msg>>;
+  readonly elsewhere: Option.Option<MachinePlace>;
   readonly folderImage: Option.Option<FolderImageView<Msg, R>>;
   readonly threads: Option.Option<ThreadLinkActions<Msg>>;
   readonly runInTerminal: Option.Option<(command: string) => Msg>;
@@ -786,6 +788,23 @@ export const fileChip = <Msg>(
     );
 };
 
+export const remoteFileWhy = ({ title }: MachinePlace): string =>
+  `On ${title}. It can't be opened from here yet.`;
+
+const remoteFile = <Msg>(h: Html.H<Msg>, path: string, place: MachinePlace) =>
+  h.span
+    .attrs({
+      "data-slot": "remote-file",
+      dir: "ltr",
+      title: `${path}\n${remoteFileWhy(place)}`,
+    })
+    .class("remote-file")
+    .children(
+      Icon(h, "Desktop", "small"),
+      h.span.class("min-w-0 [overflow-wrap:anywhere]").children(path),
+      h.span.class("sr-only").children(` (${remoteFileWhy(place)})`)
+    );
+
 const ANCHOR_DROPPED = /[^\p{L}\p{N}\s_-]/gu;
 
 const ANCHOR_SPACE = /\s+/gu;
@@ -974,7 +993,7 @@ const markdownView = <Msg, R>(
   html: boolean
 ) => {
   const documents = html ? parseReplyBlocks(text) : parseChatBlocks(text);
-  const { files, folderImage, threads } = actions;
+  const { elsewhere, files, folderImage, threads } = actions;
   const openFence =
     streaming && endsInOpenFence(text)
       ? codeBlockCount(documents.flatMap((document) => document.blocks)) - 1
@@ -1071,9 +1090,22 @@ const markdownView = <Msg, R>(
             .children(content);
         }
 
-        const candidate = Option.flatMap(files, () =>
-          linkDestinationCandidate(link.url)
-        );
+        const pointed = linkDestinationCandidate(link.url);
+
+        if (Option.isSome(pointed) && Option.isSome(elsewhere)) {
+          const label = inlineText(link.content);
+          const path = formatPosition(pointed.value);
+
+          return path.endsWith(label)
+            ? remoteFile(inner, path, elsewhere.value)
+            : inner.span.children(
+                content,
+                " ",
+                remoteFile(inner, path, elsewhere.value)
+              );
+        }
+
+        const candidate = Option.flatMap(files, () => pointed);
 
         if (Option.isSome(candidate) && Option.isSome(files)) {
           return Option.match(

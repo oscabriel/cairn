@@ -153,6 +153,7 @@ const ReplyHost = Html.component({
             onOpen: (target: FileTarget) => HostMessage.OpenedFile({ target }),
             onDownload: Option.none(),
           }),
+          elsewhere: Option.none(),
           folderImage: Option.some(
             folderImageView<HostMessage>(
               { brainId: BRAIN_A, threadId: THREAD },

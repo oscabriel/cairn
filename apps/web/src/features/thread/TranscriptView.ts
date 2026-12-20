@@ -34,6 +34,12 @@ import type { IconName, StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import { isPreviewable } from "../../queries/FileQueries.ts";
 import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
+import {
+  folderTail,
+  machineTitleOr,
+  placeText,
+} from "../machines/MachinePlace.ts";
+import type { MachinePlace } from "../machines/MachinePlace.ts";
 import { ANSWERED_MARK } from "./AnsweredRequest.ts";
 import { changedFilesHeight } from "./changes/ChangedFilesCard.ts";
 import { chatMarkdown, sentMessageMarkdown } from "./ChatMarkdown.ts";
@@ -62,9 +68,10 @@ import {
   toolSummary,
 } from "./ToolPresentation.ts";
 import type { TraceSegment } from "./ToolPresentation.ts";
-import { noteBodyText } from "./TranscriptModel.ts";
+import { noteBodyText, refusalOf } from "./TranscriptModel.ts";
 import type {
   SubagentChild,
+  SubagentNoteLine,
   TimelineRow,
   WorkingPhase,
   WorkItem,
@@ -106,6 +113,8 @@ export interface RowContext<Msg> {
   readonly onOpenAttachment: (attachmentId: AttachmentId) => Msg;
   readonly onOpenHtmlRender: (render: HtmlRenderRef) => Msg;
   readonly files: Option.Option<FileLinkActions<Msg>>;
+  readonly elsewhere: Option.Option<MachinePlace>;
+  readonly places: ReadonlyMap<string, MachinePlace>;
   readonly onRunInTerminal: Option.Option<(command: string) => Msg>;
   readonly onReadAloud: Option.Option<(key: string) => Msg>;
 }
@@ -214,6 +223,7 @@ const markdownActions = <Msg, R = never>(
   onToggleWrap: context.onToggleWrap,
   onOpenImage: context.onOpenUrlImage,
   files: context.files,
+  elsewhere: context.elsewhere,
   folderImage,
   threads: Option.some({
     brainId: context.brainId,
@@ -222,6 +232,21 @@ const markdownActions = <Msg, R = never>(
   }),
   runInTerminal: context.onRunInTerminal,
 });
+
+const noteActions = <Msg>(
+  context: RowContext<Msg>,
+  scope: string,
+  childThreadId: string
+): MarkdownActions<Msg> =>
+  Option.match(Option.fromUndefinedOr(context.places.get(childThreadId)), {
+    onNone: () => markdownActions<Msg>(context, scope, Option.none()),
+    onSome: (place) => ({
+      ...markdownActions<Msg>(context, scope, Option.none()),
+      files: Option.none(),
+      elsewhere: Option.some(place),
+      runInTerminal: Option.none(),
+    }),
+  });
 
 const copyButton = <Msg>(
   h: Html.H<Msg>,
@@ -851,6 +876,7 @@ const WORKING_LABEL: Readonly<Record<WorkingPhase, string>> = {
   preparing: "Preparing",
   compacting: "Compacting context",
   retrying: "Retrying",
+  stopping: "Stopping",
 };
 
 const workingLabel = (
@@ -859,7 +885,9 @@ const workingLabel = (
   Option.match(row.retry, {
     onNone: () => WORKING_LABEL[row.phase],
     onSome: ({ attempt, maxAttempts }) =>
-      `${WORKING_LABEL.retrying}, attempt ${String(attempt)} of ${String(maxAttempts)}`,
+      row.phase === "stopping"
+        ? WORKING_LABEL.stopping
+        : `${WORKING_LABEL.retrying}, attempt ${String(attempt)} of ${String(maxAttempts)}`,
   });
 
 const workingHeaderRow = <Msg>(
@@ -932,6 +960,29 @@ const failureBadge = <Msg>(h: Html.H<Msg>, failures: number) =>
       failures === 1 ? "1 failed" : `${String(failures)} failed`
     );
 
+const countBadge = <Msg>(
+  h: Html.H<Msg>,
+  word: "declined" | "unknown",
+  count: number
+) =>
+  count > 0 &&
+  h.span
+    .attr("data-slot", `${word}-count`)
+    .class(
+      "inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-select-2 px-1.5 text-ink-2 tabular-nums",
+      TYPE.micro
+    )
+    .children(`${String(count)} ${word}`);
+
+const refusalLines = <Msg>(h: Html.H<Msg>, refusals: ReadonlyArray<string>) =>
+  refusals.map((text) =>
+    h.p
+      .key(text)
+      .attrs({ "data-slot": "refusal", "data-findable": "true" })
+      .class("ps-7 pe-2 pb-1 text-ink-2 [overflow-wrap:anywhere]", TYPE.small)
+      .children(text)
+  );
+
 const turnFoldRow = <Msg>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "TurnFold" }>,
@@ -957,8 +1008,11 @@ const turnFoldRow = <Msg>(
       .children(
         Icon(h, row.expanded ? "ChevronDown" : "ChevronRight", "small"),
         h.span.class("min-w-0 truncate").children(row.label),
-        failureBadge(h, row.failures)
+        failureBadge(h, row.failures),
+        countBadge(h, "unknown", row.unknown),
+        countBadge(h, "declined", row.declined)
       ),
+    !row.expanded && refusalLines(h, row.refusals),
     traceBar(h, row.segments)
   );
 
@@ -968,6 +1022,9 @@ const STATUS_MARK: Readonly<Record<WorkStatus, StatusMark>> = {
   waiting: "needs",
   done: "done",
   failed: "failed",
+  declined: "idle",
+  unanswered: "idle",
+  ended: "idle",
   stopped: "idle",
 };
 
@@ -1079,6 +1136,7 @@ const workLine = <Msg>(
           diffStatView(h, item),
           durationView(h, item)
         ),
+      !expanded && refusalLines(h, Option.toArray(refusalOf(item))),
       expanded && expandable && workDetail(h, item, context)
     );
 };
@@ -1122,12 +1180,15 @@ const workGroupRow = <Msg>(
                 )
                 .children(row.latest),
             failureBadge(h, row.failures),
+            countBadge(h, "unknown", row.unknown),
+            countBadge(h, "declined", row.declined),
             h.span
               .class("ms-auto shrink-0")
               .children(
                 Icon(h, row.expanded ? "ChevronUp" : "ChevronDown", "small")
               )
           ),
+        !row.expanded && refusalLines(h, row.refusals),
         row.expanded &&
           h.div
             .attr("data-slot", "work-group-items")
@@ -1487,8 +1548,10 @@ const subagentLine = <Msg>(
   h: Html.H<Msg>,
   child: SubagentChild,
   context: RowContext<Msg>
-) =>
-  h.div
+) => {
+  const place = Option.fromUndefinedOr(context.places.get(child.threadId));
+
+  return h.div
     .key(child.threadId)
     .class("flex w-full min-w-0 items-center gap-0.5")
     .children(
@@ -1510,6 +1573,28 @@ const subagentLine = <Msg>(
         .children(
           StatusGlyph(h, markOfTone(child.tone), "small"),
           h.span.class("min-w-0 flex-1 truncate").children(child.title),
+          Option.isSome(place) &&
+            h.span
+              .attrs({
+                "data-slot": "subagent-place",
+                title: placeText(place.value),
+              })
+              .class("max-w-[35%] shrink-0 truncate text-ink-3", TYPE.micro)
+              .children(`on ${place.value.title}`),
+          Option.match(
+            Option.flatMap(place, ({ folder }) => folder),
+            {
+              onNone: () => null,
+              onSome: (folder) =>
+                h.span
+                  .attrs({ "data-slot": "subagent-folder", title: folder })
+                  .class(
+                    "hidden max-w-[35%] shrink-0 truncate font-(family-name:--font-code) text-ink-3 sm:inline",
+                    TYPE.micro
+                  )
+                  .children(folderTail(folder)),
+            }
+          ),
           h.span
             .attr("data-slot", "subagent-state")
             .class("shrink-0", TONE_TEXT[child.tone], TYPE.micro)
@@ -1536,6 +1621,7 @@ const subagentLine = <Msg>(
             .children(Icon(h, "PanelRight", "small")),
       })
     );
+};
 
 const subagentsRow = <Msg>(
   h: Html.H<Msg>,
@@ -1701,6 +1787,24 @@ const noticeRow = <Msg>(
         )
     );
 
+const NOTE_ICON: Readonly<Record<SubagentNoteLine["kind"], IconName>> = {
+  correction: "Info",
+  question: "MessageCircle",
+  settlement: "Bot",
+};
+
+const noteMachine = <Msg>(
+  note: SubagentNoteLine,
+  context: RowContext<Msg>
+): Option.Option<string> =>
+  Option.map(note.hand, (hand) => {
+    const place = context.places.get(note.childThreadId);
+
+    return place === undefined || place.title === hand
+      ? machineTitleOr(hand, note.handTitle)
+      : place.title;
+  });
+
 const subagentNoteRow = <Msg>(
   h: Html.H<Msg>,
   row: Extract<TimelineRow, { readonly _tag: "SubagentNote" }>,
@@ -1709,6 +1813,7 @@ const subagentNoteRow = <Msg>(
   const { note } = row;
   const tall = isTallMessage(noteBodyText(note));
   const expanded = context.expandedMessages.has(row.key);
+  const corrects = note.kind === "correction";
 
   return h.div
     .attrs({
@@ -1718,24 +1823,31 @@ const subagentNoteRow = <Msg>(
     })
     .class(ROW_GAP, TYPE.small)
     .children(
-      authorHeading(h, `Subagent ${note.title}`),
+      authorHeading(
+        h,
+        corrects ? `Correction: ${note.title}` : `Subagent ${note.title}`
+      ),
       h.div
-        .class("flex items-start gap-(--space-2) px-3 py-1 text-ink-3")
+        .class(
+          "flex items-start gap-(--space-2) px-3 text-ink-3",
+          corrects
+            ? "rounded-(--radius-medium) border border-stroke-1 bg-surface-raised py-2"
+            : "py-1"
+        )
         .children(
           h.span
             .class("flex h-5 shrink-0 items-center")
-            .children(
-              Icon(
-                h,
-                note.kind === "question" ? "MessageCircle" : "Bot",
-                "small"
-              )
-            ),
+            .children(Icon(h, NOTE_ICON[note.kind], "small")),
           h.div.class("flex min-w-0 flex-1 flex-col gap-(--space-1)").children(
             h.p
               .attr("data-slot", "subagent-note-head")
               .class("flex min-w-0 flex-wrap items-baseline gap-x-(--space-1)")
               .children(
+                corrects &&
+                  h.span
+                    .attr("data-slot", "subagent-note-label")
+                    .class("text-ink-1", WEIGHT_MEDIUM)
+                    .children("Correction:"),
                 h.button
                   .attrs({ type: "button", "data-findable": "true" })
                   .class(
@@ -1747,6 +1859,10 @@ const subagentNoteRow = <Msg>(
                   )
                   .on("click", context.onOpenThread(note.childThreadId))
                   .children(note.title),
+                Option.match(noteMachine(note, context), {
+                  onNone: () => null,
+                  onSome: (machine) => h.span.children(`on ${machine}`),
+                }),
                 h.span
                   .attr("data-slot", "subagent-note-word")
                   .class(TONE_TEXT[note.tone])
@@ -1769,7 +1885,7 @@ const subagentNoteRow = <Msg>(
                       ? chatMarkdown(
                           h,
                           part.text,
-                          markdownActions(context, row.key, Option.none()),
+                          noteActions(context, row.key, note.childThreadId),
                           false
                         )
                       : h.p.class("whitespace-pre-wrap").children(part.text)
@@ -1837,7 +1953,10 @@ const answeredRequestRow = <Msg>(
           h.div.class("flex min-w-0 flex-1 flex-col gap-0.5").children(
             h.p
               .attr("data-slot", "answered-request-subject")
-              .class("min-w-0 break-words text-ink-3")
+              .class(
+                "min-w-0 break-words text-ink-3",
+                summary.brief && "line-clamp-3 whitespace-pre-wrap"
+              )
               .children(
                 h.span.class(WEIGHT_MEDIUM).children(`${summary.kind} · `),
                 summary.subject
@@ -2080,11 +2199,35 @@ const folderRevision = <Msg>(context: RowContext<Msg>): string =>
     onSome: (files) => files.folder.root,
   });
 
+const titleAt = <Msg>(context: RowContext<Msg>, threadId: string): string =>
+  Option.match(Option.fromUndefinedOr(context.places.get(threadId)), {
+    onNone: () => "",
+    onSome: placeText,
+  });
+
+const placeRevision = <Msg>(
+  row: TimelineRow,
+  context: RowContext<Msg>
+): string => {
+  if (row._tag === "Subagents") {
+    return row.children
+      .map(({ threadId }) => titleAt(context, threadId))
+      .join(",");
+  }
+
+  return row._tag === "SubagentNote"
+    ? titleAt(context, row.note.childThreadId)
+    : Option.match(context.elsewhere, {
+        onNone: () => "",
+        onSome: ({ title }) => title,
+      });
+};
+
 export const rowRevision = <Msg>(
   row: TimelineRow,
   context: RowContext<Msg>
 ): string =>
-  `${folderRevision(context)}|${rewindRevision(row, context)}|${contentRevision(row, context)}`;
+  `${folderRevision(context)}|${placeRevision(row, context)}|${rewindRevision(row, context)}|${contentRevision(row, context)}`;
 
 const rewindRevision = <Msg>(
   row: TimelineRow,
@@ -2135,7 +2278,7 @@ const quietRevision = <Msg>(
   }
 
   if (row._tag === "SubagentNote") {
-    return `n:${row.note.title}:${row.note.word}:${row.note.facts.join(",")}:${String(noteBodyText(row.note).length)}:${setKey(context.expandedMessages, row.key)}:${setKey(context.wrapped, ...[...context.wrapped].filter((key) => key.startsWith(row.key)))}`;
+    return `n:${row.note.kind}:${row.note.title}:${row.note.word}:${row.note.facts.join(",")}:${String(noteBodyText(row.note).length)}:${setKey(context.expandedMessages, row.key)}:${setKey(context.wrapped, ...[...context.wrapped].filter((key) => key.startsWith(row.key)))}`;
   }
 
   if (row._tag === "Approval") {

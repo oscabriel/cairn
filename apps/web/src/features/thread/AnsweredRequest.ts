@@ -7,10 +7,13 @@ import type {
   ApprovalKind,
   Decider,
 } from "@cairn/domain/Types";
+import { HAND_EDIT_TOOL } from "@cairn/domain/Types";
 import { Match, Option } from "effect";
 
 import type { StatusMark } from "../../kit/Icons.ts";
 import { budgetText, modeWord } from "../Describe.ts";
+import { handAskOf } from "./HandAsk.ts";
+import type { HandAsk } from "./HandAsk.ts";
 
 export type AnsweredOutcome = "accepted" | "declined" | "lapsed";
 
@@ -23,6 +26,7 @@ export const ANSWERED_MARK: Readonly<Record<AnsweredOutcome, StatusMark>> = {
 export interface AnsweredSummary {
   readonly kind: string;
   readonly subject: string;
+  readonly brief: boolean;
   readonly answer: string;
   readonly note: Option.Option<string>;
   readonly by: Option.Option<string>;
@@ -58,6 +62,28 @@ const subjectOf = (approval: RequestedApproval): string =>
     budget_raise: (shown) => `To ${budgetText(shown.to)}`,
     goal_criteria: (shown) => shown.objective,
     secret_request: (shown) => shown.label,
+  });
+
+const handSubject = ({ facts, tool, work }: HandAsk): string =>
+  (tool === HAND_EDIT_TOOL ? [facts] : [facts, work])
+    .map((text) => text.trim())
+    .filter((text) => text !== "")
+    .join("\n");
+
+const askedOf = (
+  approval: RequestedApproval
+): Pick<AnsweredSummary, "brief" | "kind" | "subject"> =>
+  Option.match(handAskOf(approval, Option.none()), {
+    onNone: () => ({
+      kind: KIND_WORD[approval.kind],
+      subject: subjectOf(approval),
+      brief: false,
+    }),
+    onSome: (ask) => ({
+      kind: ask.tool === HAND_EDIT_TOOL ? "File changes" : "Command",
+      subject: handSubject(ask),
+      brief: true,
+    }),
   });
 
 interface AnswerWords {
@@ -166,8 +192,7 @@ const settledWords = (
 export const answeredSummaryOf = (
   approval: RequestedApproval
 ): AnsweredSummary => ({
-  kind: KIND_WORD[approval.kind],
-  subject: subjectOf(approval),
+  ...askedOf(approval),
   ...settledWords(approval),
   by: Option.map(
     Option.filter(approval.decider, () => approval.status === "answered"),

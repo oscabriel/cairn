@@ -86,6 +86,7 @@ import {
   FilePreviewQuery,
   PathSearchQuery,
 } from "./queries/FileQueries.ts";
+import { handCommands } from "./queries/HandCalls.ts";
 import { ProjectFavicons } from "./queries/ProjectFavicons.ts";
 import {
   CommitsQuery,
@@ -117,6 +118,7 @@ export const appCommands = Layer.mergeAll(
   RefreshProvider.layer,
   LinkExecutor.layer,
   LinkPeer.layer,
+  handCommands,
   BrowseFolders.layer,
   CloneRepo.layer,
   CreateRepo.layer,

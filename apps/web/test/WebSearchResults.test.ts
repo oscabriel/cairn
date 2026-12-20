@@ -148,6 +148,7 @@ const searchItem = (
     isError,
     images: [],
     htmlRender: Option.none(),
+    delegation: Option.none(),
     nestedCalls: 0,
     truncated: false,
   }),

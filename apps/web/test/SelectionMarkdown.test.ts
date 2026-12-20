@@ -46,6 +46,7 @@ const ReplyMarkdown = Html.component({
             onOpen: () => Ignored.Ignored(),
             onDownload: Option.none(),
           }),
+          elsewhere: Option.none(),
           folderImage: Option.none(),
           threads: Option.none(),
           runInTerminal: Option.none(),

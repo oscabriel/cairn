@@ -26,6 +26,8 @@ import {
   menuItemClass,
 } from "../../kit/Menu.ts";
 import { modeDescription, modeWord } from "../Describe.ts";
+import { folderTail, placeText } from "../machines/MachinePlace.ts";
+import type { MachinePlace } from "../machines/MachinePlace.ts";
 import { parseModelSpec, thinkingLabel } from "../models/ModelSpecDisplay.ts";
 
 export const FooterControl = Schema.Literals(["model", "mode", "workspace"]);
@@ -42,11 +44,17 @@ export interface FooterFacts {
   readonly width: Option.Option<number>;
   readonly showsFollowUps: boolean;
   readonly showsStash: boolean;
+  readonly onHand: boolean;
 }
 
 export interface FooterLayout {
   readonly folded: ReadonlyArray<FooterControl>;
+  readonly narrow: boolean;
 }
+
+const FOLDED: ReadonlyArray<FooterControl> = ["model", "mode", "workspace"];
+
+const FOLDED_ON_A_HAND: ReadonlyArray<FooterControl> = ["mode"];
 
 const narrowerThan = (width: Option.Option<number>, limit: number) =>
   Option.exists(width, (measured) => measured < limit);
@@ -57,11 +65,10 @@ export const footerLayoutOf = (facts: FooterFacts): FooterLayout => {
     (facts.showsFollowUps ? FOLLOW_UPS_WIDTH : 0) +
     (facts.showsStash ? STASH_WIDTH : 0);
 
-  return {
-    folded: narrowerThan(facts.width, pickersNeed)
-      ? ["model", "mode", "workspace"]
-      : [],
-  };
+  const narrow = narrowerThan(facts.width, pickersNeed);
+  const folds = facts.onHand ? FOLDED_ON_A_HAND : FOLDED;
+
+  return { folded: narrow ? folds : [], narrow };
 };
 
 export const isFolded = (layout: FooterLayout, control: FooterControl) =>
@@ -214,6 +221,33 @@ export const workspaceLabel = <Msg>(
       h.span.class("truncate").children(label)
     );
 
+export const handPill = <Msg>(
+  h: Html.H<Msg>,
+  layout: FooterLayout,
+  place: MachinePlace
+) =>
+  h.span
+    .attrs({ "data-slot": "hand-pill", title: placeText(place) })
+    .class(
+      "inline-flex min-w-0 flex-1 items-center gap-1 overflow-hidden px-1.5 text-ink-2",
+      TYPE.small
+    )
+    .children(
+      Icon(h, "Desktop", "small"),
+      h.span.class("sr-only").children("Runs on"),
+      h.span
+        .class("min-w-0 truncate", layout.narrow ? "" : "shrink-0 max-w-[50%]")
+        .children(place.title),
+      !layout.narrow &&
+        Option.isSome(place.folder) &&
+        h.span
+          .class(
+            "min-w-0 truncate font-(family-name:--font-code) text-ink-3",
+            TYPE.micro
+          )
+          .children(folderTail(place.folder.value))
+    );
+
 export const footerControlsClass = (look: ComposerLook, layout: FooterLayout) =>
   classNames(
     look.controls,
@@ -332,7 +366,9 @@ export const moreMenu = <Msg>(h: Html.H<Msg>, input: MoreMenuInput<Msg>) =>
               type: "button",
               "data-slot": "composer-more",
               "aria-label": "More composer controls",
-              title: "Model, permission mode, checkout and stash",
+              title: isFolded(input.layout, "model")
+                ? "Model, permission mode, checkout and stash"
+                : "Permission mode and stash",
             }),
           })
           .class(

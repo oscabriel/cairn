@@ -1260,6 +1260,12 @@ export const ShellFrameNoDeps = ShellFrameDef.make({
             brainName,
             clientSettings: props.clientSettings,
           },
+          onEmit: {
+            OpenedThread: ({ threadId }) =>
+              ShellFrameMessage.Navigated({
+                path: threadPath(props.brainId, threadId),
+              }),
+          },
         }),
       BrainHome: () =>
         Option.match(sidebar, {

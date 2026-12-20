@@ -1,7 +1,13 @@
 import type { ConnectedProvider } from "@cairn/domain/aggregates/ProviderAccount";
 import { Settings as SettingsAggregate } from "@cairn/domain/aggregates/Settings";
 import type { SettingsState } from "@cairn/domain/aggregates/Settings";
-import { AccountId, BRAIN_KEY, BrainId, DeviceId } from "@cairn/domain/Ids";
+import {
+  AccountId,
+  BRAIN_KEY,
+  BrainId,
+  DeviceId,
+  ThreadId,
+} from "@cairn/domain/Ids";
 import {
   isEndpointProvider,
   isValidModelSpec,
@@ -48,6 +54,11 @@ import {
   NO_SETTINGS_CHANGE,
   timeText,
 } from "../features/Describe.ts";
+import {
+  confirmRow,
+  TOUCH_CONTROLS,
+} from "../features/machines/MachineParts.ts";
+import { MachinesSectionNoDeps } from "../features/machines/MachinesSection.ts";
 import {
   ModelPickerNoDeps,
   NO_OPEN_REQUEST,
@@ -154,7 +165,11 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({
   CancelledRevoke: {},
   ClickedPush: {},
   ClickedLinkPeer: {},
-  ClickedUnlinkPeer: { brainId: BrainId },
+  AskedUnlinkPeer: { brainId: BrainId },
+  CancelledUnlinkPeer: {},
+  ConfirmedUnlinkPeer: {},
+  ToggledAdvanced: { open: Schema.Boolean },
+  OpenedThread: { threadId: ThreadId },
   ClickedSaveBrain: {},
   ClickedClient: { patch: StoredSettings },
   ClickedRecordKey: { id: ThreadKeyName },
@@ -169,6 +184,10 @@ export const SettingsPageMessage = UiSchema.TaggedEnum({
 });
 
 export type SettingsPageMessage = typeof SettingsPageMessage.Type;
+
+export const SettingsPageEvents = UiSchema.TaggedEnum({
+  OpenedThread: { threadId: ThreadId },
+});
 
 export const SettingsPageProps = Schema.Struct({
   brainId: BrainId,
@@ -185,6 +204,7 @@ export const SettingsPageModel = Schema.Struct({
   pairing: Schema.Option(IssuedPairing),
   renaming: Schema.Option(DeviceId),
   revoking: Schema.Option(DeviceId),
+  unlinking: Schema.Option(BrainId),
   notice: Schema.Option(Schema.String),
   error: Schema.Option(Schema.String),
   recordingKey: Schema.Option(ThreadKeyName),
@@ -198,6 +218,7 @@ const SettingsPageDef = Html.component({
   props: SettingsPageProps,
   model: SettingsPageModel,
   message: SettingsPageMessage,
+  events: SettingsPageEvents,
   queries: {
     settings: {
       query: CairnUi.SettingsView,
@@ -442,6 +463,18 @@ const handleLinkPeer = SettingsPageDef.update("ClickedLinkPeer", ($) => {
   );
 });
 
+const handleUnlinkPeer = SettingsPageDef.update("ConfirmedUnlinkPeer", ($) =>
+  Option.match($.model.unlinking, {
+    onNone: () => $.model,
+    onSome: (brainId) =>
+      $.evolve({ unlinking: Option.none() }).run(
+        CairnUi.UnlinkPeerBrain.make({ input: { brainId } }).pipe(
+          Command.match(done("Peer brain unlinked."))
+        )
+      ),
+  })
+);
+
 const clearable = (
   text: string,
   current: Option.Option<string>
@@ -546,6 +579,23 @@ const handleClient = SettingsPageDef.update("ClickedClient", ($, { patch }) =>
       })
     )
   )
+);
+
+const handleToggledAdvanced = SettingsPageDef.update(
+  "ToggledAdvanced",
+  ($, { open }) =>
+    open === $.props.clientSettings.advancedSettingsOpen
+      ? $.model
+      : $.run(
+          SaveClientSettings.make({
+            patch: { advancedSettingsOpen: open },
+          }).pipe(
+            Command.match({
+              onSuccess: () => Component.noop,
+              onFailure: () => Component.noop,
+            })
+          )
+        )
 );
 
 const saveKeys = (keyBindings: KeyOverrides) =>
@@ -952,7 +1002,7 @@ const deviceLine = (h: H, model: SettingsPageModel, line: DeviceLine) =>
     },
   });
 
-const peerLine = (h: H, line: PeerLine) =>
+const peerLine = (h: H, model: SettingsPageModel, line: PeerLine) =>
   Match.valueTags(line.peer, {
     Absent: () => null,
     Unlinked: (peer) =>
@@ -974,12 +1024,23 @@ const peerLine = (h: H, line: PeerLine) =>
             .children(peer.name),
           h.span.class("text-ink-3", TYPE.small).children(peer.baseUrl),
           StatusBadge(h, healthOf(peer.health)),
-          press(
-            h,
-            "Unlink",
-            SettingsPageMessage.ClickedUnlinkPeer({ brainId: line.brainId }),
-            { variant: "danger", name: `Unlink ${peer.name}` }
-          )
+          Option.contains(model.unlinking, line.brainId)
+            ? confirmRow(h, {
+                slot: "peer-unlink",
+                label: `Unlink ${peer.name}?`,
+                text: "Unlink this brain? Neither brain can start threads on the other after that.",
+                keep: "Keep",
+                confirm: "Unlink now",
+                busy: h.isRunning(CairnUi.UnlinkPeerBrain),
+                onKeep: SettingsPageMessage.CancelledUnlinkPeer(),
+                onConfirm: SettingsPageMessage.ConfirmedUnlinkPeer(),
+              })
+            : press(
+                h,
+                "Unlink",
+                SettingsPageMessage.AskedUnlinkPeer({ brainId: line.brainId }),
+                { variant: "ghost", name: `Unlink ${peer.name}` }
+              )
         ),
   });
 
@@ -1131,12 +1192,35 @@ const NAV_ITEMS: ReadonlyArray<{
   { id: "settings-providers", label: "Providers", icon: "Sparkles" },
   { id: "settings-executor", label: "Executor", icon: "Wrench" },
   { id: "settings-tools", label: "Allowed tools", icon: "ShieldCheck" },
+  { id: "settings-machines", label: "Machines", icon: "Desktop" },
   { id: "settings-devices", label: "Devices", icon: "Lock" },
-  { id: "settings-peers", label: "Peer brains", icon: "Globe" },
   { id: "settings-brain", label: "Brain settings", icon: "Brain" },
   { id: "settings-browser", label: "This browser", icon: "Settings" },
   { id: "settings-keyboard", label: "Keyboard", icon: "CornerDownLeft" },
+  { id: "settings-advanced", label: "Advanced", icon: "Wrench" },
 ];
+
+const jumpStrip = (h: H) =>
+  h.nav
+    .attr("aria-label", "Jump to a settings section")
+    .class(
+      "-mx-5 flex gap-(--space-1) overflow-x-auto overscroll-x-contain px-5 [scrollbar-width:none] md:-mx-8 md:px-8 lg:hidden"
+    )
+    .children(
+      NAV_ITEMS.map((item) =>
+        h.a
+          .key(item.id)
+          .attr("href", `#${item.id}`)
+          .class(
+            classNames(
+              "flex min-h-(--hit-target) shrink-0 items-center gap-(--space-1-5) rounded-(--radius-small) bg-select-1 px-3 text-ink-2 hover:text-ink-1",
+              FOCUS_RING
+            ),
+            TYPE.ui
+          )
+          .children(Icon(h, item.icon, "small"), item.label)
+      )
+    );
 
 const brainModelRow = (
   h: H,
@@ -1188,6 +1272,7 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
     pairing: Option.none(),
     renaming: Option.none(),
     revoking: Option.none(),
+    unlinking: Option.none(),
     notice: Option.none(),
     error: Option.none(),
     recordingKey: Option.none(),
@@ -1292,12 +1377,13 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
         )
       ),
     ClickedLinkPeer: handleLinkPeer,
-    ClickedUnlinkPeer: ($, { brainId }) =>
-      $.run(
-        CairnUi.UnlinkPeerBrain.make({ input: { brainId } }).pipe(
-          Command.match(done("Peer brain unlinked."))
-        )
-      ),
+    AskedUnlinkPeer: ($, { brainId }) =>
+      $.evolve({ unlinking: Option.some(brainId) }),
+    CancelledUnlinkPeer: ($) => $.evolve({ unlinking: Option.none() }),
+    ConfirmedUnlinkPeer: handleUnlinkPeer,
+    ToggledAdvanced: handleToggledAdvanced,
+    OpenedThread: ($, { threadId }) =>
+      $.emit(SettingsPageEvents.OpenedThread({ threadId })),
     ClickedSaveBrain: handleSaveBrain,
     ClickedClient: handleClient,
     ClickedRecordKey: ($, { id }) =>
@@ -1495,13 +1581,13 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
       );
 
     const devices = h.section
-      .attrs({ id: "settings-devices", "aria-label": "Authorized devices" })
+      .attrs({ id: "settings-devices", "aria-label": "Devices" })
       .class(sectionClass)
       .children(
         sectionHeader(
           h,
-          "Authorized devices",
-          "Every paired device has full access: threads, files, terminals, and pairing or revoking devices. Supported browsers use a device key. Other browsers and the CLI use a bearer token."
+          "Devices",
+          "Signed-in clients that control this brain. They do not run work. Each one has full access: threads, files, terminals, and pairing or revoking devices. Supported browsers use a device key; other browsers and the CLI use a bearer token."
         ),
         Option.match(settings, {
           onNone: () => null,
@@ -1600,21 +1686,44 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
           )
       );
 
-    const peers = h.section
-      .attrs({ id: "settings-peers", "aria-label": "Peer brains" })
+    const machines = h.section
+      .attrs({ id: "settings-machines", "aria-label": "Machines" })
       .class(sectionClass)
       .children(
-        sectionHeader(
-          h,
-          "Peer brains",
-          "Link another Cairn brain to delegate threads across machines."
-        ),
+        MachinesSectionNoDeps(h, {
+          key: `machines:${h.props.brainId}`,
+          props: { brainId: h.props.brainId, brainName: h.props.brainName },
+          onEmit: {
+            OpenedThread: ({ threadId }) =>
+              SettingsPageMessage.OpenedThread({ threadId }),
+          },
+        })
+      );
+
+    const peers = h.section
+      .attrs({ id: "settings-peers", "aria-label": "Peer brains" })
+      .class("flex flex-col gap-(--space-4)")
+      .children(
+        h.div
+          .class("flex flex-col gap-0.5")
+          .children(
+            h.h3
+              .class("text-ink-1", TYPE.body, WEIGHT_STRONG)
+              .children("Peer brains"),
+            h.p
+              .class("text-ink-3", TYPE.small)
+              .children(
+                "Links another Cairn brain, with its own projects, threads and history, so that each can start threads on the other. To run work on a machine of yours, add it under Machines instead."
+              )
+          ),
         Option.match(settings, {
           onNone: () => null,
           onSome: (shown) =>
             shown.peers.length === 0
               ? h.p.class("text-ink-3", TYPE.small).children("No peers linked.")
-              : h.ul.children(shown.peers.map((line) => peerLine(h, line))),
+              : h.ul.children(
+                  shown.peers.map((line) => peerLine(h, model, line))
+                ),
         }),
         h.form
           .class("flex flex-col gap-3")
@@ -1632,6 +1741,36 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                 busy: h.isRunning(LinkPeer),
               })
             )
+          )
+      );
+
+    const advanced = h.section
+      .attrs({ id: "settings-advanced", "aria-label": "Advanced" })
+      .class(sectionClass)
+      .children(
+        h.details
+          .open(client.advancedSettingsOpen)
+          .on("toggle", ({ open }) =>
+            SettingsPageMessage.ToggledAdvanced({ open })
+          )
+          .class("group/advanced flex flex-col")
+          .children(
+            h.summary
+              .class(
+                classNames(
+                  "flex cursor-pointer items-start gap-(--space-2) rounded-(--radius-small) max-md:min-h-(--hit-target)",
+                  FOCUS_RING
+                )
+              )
+              .children(
+                h.span
+                  .class(
+                    "flex h-6 shrink-0 items-center text-ink-3 group-open/advanced:rotate-90"
+                  )
+                  .children(Icon(h, "ChevronRight", "small")),
+                sectionHeader(h, "Advanced", "Peer brains.")
+              ),
+            h.div.class("pt-(--space-4)", TOUCH_CONTROLS).children(peers)
           )
       );
 
@@ -1987,6 +2126,7 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                 h.h1
                   .class("text-ink-1 lg:hidden", TYPE.title, WEIGHT_STRONG)
                   .children("Settings"),
+                jumpStrip(h),
                 Option.isSome(model.notice) &&
                   h.p
                     .attr("role", "status")
@@ -2008,11 +2148,12 @@ export const SettingsPageNoDeps = SettingsPageDef.make({
                 providers,
                 executor,
                 tools,
+                machines,
                 devices,
-                peers,
                 brain,
                 clientSection,
-                keyboardSection
+                keyboardSection,
+                advanced
               )
           ),
         Sheet(h, {

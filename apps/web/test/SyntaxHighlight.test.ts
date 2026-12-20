@@ -219,6 +219,7 @@ const ReplyHost = Html.component({
           onToggleWrap: (key) => ReplyMessage.Wrapped({ key }),
           onOpenImage: (url, alt) => ReplyMessage.OpenedImage({ url, alt }),
           files: Option.none(),
+          elsewhere: Option.none(),
           folderImage: Option.none(),
           threads: Option.none(),
           runInTerminal: Option.none(),

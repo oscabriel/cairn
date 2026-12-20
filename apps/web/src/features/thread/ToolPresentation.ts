@@ -1,9 +1,11 @@
+import { shownHandTitle } from "@cairn/domain/HandStatus";
 import { PROPOSE_PLAN_TOOL, TODO_WRITE_TOOL } from "@cairn/domain/PlanTools";
 import {
   ASK_PARENT_TOOL,
   ASK_USER_TOOL,
   MODELS_TOOL,
   REPORT_TOOL,
+  SUBAGENT_LOCATIONS_TOOL,
   SUBAGENT_REPLY_TOOL,
   SUBAGENT_SEND_TOOL,
   SUBAGENT_SPAWN_TOOL,
@@ -14,6 +16,7 @@ import type {
   AskParentStatus,
   AskUserStatus,
   SendDelivery,
+  SubagentHandSide,
 } from "@cairn/domain/SubagentTools";
 import { HAND_COMMAND_TOOL, HAND_EDIT_TOOL } from "@cairn/domain/Types";
 import type { ReportStatus } from "@cairn/domain/Types";
@@ -21,6 +24,8 @@ import { Array as Arr, Option, Predicate } from "effect";
 import type { Schema } from "effect";
 
 import type { IconName } from "../../kit/Icons.ts";
+import { sideStandingOf } from "../HandStanding.ts";
+import { machineTitleOr } from "../machines/MachinePlace.ts";
 import { proposedPlanOf, todoItemsOf, todoTally } from "./PlanArtifacts.ts";
 import { recentCache } from "./RecentCache.ts";
 import { formatElapsed } from "./TimeFormat.ts";
@@ -73,6 +78,7 @@ const KIND_BY_NAME: Readonly<Record<string, ToolKind>> = {
   [SUBAGENT_STATUS_TOOL]: "tool",
   [SUBAGENT_STOP_TOOL]: "tool",
   [SUBAGENT_REPLY_TOOL]: "tool",
+  [SUBAGENT_LOCATIONS_TOOL]: "tool",
   [MODELS_TOOL]: "tool",
   [ASK_PARENT_TOOL]: "tool",
   [REPORT_TOOL]: "tool",
@@ -611,7 +617,16 @@ const spawnSummary: Summarizer = (args, settled, running) => {
       () => spec
     )
   );
-  const hand = stringArg(args, "hand");
+  const hand = Option.flatMap(delegated, (details): Option.Option<string> =>
+    Option.orElse(
+      Option.filter(
+        Option.map(details.handTitle, shownHandTitle),
+        (shown) => shown !== ""
+      ),
+      () => Option.map(details.place, (place) => place.hand)
+    )
+  );
+  const onAMachine = Option.isSome(stringArg(args, "hand"));
   const phase = phaseOf(settled, running);
   const head = Option.match(title, {
     onNone: () =>
@@ -625,7 +640,9 @@ const spawnSummary: Summarizer = (args, settled, running) => {
   });
 
   return Option.match(
-    Option.orElse(hand, () => Option.map(named, modelShortName)),
+    Option.orElse(hand, () =>
+      onAMachine ? Option.none() : Option.map(named, modelShortName)
+    ),
     {
       onNone: () => head,
       onSome: (where) => `${head} on ${where}`,
@@ -639,6 +656,21 @@ const SEND_DELIVERY: Readonly<Record<SendDelivery, string>> = {
   steered: " · steered",
   restarted: " · restarted",
 };
+
+const sideNameOf = ({ hand, title }: SubagentHandSide): string =>
+  machineTitleOr(hand, title);
+
+const onSide = (side: Option.Option<SubagentHandSide>): string =>
+  Option.match(side, {
+    onNone: () => "",
+    onSome: (known) => ` on ${sideNameOf(known)}`,
+  });
+
+const sideWord = (side: Option.Option<SubagentHandSide>): string =>
+  Option.match(Option.flatMap(side, sideStandingOf), {
+    onNone: () => "",
+    onSome: ({ word }) => ` · ${word.toLowerCase()}`,
+  });
 
 const sendSummary: Summarizer = (args, settled, running, childTitles) => {
   const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
@@ -661,8 +693,9 @@ const sendSummary: Summarizer = (args, settled, running, childTitles) => {
     onNone: () => "",
     onSome: (details) => SEND_DELIVERY[details.delivery],
   });
+  const side = Option.flatMap(delegated, ({ onHand }) => onHand);
 
-  return `${head} ${name}${delivery}`;
+  return `${head} ${name}${onSide(side)}${delivery}${sideWord(side)}`;
 };
 
 const stopSummary: Summarizer = (args, settled, running, childTitles) => {
@@ -678,8 +711,21 @@ const stopSummary: Summarizer = (args, settled, running, childTitles) => {
     Option.flatMap(childId, childTitles)
   );
 
+  const side = Option.flatMap(delegated, ({ onHand }) => onHand);
+
   if (Option.exists(delegated, (details) => details.alreadyStopped)) {
-    return `${name.charAt(0).toUpperCase()}${name.slice(1)} had already stopped`;
+    return Option.match(side, {
+      onNone: () =>
+        `${name.charAt(0).toUpperCase()}${name.slice(1)} had already stopped`,
+      onSome: () =>
+        `${name.charAt(0).toUpperCase()}${name.slice(1)}${onSide(side)} was not running${sideWord(side)}`,
+    });
+  }
+
+  const asked = Option.flatMap(delegated, ({ hand }) => hand);
+
+  if (Option.isSome(asked)) {
+    return `Asked ${Option.match(side, { onNone: (): string => asked.value, onSome: sideNameOf })} to stop ${name} · not confirmed yet`;
   }
 
   return `${verb(phaseOf(settled, running), { running: "Stopping", done: "Stopped", attempted: "Stop" })} ${name}`;
@@ -715,7 +761,18 @@ const statusSummary: Summarizer = (args, settled, running, childTitles) => {
   );
 
   if (Option.isSome(childId)) {
-    return `${head} ${childNameOf(childTitles(childId.value))}`;
+    const line = Option.flatMap(delegated, ({ children }) =>
+      Option.fromUndefinedOr(
+        children.find((child) => child.childThreadId === childId.value)
+      )
+    );
+    const side = Option.flatMap(line, ({ onHand }) => onHand);
+    const name = childNameOf(
+      Option.flatMap(line, ({ title }) => title),
+      childTitles(childId.value)
+    );
+
+    return `${head} ${name}${onSide(side)}${sideWord(side)}`;
   }
 
   return Option.match(delegated, {
@@ -753,6 +810,21 @@ const modelsSummary: Summarizer = (args, settled, running) => {
       count === 0
         ? `No models${matching}`
         : `Listed ${plural(count, "model", "models")}${matching}`,
+  });
+};
+
+const locationsSummary: Summarizer = (_args, settled, running) => {
+  const delegated = Option.flatMap(delegationOfSettled(settled), (shown) =>
+    shown._tag === "Locations" ? Option.some(shown.details) : Option.none()
+  );
+  const head = `${verb(phaseOf(settled, running), { running: "Checking", done: "Checked", attempted: "Check" })} where subagents can run`;
+
+  return Option.match(delegated, {
+    onNone: () => head,
+    onSome: ({ hands }) =>
+      hands.length === 0
+        ? `${head} · only this brain`
+        : `${head} · this brain and ${plural(hands.length, "machine", "machines")}`,
   });
 };
 
@@ -938,6 +1010,7 @@ const SUMMARIZERS: Readonly<Record<string, Summarizer>> = {
   [SUBAGENT_STATUS_TOOL]: statusSummary,
   [SUBAGENT_STOP_TOOL]: stopSummary,
   [SUBAGENT_REPLY_TOOL]: replySummary,
+  [SUBAGENT_LOCATIONS_TOOL]: locationsSummary,
   [MODELS_TOOL]: modelsSummary,
   [ASK_PARENT_TOOL]: askParentSummary,
   [REPORT_TOOL]: reportSummary,

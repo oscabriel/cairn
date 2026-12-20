@@ -70,6 +70,7 @@ import type {
 } from "../src/queries/TranscriptWire.ts";
 import type { Dial, FakeServer, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, pairAll, serverOf, urlOf } from "./FakeBrain.ts";
+import { machinesView } from "./Fixtures.ts";
 
 const attic = (): FakeServer =>
   serverOf("attic.example.test", "Attic", "attic-token");
@@ -825,6 +826,8 @@ describe("hovering a thread row", () => {
         activeThreadId: Option.some(THREAD),
       });
 
+      s.loaded("machines", machinesView());
+
       s.fire(rowFor(SEEDLINGS), "pointerenter", pointer("mouse"))
         .expectExact(AwaitThreadIntent.make({ threadId: SEEDLINGS }))
         .resolve(
@@ -849,6 +852,8 @@ describe("hovering a thread row", () => {
           activeThreadId: Option.some(THREAD),
         });
 
+        s.loaded("machines", machinesView());
+
         s.fire(rowFor(SEEDLINGS), "pointerenter", pointer("mouse"))
           .expectExact(AwaitThreadIntent.make({ threadId: SEEDLINGS }))
           .fire(rowFor(SEEDLINGS), "pointerleave", pointer("mouse"))
@@ -865,6 +870,8 @@ describe("hovering a thread row", () => {
           row: projectRow,
           activeThreadId: Option.some(THREAD),
         });
+
+        s.loaded("machines", machinesView());
 
         s.fire(rowFor(SEEDLINGS), "pointerenter", pointer("touch"))
           .expectIgnored()

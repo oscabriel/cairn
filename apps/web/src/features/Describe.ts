@@ -1,5 +1,6 @@
 import { couldNotStart, modeProblem } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
+import type { ThreadId } from "@cairn/domain/Ids";
 import type {
   ApprovalKind,
   Budget,
@@ -25,6 +26,13 @@ import type {
   ConnectionProblem,
   ConnectionState,
 } from "../queries/ConnectionSupervisor.ts";
+import {
+  handStandingOf,
+  shortStandingWord,
+  standingStatus,
+} from "./HandStanding.ts";
+import type { HandStanding } from "./HandStanding.ts";
+import { ADD_IT_AGAIN_TEXT } from "./machines/MachinePlace.ts";
 
 export type CommandFailure =
   | {
@@ -89,6 +97,8 @@ export const SEND_TIMEOUT_TEXT = `The brain did not confirm this message within 
 
 export const REQUEST_TIMEOUT_TEXT = `The brain did not answer within ${secondsOf(REQUEST_DEADLINE)} seconds. Try again; if it keeps happening, the brain may be overloaded.`;
 
+export const HAND_REMOVED_SEND_TEXT = `This thread's machine was removed from Cairn, so nothing was sent. ${ADD_IT_AGAIN_TEXT}`;
+
 export const callFailureText = (failure: CallFailure): string => {
   if (failure.reason === "timeout") {
     return failure.operation === "submitTurn"
@@ -100,6 +110,10 @@ export const callFailureText = (failure: CallFailure): string => {
 
   if (code === "no_model_configured") {
     return NO_MODEL_CONFIGURED_TEXT;
+  }
+
+  if (code === "hand_removed" && failure.operation === "submitTurn") {
+    return HAND_REMOVED_SEND_TEXT;
   }
 
   const lead =
@@ -114,6 +128,23 @@ export const callFailureText = (failure: CallFailure): string => {
   const hint = code === "origin_refused" ? ` ${ALLOWED_ORIGINS_HINT}` : "";
 
   return `${lead} (${label}).${said}${hint}`;
+};
+
+const SAID_ELSEWHERE: ReadonlySet<string> = new Set([
+  "hand_removed",
+  "no_model_configured",
+]);
+
+export const sendFailureText = (failure: CallFailure): string => {
+  const code = Option.getOrElse(failure.code ?? Option.none(), () => "");
+  const detail = failure.detail ?? Option.none();
+
+  return failure._tag === "BrainRequestFailed" &&
+    failure.reason === "refused" &&
+    !SAID_ELSEWHERE.has(code) &&
+    Option.isSome(detail)
+    ? sentence(detail.value)
+    : callFailureText(failure);
 };
 
 const LINK_PROBLEM_TEXT: Readonly<Record<LinkProblem, string>> = {
@@ -212,6 +243,14 @@ const OPERATION_WORD: Readonly<Record<BrainOperation, string>> = {
   stopBackgroundCommand: "Stopping a background command",
   listThreadTools: "Listing a thread's tools",
   closeTerminal: "Closing a terminal",
+  discoverHand: "Looking for a machine's programs",
+  probeHand: "Checking a machine",
+  registerHand: "Adding a machine",
+  updateHand: "Changing a machine",
+  removeHand: "Removing a machine",
+  checkHand: "Checking a machine",
+  setHandFolder: "Linking a project folder",
+  clearHandFolder: "Removing a project folder",
 };
 
 export const operationWord = (operation: BrainOperation): string =>
@@ -401,13 +440,34 @@ export const NO_SETTINGS_CHANGE = {
   bridgeSlotCap: Option.none(),
 } as const;
 
+const OUTCOME_UNKNOWN_LEAD = "Outcome unknown.";
+
+export const withoutOutcomeLead = (detail: string): string =>
+  detail.startsWith(OUTCOME_UNKNOWN_LEAD)
+    ? detail.slice(OUTCOME_UNKNOWN_LEAD.length).trimStart()
+    : detail;
+
+export const threadStandingOf = (
+  threadId: ThreadId,
+  thread: ThreadRecord
+): Option.Option<HandStanding> =>
+  couldNotStart(threadId, thread.run)
+    ? Option.none()
+    : handStandingOf(
+        thread.run,
+        thread.workspace._tag === "HandFolder",
+        thread.stopRequested
+      );
+
 export interface ThreadStateInput {
+  readonly standing: Option.Option<HandStanding>;
   readonly activity: RunActivity;
   readonly failure: Option.Option<RunFailureClass>;
   readonly couldNotStart: boolean;
   readonly requestKinds: ReadonlyArray<ApprovalKind>;
   readonly liveChildren: number;
   readonly unseen: boolean;
+  readonly isSubagent?: boolean;
 }
 
 export interface ThreadStateWord {
@@ -445,6 +505,13 @@ const restingWord = (input: ThreadStateInput): ThreadStateWord => {
     return { word: "Waiting on subagents", tone: "working" };
   }
 
+  if (input.isSubagent === true) {
+    return {
+      word: input.activity === "stopped" ? "Stopped" : "Finished",
+      tone: "neutral",
+    };
+  }
+
   return input.unseen
     ? { word: "Completed", tone: "done" }
     : { word: "Settled", tone: "neutral" };
@@ -452,6 +519,12 @@ const restingWord = (input: ThreadStateInput): ThreadStateWord => {
 
 export const describeThreadState = (input: ThreadStateInput): ThreadStateWord =>
   Option.getOrElse(requestWord(input.requestKinds), () => {
+    if (Option.isSome(input.standing)) {
+      const { tone, word } = standingStatus(input.standing.value);
+
+      return { tone, word };
+    }
+
     if (input.activity === "preparing") {
       return { word: "Preparing", tone: "working" };
     }
@@ -461,15 +534,49 @@ export const describeThreadState = (input: ThreadStateInput): ThreadStateWord =>
       : restingWord(input);
   });
 
-export const describeThreadRow = (row: ThreadRow): ThreadStateWord =>
-  describeThreadState({
-    activity: row.run.activity,
-    failure: row.run.errorClass,
-    couldNotStart: couldNotStart(row.threadId, row.run),
-    requestKinds: row.requestKinds,
-    liveChildren: row.liveChildren,
-    unseen: row.unseen,
-  });
+export const rowStandingOf = (
+  row: Pick<ThreadRow, "run" | "threadId">,
+  placed: boolean
+): Option.Option<HandStanding> =>
+  couldNotStart(row.threadId, row.run)
+    ? Option.none()
+    : handStandingOf(row.run, placed);
+
+const rowStateOf = (row: ThreadRow, placed: boolean): ThreadStateInput => ({
+  standing: rowStandingOf(row, placed),
+  activity: row.run.activity,
+  failure: row.run.errorClass,
+  couldNotStart: couldNotStart(row.threadId, row.run),
+  requestKinds: row.requestKinds,
+  liveChildren: row.liveChildren,
+  unseen: row.unseen,
+  isSubagent: Option.contains(row.relation, "subagent"),
+});
+
+export const describeThreadRow = (
+  row: ThreadRow,
+  placed = false
+): ThreadStateWord => describeThreadState(rowStateOf(row, placed));
+
+export const shortRowWord = (row: ThreadRow, placed: boolean): string => {
+  const state = rowStateOf(row, placed);
+
+  return Option.match(
+    Option.filter(state.standing, () => state.requestKinds.length === 0),
+    {
+      onNone: () => describeThreadState(state).word,
+      onSome: shortStandingWord,
+    }
+  );
+};
+
+const PLURAL_WORD: Readonly<Record<string, string>> = {
+  "needs approval": "need approval",
+  "needs answer": "need answers",
+};
+
+export const countedWord = (count: number, word: string): string =>
+  `${String(count)} ${count === 1 ? word : (PLURAL_WORD[word] ?? word)}`;
 
 const RELATION_WORD: Readonly<Record<RelationToParent, string>> = {
   subagent: "Subagent",

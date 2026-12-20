@@ -1,6 +1,9 @@
-import { Option } from "effect";
+import type { RequestedApproval } from "@cairn/domain/aggregates/Approval";
+import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
+import { DateTime, Option } from "effect";
 import { describe, expect, it } from "vitest";
 
+import { abandonedNotice } from "../../../packages/harness/src/hands/HandRun.ts";
 import { traceSegments } from "../src/features/thread/ToolPresentation.ts";
 import {
   deriveFromItems,
@@ -22,6 +25,7 @@ import type {
 import { stopBadgeText } from "../src/features/thread/TranscriptView.ts";
 import { NO_LIVE_TEXT } from "../src/queries/TranscriptState.ts";
 import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
+import { approvalLine, approvalOf } from "./Fixtures.ts";
 
 const STARTED = 1_765_000_000_000;
 
@@ -91,6 +95,49 @@ const toolResult = (
       timestamp: STARTED + entryId * 1000,
     },
   ]);
+
+const decidedCall = (
+  entryId: number,
+  callId: string,
+  details: { readonly decision: string; readonly why?: string }
+) =>
+  item(entryId, "tool_result", [
+    {
+      role: "toolResult",
+      toolCallId: callId,
+      toolName: "hand_command",
+      content: [{ type: "text", text: "So it did not run." }],
+      isError: true,
+      details,
+      timestamp: STARTED + entryId * 1000,
+    },
+  ]);
+
+const notice = (entryId: number, text: string) =>
+  item(entryId, "notice", null, { text });
+
+const declinedCall = (entryId: number, callId: string) =>
+  decidedCall(entryId, callId, { decision: "declined" });
+
+const handCommand = (id: string, command: string) =>
+  toolCall(id, "hand_command", { command });
+
+const handAsk = (
+  id: string,
+  command: string,
+  status: RequestedApproval["status"]
+) =>
+  approvalLine(
+    id,
+    approvalOf(
+      {
+        _tag: "tool_gate",
+        toolName: "hand_command",
+        summary: `${command}\n\nOn mac, in /Users/me/beds.`,
+      },
+      { status, requestedAt: DateTime.makeUnsafe(STARTED + 2500) }
+    )
+  );
 
 const settled = (overrides: Partial<DeriveContext> = {}): DeriveContext => ({
   phase: "idle",
@@ -229,6 +276,42 @@ const SENDING: OutboxEntry = {
 };
 
 const ACCEPTED: OutboxEntry = { ...SENDING, state: "accepted" };
+
+const statusesWith = (approvals: ReadonlyArray<ApprovalLine>) =>
+  groupOf(
+    deriveFromItems(
+      [
+        user(1, "Build the beds"),
+        assistant(
+          2,
+          [handCommand("call-a", "make a"), handCommand("call-b", "make b")],
+          "toolUse"
+        ),
+        toolResult(
+          3,
+          "call-a",
+          "hand_command",
+          "Its request closed before anybody answered it, so it did not run.",
+          true
+        ),
+        toolResult(
+          4,
+          "call-b",
+          "hand_command",
+          "make: no rule\n[exit code 2]",
+          true
+        ),
+        assistant(5, [{ type: "text", text: "Nothing was built." }]),
+      ],
+      settled({ approvals, expandAll: true })
+    )
+  )[0];
+
+const headed = (stopping: boolean) =>
+  deriveFromItems(
+    [user(1, "Build the beds")],
+    settled({ phase: "working", stopping })
+  ).flatMap((row) => (row._tag === "WorkingHeader" ? [row.phase] : []));
 
 describe("the transcript model", () => {
   it("folds a settled turn's work and keeps the answer outside the fold", () => {
@@ -460,6 +543,13 @@ describe("the transcript model", () => {
       "3 subagents · 1 working · 2 settled"
     );
     expect(group?._tag === "Subagents" && group.expanded).toBeFalsy();
+    expect(
+      subagentTally([
+        child("ask-a", "Needs approval", "waiting", 1),
+        child("ask-b", "Needs approval", "waiting", 2),
+        child("ask-c", "Needs answer", "waiting", 3),
+      ])
+    ).toBe("3 subagents · 2 need approval · 1 needs answer");
     expect(subagentTally([child("solo", "Failed", "failed", 1)])).toBe(
       "1 subagent · 1 failed"
     );
@@ -544,6 +634,8 @@ describe("the transcript model", () => {
       kind: "settlement",
       childThreadId: BEDS,
       title: "Measure the beds",
+      hand: Option.none(),
+      handTitle: Option.none(),
       word: "finished",
       tone: "done",
       facts: ["done-when met", "summary cut short"],
@@ -594,6 +686,8 @@ describe("the transcript model", () => {
         kind: "settlement",
         childThreadId: BEDS,
         title: BEDS,
+        hand: Option.none(),
+        handTitle: Option.none(),
         word: "failed",
         tone: "failed",
         facts: ["usage limit", "done-when not run", "wakes paused"],
@@ -606,12 +700,367 @@ describe("the transcript model", () => {
         kind: "settlement",
         childThreadId: BEDS,
         title: BEDS,
+        hand: Option.none(),
+        handTitle: Option.none(),
         word: "stopped",
         tone: "neutral",
         facts: [],
         body: [],
       },
     ]);
+  });
+
+  it("says a run on a hand in the words of its thread, and corrects it apart", () => {
+    const onMac = {
+      title: "Measure the beds",
+      check: null,
+      summary: null,
+      workspace: { _tag: "HandFolder", hand: "mac", folder: "/Users/me/beds" },
+    };
+    const unknown = {
+      outcome: "failed",
+      errorClass: "unknown",
+      errorDetail: "Outcome unknown. mac has no record of it.",
+    };
+    const corrects = {
+      ...unknown,
+      ending: "unknown",
+      recordedAt: "2026-12-20T17:58:39.587Z",
+    };
+    const rows = deriveFromItems(
+      [
+        user(1, "Measure the beds"),
+        assistant(2, [{ type: "text", text: "Started." }]),
+        note(
+          3,
+          settlement({ ...onMac, ...unknown, handEnding: "unknown" }),
+          "x"
+        ),
+        note(
+          4,
+          settlement({
+            ...onMac,
+            outcome: "failed",
+            errorClass: "transport_error",
+            handEnding: "never_started",
+          }),
+          "x"
+        ),
+        note(
+          5,
+          settlement({
+            ...onMac,
+            outcome: "stopped",
+            handEnding: "never_started",
+          }),
+          "x"
+        ),
+        note(
+          6,
+          settlement({
+            ...onMac,
+            handTitle: "Potting shed Mac",
+            handEnding: "confirmed",
+            corrects,
+          }),
+          "x"
+        ),
+        note(
+          7,
+          settlement({
+            ...onMac,
+            outcome: "failed",
+            errorClass: "transport_error",
+            handEnding: "never_started",
+            corrects,
+          }),
+          "x"
+        ),
+      ],
+      settled()
+    );
+
+    expect(
+      notesOf(rows).map(({ facts, kind, word }) => [kind, word, ...facts])
+    ).toStrictEqual([
+      ["settlement", "outcome unknown"],
+      ["settlement", "not started"],
+      ["settlement", "stopped", "nothing was started"],
+      ["correction", "finished"],
+      ["correction", "not started"],
+    ]);
+    expect(notesOf(rows).at(0)?.body).toStrictEqual([
+      { format: "plain", text: "mac has no record of it." },
+    ]);
+    expect(notesOf(rows).at(-1)).toMatchObject({
+      handTitle: Option.none(),
+      body: [
+        {
+          format: "plain",
+          text: "First recorded as outcome unknown; nothing was started there. Nothing was run again.",
+        },
+      ],
+    });
+    expect(notesOf(rows).at(-2)).toMatchObject({
+      hand: Option.some("mac"),
+      handTitle: Option.some("Potting shed Mac"),
+      body: [
+        {
+          format: "plain",
+          text: "First recorded as outcome unknown; it really finished. Nothing was run again.",
+        },
+      ],
+    });
+  });
+
+  it("counts a declined call apart from a failed one", () => {
+    const items = [
+      user(1, "Build the beds"),
+      assistant(
+        2,
+        [
+          toolCall("call-a", "hand_command", { command: "make a" }),
+          toolCall("call-b", "hand_command", { command: "make b" }),
+        ],
+        "toolUse"
+      ),
+      declinedCall(3, "call-a"),
+      toolResult(
+        4,
+        "call-b",
+        "hand_command",
+        "Declined by make\n[exit code 2]",
+        true
+      ),
+      assistant(5, [{ type: "text", text: "Nothing was built." }]),
+    ];
+    const rows = deriveFromItems(items, settled({ expandAll: true }));
+
+    expect(foldOf(rows)[0]).toMatchObject({ failures: 1, declined: 1 });
+    expect(groupOf(rows)[0]).toMatchObject({ failures: 1, declined: 1 });
+    expect(groupOf(rows)[0]?.items.map(({ status }) => status)).toStrictEqual([
+      "declined",
+      "failed",
+    ]);
+  });
+
+  it("tells a command nobody answered from a declined and a failed one", () => {
+    expect(
+      statusesWith([
+        handAsk("ask-a", "make a", "cancelled"),
+        handAsk("ask-b", "make b", "answered"),
+      ])
+    ).toMatchObject({
+      failures: 1,
+      declined: 0,
+      items: [
+        { status: "unanswered", summary: "Not answered: $ make a" },
+        { status: "failed" },
+      ],
+    });
+    expect(
+      statusesWith([
+        handAsk("ask-a", "make a", "cancelled"),
+        handAsk("ask-again", "make a", "answered"),
+      ])
+    ).toMatchObject({
+      failures: 1,
+      unknown: 1,
+      items: [
+        {
+          status: "ended",
+          summary: "Ended before it finished: $ make a",
+        },
+        { status: "failed" },
+      ],
+    });
+  });
+
+  it("reads a decline kept before hands marked one as declined", () => {
+    const rows = deriveFromItems(
+      [
+        user(1, "Build the beds"),
+        assistant(
+          2,
+          [
+            handCommand("call-a", "make a"),
+            toolCall("call-b", "hand_edit", { diff: "+one" }),
+            toolCall("call-c", "bash", { command: "make c" }),
+            handCommand("call-d", "make d"),
+            handCommand("call-e", "echo"),
+            handCommand("call-f", "echo"),
+            handCommand("call-g", "echo"),
+            toolCall("call-h", "hand_edit", { diff: "+two" }),
+            handCommand("call-i", "make i"),
+          ],
+          "toolUse"
+        ),
+        toolResult(
+          3,
+          "call-a",
+          "hand_command",
+          "Declined, so it did not run.",
+          true
+        ),
+        toolResult(
+          4,
+          "call-b",
+          "hand_edit",
+          "Declined, so nothing was changed.",
+          true
+        ),
+        toolResult(5, "call-c", "bash", "Declined, so it did not run.", true),
+        item(6, "tool_result", [
+          {
+            role: "toolResult",
+            toolCallId: "call-d",
+            toolName: "hand_command",
+            content: [{ type: "text", text: "Declined, so it did not run." }],
+            isError: true,
+            details: { decision: "unanswered", why: "stopped" },
+            timestamp: STARTED + 6000,
+          },
+        ]),
+        toolResult(7, "call-e", "hand_command", "Declined, so it did not run."),
+        toolResult(
+          8,
+          "call-f",
+          "hand_command",
+          "Declined, so it did not run.\n[exit code 2]",
+          true
+        ),
+        toolResult(
+          9,
+          "call-g",
+          "hand_command",
+          "Declined, so it did not run.\n[exit code 0]",
+          true
+        ),
+        toolResult(
+          10,
+          "call-h",
+          "hand_edit",
+          "Declined, so it did not run.",
+          true
+        ),
+        {
+          ...toolResult(
+            11,
+            "call-i",
+            "hand_command",
+            "Declined, so it did not run.",
+            true
+          ),
+          truncated: true,
+        },
+        assistant(12, [{ type: "text", text: "Nothing was built." }]),
+      ],
+      settled({ expandAll: true })
+    );
+
+    expect(groupOf(rows)[0]?.items.map(({ status }) => status)).toStrictEqual([
+      "declined",
+      "declined",
+      "failed",
+      "unanswered",
+      "done",
+      "failed",
+      "failed",
+      "ended",
+      "failed",
+    ]);
+  });
+
+  it("takes the mark on a result nobody answered over any approval", () => {
+    const rows = deriveFromItems(
+      [
+        user(1, "Build the beds"),
+        assistant(2, [handCommand("call-a", "make a")], "toolUse"),
+        decidedCall(3, "call-a", { decision: "unanswered", why: "stopped" }),
+        assistant(4, [{ type: "text", text: "Nothing was built." }]),
+      ],
+      settled({ expandAll: true })
+    );
+
+    expect(foldOf(rows)[0]).toMatchObject({ failures: 0, unknown: 0 });
+    expect(
+      rows.flatMap((row) => (row._tag === "WorkItem" ? [row.item] : []))
+    ).toMatchObject([
+      { status: "unanswered", summary: "Not answered: $ make a" },
+    ]);
+  });
+
+  it("counts a command with no exit code as unknown, not as failed", () => {
+    const rows = deriveFromItems(
+      [
+        user(1, "Build the beds"),
+        assistant(2, [handCommand("call-a", "make a")], "toolUse"),
+        toolResult(
+          3,
+          "call-a",
+          "hand_command",
+          "digging\n[ended with no exit code]",
+          true
+        ),
+        assistant(4, [{ type: "text", text: "The bed may be dug." }]),
+      ],
+      settled()
+    );
+
+    expect(foldOf(rows)[0]).toMatchObject({ failures: 0, unknown: 1 });
+  });
+
+  it("says why a spawn was refused while its turn is folded", () => {
+    const why =
+      "Potting shed Mac cannot be reached (port 22.5). Nothing started.\nMore.";
+    const rows = deriveFromItems(
+      [
+        user(1, "Plant on the Mac"),
+        assistant(
+          2,
+          [
+            toolCall("call-a", "subagent_spawn", {
+              title: "Beds",
+              hand: "mac",
+            }),
+            toolCall("call-b", "subagent_spawn", {
+              title: "Beds",
+              hand: "mac",
+            }),
+          ],
+          "toolUse"
+        ),
+        toolResult(3, "call-a", "subagent_spawn", why, true),
+        toolResult(4, "call-b", "subagent_spawn", why, true),
+        assistant(5, [{ type: "text", text: "The Mac is away." }]),
+      ],
+      settled()
+    );
+
+    expect(foldOf(rows)[0]).toMatchObject({
+      failures: 2,
+      refusals: ["Potting shed Mac cannot be reached (port 22.5)."],
+    });
+  });
+
+  it("keeps the notice of a forced removal outside the fold", () => {
+    const rows = deriveFromItems(
+      [
+        ...turnItems.slice(0, 4),
+        notice(6, "The run completed on mac."),
+        notice(7, abandonedNotice("Potting shed Mac (mac)")),
+      ],
+      settled()
+    );
+
+    expect(
+      rows.flatMap((row) => (row._tag === "Notice" ? [row.text] : []))
+    ).toStrictEqual([abandonedNotice("Potting shed Mac (mac)")]);
+  });
+
+  it("heads a run as stopping once its machine was asked to stop it", () => {
+    expect(headed(true)).toStrictEqual(["stopping"]);
+    expect(headed(false)).toStrictEqual(["working"]);
   });
 
   it("shows a child's question with its choices and leaves an unknown note as it was", () => {
@@ -641,6 +1090,8 @@ describe("the transcript model", () => {
         kind: "question",
         childThreadId: BEDS,
         title: "Measure the beds",
+        hand: Option.none(),
+        handTitle: Option.none(),
         word: "asks",
         tone: "waiting",
         facts: [],
@@ -677,6 +1128,32 @@ describe("the transcript model", () => {
       "SubagentNote",
       "WorkingHeader",
     ]);
+  });
+
+  it("keeps every row apart when a provider repeats a call's id", () => {
+    const rows = deriveFromItems(
+      [
+        user(1, "Measure the beds"),
+        assistant(
+          2,
+          [toolCall("call_0", "bash", { command: "ls" })],
+          "toolUse"
+        ),
+        toolResult(3, "call_0", "bash", "south"),
+        assistant(4, [{ type: "text", text: "One bed." }]),
+        user(5, "Look again"),
+        assistant(
+          6,
+          [toolCall("call_0", "bash", { command: "ls" })],
+          "toolUse"
+        ),
+      ],
+      settled({ phase: "working", expandAll: true })
+    );
+    const keys = rows.map((row) => row.key);
+
+    expect(tags(rows).filter((tag) => tag === "WorkItem")).toHaveLength(2);
+    expect(new Set(keys).size).toBe(keys.length);
   });
 
   it("draws a child's brief as a brain input, never as the user's message", () => {

@@ -1,6 +1,6 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
-import { BrainId, ThreadId } from "@cairn/domain/Ids";
-import { handFolderOf } from "@cairn/domain/Types";
+import { BRAIN_KEY, BrainId, ThreadId } from "@cairn/domain/Ids";
+import type { Machines } from "@cairn/domain/views/MachinesView";
 import type { ChildLine } from "@cairn/domain/views/ThreadDetailView";
 import { Match, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -26,11 +26,20 @@ import {
   titleOr,
   tokensOf,
 } from "../Describe.ts";
+import { handRunLines, lostLinkDetail } from "../HandStanding.ts";
+import { childPlace } from "../machines/MachineParts.ts";
+import {
+  machinesOf,
+  placeOfWorkspace,
+  placeStanding,
+} from "../machines/MachinePlace.ts";
+import type { MachinePlace } from "../machines/MachinePlace.ts";
 import { parseModelSpec } from "../models/ModelSpecDisplay.ts";
 import { contextMeter, contextReadingOf } from "./ContextMeter.ts";
 import type { ContextTone } from "./ContextMeter.ts";
 import { OpenBeside } from "./OpenBeside.ts";
-import { parentLabel, runStatus } from "./WorkPanel.ts";
+import { detailOf, threadOf, usesHand } from "./ThreadDetailResult.ts";
+import { childStatus, parentLabel, runStatus } from "./WorkPanel.ts";
 
 export const ThreadDetailsProps = Schema.Struct({
   brainId: BrainId,
@@ -92,12 +101,12 @@ export const contextWindowOf = (usage: ContextUsage): ContextWindow => {
   };
 };
 
-export const workspaceWord = (thread: ThreadRecord): string =>
+const checkoutWord = (thread: ThreadRecord): Option.Option<string> =>
   Match.valueTags(thread.workspace, {
-    ProjectCheckout: () => "Project checkout",
-    GitWorktree: ({ baseRef }) => `Worktree from ${baseRef}`,
-    ScratchDir: () => "Scratch folder",
-    HandFolder: ({ hand }) => `On ${hand}`,
+    ProjectCheckout: () => Option.some("Project checkout"),
+    GitWorktree: ({ baseRef }) => Option.some(`Worktree from ${baseRef}`),
+    ScratchDir: () => Option.some("Scratch folder"),
+    HandFolder: () => Option.none(),
   });
 
 export const branchOf = (thread: ThreadRecord): Option.Option<string> =>
@@ -107,21 +116,6 @@ export const branchOf = (thread: ThreadRecord): Option.Option<string> =>
     ScratchDir: () => Option.none(),
     HandFolder: () => Option.none(),
   });
-
-const branchText = (thread: ThreadRecord): string =>
-  Option.match(handFolderOf(thread.workspace), {
-    onNone: () => Option.getOrElse(branchOf(thread), () => "No branch"),
-    onSome: ({ hand }) => `Not read from ${hand}`,
-  });
-
-const folderOfThread = (
-  thread: ThreadRecord,
-  folder: Option.Option<string>
-): Option.Option<string> =>
-  Option.orElse(
-    Option.map(handFolderOf(thread.workspace), (place): string => place.folder),
-    () => folder
-  );
 
 const TONE_FILL: Readonly<Record<ContextTone, string>> = {
   calm: "bg-ink-3",
@@ -152,6 +146,11 @@ const ThreadDetailsDef = Html.component({
         brainId: props.brainId,
         threadId: props.threadId,
       }),
+    },
+    machines: {
+      query: CairnUi.MachinesView,
+      args: ({ queries }) =>
+        usesHand(detailOf(queries.detail)) ? { key: BRAIN_KEY } : undefined,
     },
   },
 });
@@ -197,45 +196,125 @@ const threadButton = (
     .on("click", ThreadDetailsMessage.ClickedThread({ threadId }))
     .children(label);
 
-const workspaceSection = (
+const folderRow = (
+  h: Html.H<ThreadDetailsMessage>,
+  folder: Option.Option<string>
+) =>
+  Option.match(folder, {
+    onNone: () => row(h, "Folder", ["None on this brain"]),
+    onSome: (at) =>
+      h.div
+        .class("flex flex-col gap-0.5", TYPE.small)
+        .children(
+          h.dt.class("text-ink-3").children("Folder"),
+          h.dd
+            .attr("title", at)
+            .class("break-all text-ink-1", "font-(family-name:--font-code)")
+            .children(at)
+        ),
+  });
+
+const machineName = (h: Html.H<ThreadDetailsMessage>, name: string) =>
+  h.p
+    .attr("data-slot", "details-machine")
+    .class(
+      "flex min-w-0 items-center gap-1.5 text-ink-1 [overflow-wrap:anywhere]",
+      TYPE.small,
+      WEIGHT_MEDIUM
+    )
+    .children(
+      h.span.class("shrink-0 text-ink-3").children(Icon(h, "Desktop", "small")),
+      h.span.class("min-w-0").children(name)
+    );
+
+export const SEPARATE_CHECKOUT_TEXT =
+  "A separate checkout from the brain's copy. Cairn does not sync them.";
+
+const handPlaceSection = (
+  h: Html.H<ThreadDetailsMessage>,
+  place: MachinePlace
+) => {
+  const standing = placeStanding(place);
+
+  return section(h, "Runs on", [
+    h.div
+      .class("flex min-w-0 items-center justify-between gap-(--space-2)")
+      .children(
+        machineName(h, place.title),
+        Option.isSome(standing) && StatusBadge(h, standing.value)
+      ),
+    h.dl
+      .class("flex flex-col gap-1")
+      .children(
+        place.title !== place.name && row(h, "Name", [place.name]),
+        Option.isSome(place.host) && row(h, "SSH host", [place.host.value]),
+        folderRow(h, place.folder)
+      ),
+    h.p.class("text-ink-3", TYPE.small).children(SEPARATE_CHECKOUT_TEXT),
+  ]);
+};
+
+const handRunSection = (
+  h: Html.H<ThreadDetailsMessage>,
+  threadId: ThreadId,
+  thread: ThreadRecord,
+  { title }: MachinePlace
+) => {
+  const lost = lostLinkDetail(thread.run);
+
+  return section(h, "Last run", [
+    h.div.class("flex").children(StatusBadge(h, runStatus(threadId, thread))),
+    ...handRunLines(thread.run, title).map((line) =>
+      h.p
+        .key(line)
+        .attr("data-slot", "details-run-line")
+        .class("text-ink-2 [overflow-wrap:anywhere]", TYPE.small)
+        .children(line)
+    ),
+    Option.isSome(lost) &&
+      h.p
+        .attr("data-slot", "details-link-detail")
+        .class("text-ink-3 [overflow-wrap:anywhere]", TYPE.small)
+        .children(lost.value),
+  ]);
+};
+
+const brainPlaceSection = (
   h: Html.H<ThreadDetailsMessage>,
   thread: ThreadRecord,
   folder: Option.Option<string>
-) =>
-  section(h, "Workspace", [
-    h.dl.class("flex flex-col gap-1").children(
-      row(h, "Workspace", [workspaceWord(thread)]),
-      row(h, "Branch", [branchText(thread)]),
-      Option.match(folderOfThread(thread, folder), {
-        onNone: () => row(h, "Folder", ["None on this brain"]),
-        onSome: (at) =>
-          h.div
-            .class("flex flex-col gap-0.5", TYPE.small)
-            .children(
-              h.dt.class("text-ink-3").children("Folder"),
-              h.dd
-                .attr("title", at)
-                .class("break-all text-ink-1", "font-(family-name:--font-code)")
-                .children(at)
-            ),
-      })
-    ),
-  ]);
+) => {
+  const checkout = checkoutWord(thread);
 
-const modelSection = (
+  return section(h, "Runs on", [
+    machineName(h, "This brain"),
+    h.dl
+      .class("flex flex-col gap-1")
+      .children(
+        Option.isSome(checkout) && row(h, "Checkout", [checkout.value]),
+        row(h, "Branch", [
+          Option.getOrElse(branchOf(thread), () => "No branch"),
+        ]),
+        folderRow(h, folder)
+      ),
+  ]);
+};
+
+const agentSection = (
   h: Html.H<ThreadDetailsMessage>,
-  thread: ThreadRecord
+  thread: ThreadRecord,
+  place: Option.Option<MachinePlace>
 ) => {
   const parsed = Option.map(thread.model, parseModelSpec);
 
-  return section(h, "Model", [
+  return section(h, "Agent", [
     h.dl.class("flex flex-col gap-1").children(
       row(h, "Model", [
         Option.match(parsed, {
           onNone: () =>
-            Option.match(handFolderOf(thread.workspace), {
+            Option.match(place, {
               onNone: () => "Brain default",
-              onSome: ({ hand }) => `Codex, as set up on ${hand}`,
+              onSome: () => "Codex, as set up there",
             }),
           onSome: (shown) =>
             h.span
@@ -248,6 +327,23 @@ const modelSection = (
     ),
   ]);
 };
+
+export const handSpendText = ({ title }: MachinePlace): string =>
+  `Codex on ${title} uses its own login, so Cairn does not price its spend.`;
+
+const handSpendSection = (
+  h: Html.H<ThreadDetailsMessage>,
+  { spent }: ThreadRecord,
+  place: MachinePlace
+) =>
+  section(h, "Spend", [
+    spent.tokens > 0 &&
+      h.dl
+        .attr("data-slot", "details-spend")
+        .class("flex flex-col gap-1")
+        .children(row(h, "Tokens", [tokensOf(spent.tokens)])),
+    h.p.class("text-ink-3", TYPE.small).children(handSpendText(place)),
+  ]);
 
 const spendSection = (h: Html.H<ThreadDetailsMessage>, thread: ThreadRecord) =>
   section(h, "Spend", [
@@ -265,17 +361,23 @@ const spendSection = (h: Html.H<ThreadDetailsMessage>, thread: ThreadRecord) =>
 const childRow = (
   h: Html.H<ThreadDetailsMessage>,
   parentId: ThreadId,
-  child: ChildLine
+  child: ChildLine,
+  machines: Option.Option<Machines>
 ) => {
   const title = titleOr(child.thread.title, child.threadId);
+  const place = placeOfWorkspace(machines, child.thread.workspace);
 
   return h.li
     .key(child.threadId)
     .attr("data-child", child.threadId)
     .class("flex min-w-0 items-center gap-(--space-2)")
     .children(
-      StatusBadge(h, runStatus(child.threadId, child.thread)),
+      StatusBadge(h, childStatus(child)),
       threadButton(h, child.threadId, title),
+      Option.isSome(place) &&
+        h.span
+          .class("flex max-w-[40%] shrink-0")
+          .children(childPlace(h, place)),
       h.span.class("ms-auto shrink-0").children(
         OpenBeside(h, {
           key: `open-beside:${child.threadId}`,
@@ -289,7 +391,8 @@ const lineageSection = (
   h: Html.H<ThreadDetailsMessage>,
   parentId: ThreadId,
   thread: ThreadRecord,
-  children: ReadonlyArray<ChildLine>
+  children: ReadonlyArray<ChildLine>,
+  machines: Option.Option<Machines>
 ) =>
   section(h, "Lineage", [
     Option.match(thread.lineage, {
@@ -312,7 +415,9 @@ const lineageSection = (
       : h.ul
           .attr("aria-label", "Subagents")
           .class("flex flex-col gap-(--space-1)")
-          .children(children.map((child) => childRow(h, parentId, child))),
+          .children(
+            children.map((child) => childRow(h, parentId, child, machines))
+          ),
   ]);
 
 const contextBar = (h: Html.H<ThreadDetailsMessage>, shown: ContextWindow) =>
@@ -399,6 +504,11 @@ export const ThreadDetailsNoDeps = ThreadDetailsDef.make({
       ? h.queries.transcript.value.context
       : Option.none();
 
+    const onHand = Option.exists(
+      threadOf(h.queries.detail),
+      ({ workspace }) => workspace._tag === "HandFolder"
+    );
+
     const body = AsyncResult.match(h.queries.detail, {
       onInitial: () => [h.p.class("text-ink-3").children("Loading")],
       onFailure: () => [
@@ -416,12 +526,22 @@ export const ThreadDetailsNoDeps = ThreadDetailsDef.make({
         }
 
         const { thread, children } = value.state.value;
+        const machines = machinesOf(h.queries.machines);
+        const place = placeOfWorkspace(machines, thread.workspace);
 
         return [
-          workspaceSection(h, thread, h.props.root),
-          modelSection(h, thread),
-          spendSection(h, thread),
-          lineageSection(h, h.props.threadId, thread, children),
+          Option.match(place, {
+            onNone: () => brainPlaceSection(h, thread, h.props.root),
+            onSome: (shown) => handPlaceSection(h, shown),
+          }),
+          Option.isSome(place) &&
+            handRunSection(h, h.props.threadId, thread, place.value),
+          agentSection(h, thread, place),
+          Option.match(place, {
+            onNone: () => spendSection(h, thread),
+            onSome: (shown) => handSpendSection(h, thread, shown),
+          }),
+          lineageSection(h, h.props.threadId, thread, children, machines),
         ];
       },
     });
@@ -431,7 +551,10 @@ export const ThreadDetailsNoDeps = ThreadDetailsDef.make({
       .class(
         "flex min-h-0 flex-1 flex-col gap-(--space-4) overflow-y-auto p-(--space-4)"
       )
-      .children(body, contextSection(h, usage));
+      .children(
+        body,
+        (Option.isSome(usage) || !onHand) && contextSection(h, usage)
+      );
   },
 });
 

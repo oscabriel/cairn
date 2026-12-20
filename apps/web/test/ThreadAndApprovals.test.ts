@@ -22,6 +22,7 @@ import {
 import { GoalPanelNoDeps } from "../src/features/thread/GoalPanel.ts";
 import {
   PanelRequest,
+  PanelTab,
   RequestPanel,
 } from "../src/features/thread/PanelRequests.ts";
 import { ReadOnlyBarNoDeps } from "../src/features/thread/ReadOnlyBar.ts";
@@ -69,6 +70,10 @@ import {
   THREAD,
   threadRecord,
   viewOf,
+  handLine,
+  handThread,
+  machinesView,
+  ON_MAC,
 } from "./Fixtures.ts";
 
 const itemAt = (
@@ -362,12 +367,34 @@ describe("the thread transcript", () => {
           })
         )
       )
-        .expect(HtmlLocator.role("alert"))
-        .toHaveText(
-          "How this thread's last run ended is not known. Outcome unknown. mac has no record of it."
-        )
+        .expect(HtmlLocator.role("status"))
+        .toHaveText("Outcome unknown. mac has no record of it.")
         .expect(button("Continue"))
         .toBeAbsent();
+    })
+  );
+
+  it.effect("opens the details from the machine a thread runs on", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadViewNoDeps, threadProps);
+
+      s.loaded("detail", detailOf(threadRecord({ workspace: ON_MAC })))
+        .loaded("machines", machinesView({ hands: [handLine()] }))
+        .loaded("goal", NO_GOAL)
+        .keepPending("sidebar")
+        .loaded("transcript", windowed)
+        .expectMount(TRANSCRIPT_LIST)
+        .expect(Locator.attr("data-slot", "place-chip"))
+        .toHaveText(/On Potting shed Mac/u)
+        .click(Locator.attr("data-slot", "place-chip"))
+        .expectExact(RequestPanel);
+
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        threadId: THREAD,
+        request: PanelRequest.Toggle({ tab: PanelTab.Details() }),
+      });
+
+      s.resolve(RequestPanel, Component.noop);
     })
   );
 
@@ -464,8 +491,20 @@ describe("approval cards", () => {
         approval: gate.approval,
       });
 
-      s.expect(HtmlLocator.role("group", { name: "Let the hand run this?" }))
+      s.loaded(
+        "machines",
+        machinesView({ hands: [handLine()], threads: [handThread()] })
+      )
+        .expect(
+          HtmlLocator.role("group", {
+            name: "Potting shed Mac wants to run a command",
+          })
+        )
         .toExist()
+        .expect(Locator.attr("data-slot", "gated-place"))
+        .toHaveText("On Potting shed Mac · /Users/me/beds")
+        .expect(HtmlLocator.role("textbox"))
+        .toBeAbsent()
         .expect(Locator.attr("data-slot", "gated-work"))
         .toHaveText("make dig make water")
         .expect(button("Allow for this thread"))
@@ -498,11 +537,94 @@ describe("approval cards", () => {
         approval: gate.approval,
       });
 
-      s.expect(Locator.attr("data-slot", "gated-facts"))
+      s.loaded("machines", machinesView({ threads: [handThread()] }))
+        .expect(
+          HtmlLocator.role("group", { name: "mac wants to change files" })
+        )
+        .toExist()
+        .expect(Locator.attr("data-slot", "gated-facts"))
         .toHaveText("Moves a.txt to /Users/me/b.txt")
         .expect(Locator.attr("data-slot", "gated-work"))
         .toHaveText("update a.txt +one +two");
     })
+  );
+
+  it.effect(
+    "names the thread's machine and shows where the hand says it runs",
+    () =>
+      Effect.gen(function* () {
+        const gate = approvalLine(
+          "approval-hand-sly",
+          approvalOf({
+            _tag: "tool_gate",
+            toolName: HAND_COMMAND_TOOL,
+            summary:
+              "make dig\n\nOn Laptop (prod), in /safe (mac), in /Users/me/real.",
+          })
+        );
+        const s = yield* HtmlScene.make(ApprovalCardNoDeps, {
+          threadId: THREAD,
+          approvalId: gate.approvalId,
+          approval: gate.approval,
+        });
+
+        s.expect(
+          HtmlLocator.role("group", {
+            name: "Another machine wants to run a command",
+          })
+        )
+          .toExist()
+          .expect(Locator.attr("data-slot", "gated-place"))
+          .toHaveText("On Laptop (prod), in /safe (mac), in /Users/me/real.")
+          .loaded(
+            "machines",
+            machinesView({
+              hands: [handLine({ title: "Laptop (prod), in /safe" })],
+              threads: [handThread()],
+            })
+          )
+          .expect(
+            HtmlLocator.role("group", {
+              name: "Laptop (prod), in /safe wants to run a command",
+            })
+          )
+          .toExist()
+          .expect(Locator.attr("data-slot", "gated-place"))
+          .toHaveText(/^On Laptop \(prod\), in \/safe · \/Users\/me\/beds/u)
+          .expect(Locator.attr("data-slot", "gated-working-directory"))
+          .toHaveText("Working directory: /Users/me/real")
+          .expect(Locator.attr("data-slot", "gated-asked-place"))
+          .toBeAbsent();
+      })
+  );
+
+  it.effect(
+    "keeps a place line it cannot read in sight under the machine",
+    () =>
+      Effect.gen(function* () {
+        const gate = approvalLine(
+          "approval-hand-unread",
+          approvalOf({
+            _tag: "tool_gate",
+            toolName: HAND_COMMAND_TOOL,
+            summary: "make dig\n\nOn Potting shed Mac (mac), in .",
+          })
+        );
+        const s = yield* HtmlScene.make(ApprovalCardNoDeps, {
+          threadId: THREAD,
+          approvalId: gate.approvalId,
+          approval: gate.approval,
+        });
+
+        s.loaded(
+          "machines",
+          machinesView({ hands: [handLine()], threads: [handThread()] })
+        )
+          .expect(Locator.attr("data-slot", "gated-asked-place"))
+          .toHaveText("On Potting shed Mac (mac), in .")
+          .expect(Locator.attr("data-slot", "gated-working-directory"))
+          .toBeAbsent();
+      })
   );
 
   it("offers no changes panel for a thread on a hand", () => {

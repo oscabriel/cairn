@@ -1,10 +1,12 @@
 import {
+  BrowseHandFoldersRequest,
   ClearHandFolderRequest,
   DiscoverHandRequest,
   HandAnswer,
   HandCheckAnswer,
   HandDiscovery,
   HandFolderAnswer,
+  HandFolderListing,
   NamedHandRequest,
   ProbeHandRequest,
   RegisterHandRequest,
@@ -195,6 +197,28 @@ export class ClearHandFolder extends Command.Service<ClearHandFolder>()(
   );
 }
 
+export class BrowseHandFolders extends Command.Service<BrowseHandFolders>()(
+  "cairn/web/BrowseHandFolders",
+  {
+    args: { brainId: BrainId, request: BrowseHandFoldersRequest },
+    success: HandFolderListing,
+    error: BrainCallFailed,
+    mode: "switch",
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const access = yield* BrainAccess;
+      const http = yield* BrainHttp;
+
+      return ({ brainId, request }) =>
+        Effect.flatMap(access.targetOf(brainId), (target) =>
+          http.browseHandFolders(target, request)
+        );
+    })
+  );
+}
+
 export const handCommands = Layer.mergeAll(
   DiscoverHand.layer,
   ProbeHand.layer,
@@ -203,5 +227,6 @@ export const handCommands = Layer.mergeAll(
   RemoveHand.layer,
   CheckHand.layer,
   SetHandFolder.layer,
-  ClearHandFolder.layer
+  ClearHandFolder.layer,
+  BrowseHandFolders.layer
 );

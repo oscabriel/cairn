@@ -10,11 +10,27 @@ import {
   HIT_HEIGHT,
   MEASURED,
   TYPE,
+  WEIGHT_MEDIUM,
 } from "../../kit/Classes.ts";
 import { Icon, StatusGlyph } from "../../kit/Icons.ts";
 import type { FolderEntry, FolderListing } from "../../queries/BrainWire.ts";
 
+export interface FolderBrowserPlace {
+  readonly label: string;
+  readonly isTitled: boolean;
+  readonly waiting: string;
+  readonly opening: string;
+}
+
+export const BRAIN_FOLDERS: FolderBrowserPlace = {
+  label: "Folders on the brain",
+  isTitled: false,
+  waiting: "Asking the brain for its folders",
+  opening: "",
+};
+
 export interface FolderBrowserConfig<Msg> {
+  readonly place: FolderBrowserPlace;
   readonly listing: Option.Option<FolderListing>;
   readonly error: Option.Option<string>;
   readonly isReading: boolean;
@@ -22,6 +38,10 @@ export interface FolderBrowserConfig<Msg> {
   readonly pathRef: Renderer.Ref<HTMLParagraphElement>;
   readonly onOpen: (path: string) => Msg;
   readonly onUse: Msg;
+  readonly canUse: boolean;
+  readonly note: Option.Option<string>;
+  readonly onRetry: Option.Option<Msg>;
+  readonly onClose: Option.Option<Msg>;
 }
 
 const FOLDER_ROW = classNames(
@@ -83,13 +103,22 @@ export const FolderBrowser = <Msg>(
     .attrs({
       "data-slot": "folder-browser",
       role: "group",
-      "aria-label": "Folders on the brain",
+      "aria-label": config.place.label,
       "aria-busy": config.isReading ? "true" : undefined,
     })
     .class(
       "flex min-w-0 flex-col overflow-hidden rounded-(--radius-small) border border-stroke-1"
     )
     .children(
+      config.place.isTitled &&
+        h.p
+          .attr("data-slot", "folder-place")
+          .class(
+            "px-(--space-3) pt-(--space-2) text-ink-1 [overflow-wrap:anywhere]",
+            TYPE.small,
+            WEIGHT_MEDIUM
+          )
+          .children(config.place.label),
       h.div
         .class(
           "flex min-h-9 items-center gap-(--space-2) border-b border-stroke-1 py-(--space-1) ps-(--space-1) pe-(--space-2)"
@@ -118,7 +147,7 @@ export const FolderBrowser = <Msg>(
             )
             .children(
               Option.match(config.listing, {
-                onNone: () => "",
+                onNone: () => config.place.opening,
                 onSome: (listing) => listing.path,
               })
             ),
@@ -129,23 +158,57 @@ export const FolderBrowser = <Msg>(
           Option.isNone(config.error) &&
           h.p
             .class("p-(--space-3) text-ink-3", TYPE.small)
-            .children("Asking the brain for its folders"),
+            .children(config.place.waiting),
         onSome: (listing) => folderList(h, config, listing),
       }),
+      Option.isSome(config.note) &&
+        h.p
+          .attr("data-slot", "folder-note")
+          .class(
+            "border-t border-stroke-1 px-(--space-3) py-(--space-2) text-ink-3",
+            TYPE.small
+          )
+          .children(config.note.value),
       Option.isSome(config.error) &&
         h.p
           .attr("role", "alert")
-          .class("px-(--space-3) py-(--space-2) text-tone-failed", TYPE.small)
+          .class(
+            "px-(--space-3) py-(--space-2) text-tone-failed [overflow-wrap:anywhere]",
+            TYPE.small
+          )
           .children(config.error.value),
       h.div
-        .class("flex justify-end border-t border-stroke-1 p-(--space-2)")
+        .class(
+          "flex flex-wrap justify-end gap-(--space-2) border-t border-stroke-1 p-(--space-2)"
+        )
         .children(
+          Option.isSome(config.onRetry) &&
+            Button(
+              h,
+              {
+                ...buttonDefaults<Msg>(),
+                size: "small",
+                onPress: config.onRetry,
+              },
+              ["Try again"]
+            ),
+          Option.isSome(config.onClose) &&
+            Button(
+              h,
+              {
+                ...buttonDefaults<Msg>(),
+                variant: "ghost",
+                size: "small",
+                onPress: config.onClose,
+              },
+              ["Close folders"]
+            ),
           Button(
             h,
             {
               ...buttonDefaults<Msg>(),
               size: "small",
-              isDisabled: Option.isNone(config.listing),
+              isDisabled: Option.isNone(config.listing) || !config.canUse,
               onPress: Option.some(config.onUse),
             },
             [config.useLabel]

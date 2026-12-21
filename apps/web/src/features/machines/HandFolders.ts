@@ -1,5 +1,5 @@
 import { BrainId, ProjectId } from "@cairn/domain/Ids";
-import { HandName } from "@cairn/domain/Types";
+import { HandName, HandPath } from "@cairn/domain/Types";
 import {
   HandFolderLine,
   ProjectLocation,
@@ -9,10 +9,12 @@ import { Command, Component, UiSchema } from "effect/ui";
 import type { Renderer } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 
+import { Button, buttonDefaults } from "../../kit/Button.ts";
 import {
   classNames,
   FEEDBACK_MOTION,
   FOCUS_RING,
+  MEASURED,
   TOUCH_INPUT_TEXT,
   TYPE,
   WEIGHT_MEDIUM,
@@ -21,6 +23,7 @@ import { fieldDefaults, TextField } from "../../kit/Field.ts";
 import { Icon } from "../../kit/Icons.ts";
 import { ClearHandFolder, SetHandFolder } from "../../queries/HandCalls.ts";
 import { decodeHandFolder, handFolderProblem } from "./HandFields.ts";
+import { HandFolderPickerNoDeps } from "./HandFolderPicker.ts";
 import {
   CODE_TEXT,
   confirmRow,
@@ -35,6 +38,8 @@ const FolderDraft = Schema.Struct({
   projectId: Schema.Option(ProjectId),
   folder: Schema.String,
   isChange: Schema.Boolean,
+  isPicked: Schema.Boolean,
+  isBrowsing: Schema.Boolean,
 });
 
 export const HandFoldersMessage = UiSchema.TaggedEnum({
@@ -42,6 +47,9 @@ export const HandFoldersMessage = UiSchema.TaggedEnum({
   ClickedChange: { projectId: ProjectId, folder: Schema.String },
   PickedProject: { projectId: Schema.Option(ProjectId) },
   UpdatedFolder: { text: Schema.String },
+  ClickedBrowse: {},
+  ClosedPicker: {},
+  PickedFolder: { folder: HandPath },
   ClickedSave: {},
   Saved: { projectId: ProjectId, notice: Schema.String },
   SaveFailed: { projectId: ProjectId, reason: Schema.String },
@@ -98,6 +106,8 @@ const ProjectPicker = Html.ref("HandFolders.project", "select");
 
 const FolderField = Html.ref("HandFolders.folder", "input");
 
+const BrowseButton = Html.ref("HandFolders.browse", "button");
+
 const focusOn = <N extends HTMLElement>(ref: Renderer.Ref<N>) =>
   HtmlCommand.focus(ref, () => Component.noop);
 
@@ -140,13 +150,22 @@ export const linkableProjects = ({
     ({ projectId }) => !folders.some((held) => held.projectId === projectId)
   );
 
+const folderInDraft = ({
+  folder,
+  isPicked,
+}: Pick<typeof FolderDraft.Type, "folder" | "isPicked">) =>
+  decodeHandFolder(isPicked ? folder : folder.trim());
+
+const isPickerOpen = ({ draft }: HandFoldersModel): boolean =>
+  Option.exists(draft, ({ isBrowsing }) => isBrowsing);
+
 const handleSave = HandFoldersDef.update("ClickedSave", ($) => {
-  if ($.model.saving) {
+  if ($.model.saving || isPickerOpen($.model)) {
     return $.model;
   }
 
-  const ready = Option.flatMap($.model.draft, ({ projectId, folder }) =>
-    Option.all({ projectId, folder: decodeHandFolder(folder.trim()) })
+  const ready = Option.flatMap($.model.draft, (draft) =>
+    Option.all({ projectId: draft.projectId, folder: folderInDraft(draft) })
   );
 
   return Option.match(ready, {
@@ -314,12 +333,34 @@ const projectPicker = (
         )
     );
 
+const browseButton = (h: H, title: string, isBrowsing: boolean) =>
+  Button(
+    h,
+    {
+      ...buttonDefaults<HandFoldersMessage>(),
+      variant: "ghost",
+      size: "small",
+      isPressed: Option.some(isBrowsing),
+      label: Option.some(`Browse folders on ${title}`),
+      element: Option.some(h.button.ref(BrowseButton)),
+      onPress: Option.some(HandFoldersMessage.ClickedBrowse()),
+    },
+    ["Browse"]
+  );
+
 const folderForm = (
   h: H,
   { props, model }: Shown,
-  draft: typeof FolderDraft.Type
-) =>
-  h.form
+  draft: typeof FolderDraft.Type,
+  shownAbove: Option.Option<string> = Option.none()
+) => {
+  const heldId = `hand-folder-held-${props.name}`;
+  const showsWhole =
+    draft.isPicked &&
+    !draft.isBrowsing &&
+    !Option.contains(shownAbove, draft.folder);
+
+  return h.form
     .attr("data-slot", "folder-form")
     .class(
       "flex min-w-0 flex-col gap-(--space-3) rounded-(--radius-medium) bg-select-1 p-(--space-3)"
@@ -328,25 +369,56 @@ const folderForm = (
     .children(
       !draft.isChange &&
         projectPicker(h, draft.projectId, linkableProjects(props)),
-      TextField(h, {
-        ...fieldDefaults(
-          `hand-folder-${props.name}`,
-          `Folder on ${props.title}`,
-          draft.folder,
-          (text) => HandFoldersMessage.UpdatedFolder({ text })
-        ),
-        holds: "path",
-        enter: Option.some("done"),
-        inputRef: Option.some(FolderField),
-        placeholder: Option.some("/Users/me/code/project"),
-        hint: Option.some("Its absolute path on that machine."),
-        error: Option.orElse(
-          handFolderProblem(draft.folder),
-          () => model.problem
-        ),
-        keepsOutOfPasswordManagers: true,
-      }),
+      h.div.class("flex min-w-0 flex-col gap-(--space-1)").children(
+        TextField(h, {
+          ...fieldDefaults(
+            `hand-folder-${props.name}`,
+            `Folder on ${props.title}`,
+            draft.folder,
+            (text) => HandFoldersMessage.UpdatedFolder({ text })
+          ),
+          holds: "path",
+          enter: Option.some("done"),
+          inputRef: Option.some(FolderField),
+          placeholder: Option.some("/Users/me/code/project"),
+          hint: showsWhole
+            ? Option.none()
+            : Option.some("Its absolute path on that machine."),
+          error: Option.orElse(
+            handFolderProblem(draft.folder),
+            () => model.problem
+          ),
+          keepsOutOfPasswordManagers: true,
+          trailing: Option.some(browseButton(h, props.title, draft.isBrowsing)),
+        }),
+        showsWhole &&
+          h.p
+            .attr("data-slot", "folder-chosen")
+            .class("break-all text-ink-2", MEASURED, TYPE.small)
+            .children(draft.folder)
+      ),
+      draft.isBrowsing &&
+        HandFolderPickerNoDeps(h, {
+          key: `browse:${props.name}`,
+          props: {
+            brainId: props.brainId,
+            name: props.name,
+            title: props.title,
+            start: folderInDraft(draft),
+          },
+          onEmit: {
+            Picked: ({ folder }) => HandFoldersMessage.PickedFolder({ folder }),
+            Closed: () => HandFoldersMessage.ClosedPicker(),
+          },
+        }),
       h.input.attrs({ type: "submit", hidden: "", tabindex: "-1" }),
+      draft.isBrowsing &&
+        h.p
+          .attrs({ id: heldId, "data-slot": "folder-held" })
+          .class("text-end text-ink-3", TYPE.small)
+          .children(
+            `Use a folder or close the folders before you ${draft.isChange ? "save" : "link"}.`
+          ),
       h.div.class("flex flex-wrap justify-end gap-(--space-2)").children(
         press(h, "Cancel", HandFoldersMessage.CancelledDraft(), {
           variant: "ghost",
@@ -358,13 +430,16 @@ const folderForm = (
           {
             variant: "primary",
             busy: model.saving,
+            ...(draft.isBrowsing ? { describedBy: heldId } : {}),
             disabled:
+              draft.isBrowsing ||
               Option.isNone(draft.projectId) ||
-              Option.isNone(decodeHandFolder(draft.folder.trim())),
+              Option.isNone(folderInDraft(draft)),
           }
         )
       )
     );
+};
 
 const folderRow = (h: H, shown: Shown, line: HandFolderLine) => {
   const { props, model } = shown;
@@ -427,7 +502,8 @@ const folderRow = (h: H, shown: Shown, line: HandFolderLine) => {
               ).key("unlink")
             )
         ),
-      Option.isSome(changing) && folderForm(h, shown, changing.value),
+      Option.isSome(changing) &&
+        folderForm(h, shown, changing.value, Option.some(line.folder)),
       isClearing &&
         confirmRow(h, {
           slot: "folder-clear",
@@ -472,6 +548,8 @@ export const HandFoldersNoDeps = HandFoldersDef.make({
               : Option.none(),
           folder: "",
           isChange: false,
+          isPicked: false,
+          isBrowsing: false,
         }),
         clearing: Option.none(),
         notice: Option.none(),
@@ -484,6 +562,8 @@ export const HandFoldersNoDeps = HandFoldersDef.make({
           projectId: Option.some(projectId),
           folder,
           isChange: true,
+          isPicked: true,
+          isBrowsing: false,
         }),
         clearing: Option.none(),
         notice: Option.none(),
@@ -496,9 +576,35 @@ export const HandFoldersNoDeps = HandFoldersDef.make({
       }),
     UpdatedFolder: ($, { text }) =>
       $.evolve({
-        draft: Option.map((draft) => ({ ...draft, folder: text })),
+        draft: Option.map((draft) => ({
+          ...draft,
+          folder: text,
+          isPicked: false,
+          isBrowsing: false,
+        })),
         problem: Option.none(),
       }),
+    ClickedBrowse: ($) =>
+      $.evolve({
+        draft: Option.map((draft) => ({
+          ...draft,
+          isBrowsing: !draft.isBrowsing,
+        })),
+      }),
+    ClosedPicker: ($) =>
+      $.evolve({
+        draft: Option.map((draft) => ({ ...draft, isBrowsing: false })),
+      }).run(focusOn(BrowseButton)),
+    PickedFolder: ($, { folder }) =>
+      $.evolve({
+        draft: Option.map((draft) => ({
+          ...draft,
+          folder,
+          isPicked: true,
+          isBrowsing: false,
+        })),
+        problem: Option.none(),
+      }).run(focusOn(BrowseButton)),
     ClickedSave: handleSave,
     Saved: handleSaved,
     SaveFailed: ($, { projectId, reason }) =>

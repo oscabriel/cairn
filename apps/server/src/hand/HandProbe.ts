@@ -1,4 +1,7 @@
-import type { HandDiscovery } from "@cairn/domain/HandRequests";
+import type {
+  HandDiscovery,
+  HandFolderListing,
+} from "@cairn/domain/HandRequests";
 import {
   HandFact,
   HandProgramPath,
@@ -10,8 +13,7 @@ import type {
   HandFolderInfo,
   HandReport,
 } from "@cairn/domain/HandStatus";
-import { BranchName, DisplayText } from "@cairn/domain/Types";
-import type { HandPath } from "@cairn/domain/Types";
+import { BranchName, DisplayText, HandPath } from "@cairn/domain/Types";
 import {
   Context,
   Duration,
@@ -19,6 +21,7 @@ import {
   Layer,
   Option,
   Schema,
+  Semaphore,
   Stream,
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -31,6 +34,12 @@ const MARK = "cairn-probe";
 const SSH_FAILED = 255;
 
 const TEXT_KEPT = 8000;
+
+export const LISTING_KEPT = 256 * 1024;
+
+export const LISTINGS_AT_ONCE = 4;
+
+export const FOLDERS_LISTED = 300;
 
 const DETAIL_KEPT = 300;
 
@@ -50,6 +59,20 @@ export type FolderFinding =
 export interface HandFindings {
   readonly report: HandReport;
   readonly folder: FolderFinding;
+}
+
+export type ListedFolders = Omit<HandFolderListing, "name">;
+
+export type ListingFinding =
+  | { readonly _tag: "Listed"; readonly listing: ListedFolders }
+  | { readonly _tag: "Missing" }
+  | { readonly _tag: "NotDirectory" }
+  | { readonly _tag: "Unreadable" }
+  | { readonly _tag: "Unfinished"; readonly timedOut: boolean };
+
+export interface BrowseFindings {
+  readonly report: Pick<HandReport, "reach" | "detail">;
+  readonly folder: ListingFinding;
 }
 
 type ProbeEnd =
@@ -117,6 +140,25 @@ export const DISCOVER_SCRIPT = [
   "set -f",
   "IFS=:",
   'for d in $p; do look path "$d"; done',
+  "say finished yes",
+  "exit 0",
+].join("; ");
+
+const LIST_MARK = "cairn-folders";
+
+export const BROWSE_SCRIPT = [
+  `say() { printf "\\000${LIST_MARK} %s %s\\000" "$1" "$2"; }`,
+  "say reached yes",
+  'f=""',
+  "IFS= read -r f",
+  'if [ -z "$f" ]; then f="$HOME"; fi',
+  'say asked "$f"',
+  'if [ ! -d "$f" ]; then if [ -e "$f" ]; then say folder not_directory; else case "$(LC_ALL=C ls -d -- "$f/." 2>&1)" in *": No such file or directory" | *": Not a directory" | *": File name too long") say folder missing ;; *) say folder unreadable ;; esac; fi; exit 0; fi',
+  'if ! cd -P -- "$f" 2>/dev/null || ! ls -f . >/dev/null 2>&1; then say folder unreadable; exit 0; fi',
+  "say folder found",
+  'say real "$(pwd -P)"',
+  "n=0",
+  `for d in ./*/; do [ -d "$d" ] || continue; n=$((n + 1)); if [ "$n" -gt ${String(FOLDERS_LISTED)} ]; then say more yes; break; fi; name="\${d#./}"; name="\${name%/}"; if [ -e "$d.git" ]; then say repo "$name"; else say plain "$name"; fi; done`,
   "say finished yes",
   "exit 0",
 ].join("; ");
@@ -369,6 +411,120 @@ export const discoveryOf = (
   };
 };
 
+const decodeFolder = Schema.decodeOption(HandPath);
+
+const LIST_RECORD = new RegExp(
+  `^${LIST_MARK} (?<key>[a-z]+) (?<value>.*)$`,
+  "su"
+);
+
+const listedIn = (out: string): ReadonlyArray<readonly [string, string]> =>
+  out
+    .split("\0")
+    .slice(0, -1)
+    .flatMap((record) => {
+      const { key, value } = LIST_RECORD.exec(record)?.groups ?? {};
+
+      return key === undefined || value === undefined
+        ? []
+        : [[key, value] as const];
+    });
+
+const isSaid = (facts: ReadonlyMap<string, string>, key: string): boolean =>
+  facts.get(key) === "yes";
+
+const tidied = (folder: string): string =>
+  folder.replaceAll(/\/{2,}/gu, "/").replace(/(?<=.)\/$/u, "");
+
+const hasDotSegment = (folder: string): boolean =>
+  folder.split("/").some((part) => part === "." || part === "..");
+
+const placeInListing = (
+  facts: ReadonlyMap<string, string>
+): Option.Option<HandPath> => {
+  const asked = facts.get("asked") ?? "";
+
+  return decodeFolder(
+    tidied(hasDotSegment(asked) ? (facts.get("real") ?? "") : asked)
+  );
+};
+
+const LOST_IN_DECODING = "\uFFFD";
+
+const insideOf = (folder: HandPath, name: string): Option.Option<HandPath> =>
+  name.includes(LOST_IN_DECODING)
+    ? Option.none()
+    : decodeFolder(folder === "/" ? `/${name}` : `${folder}/${name}`);
+
+const parentOf = (folder: HandPath): Option.Option<HandPath> =>
+  folder === "/"
+    ? Option.none()
+    : decodeFolder(folder.slice(0, folder.lastIndexOf("/")) || "/");
+
+const listingOf = (heard: Heard): ListingFinding => {
+  const said = listedIn(heard.out);
+  const facts = new Map(said);
+  const unfinished: ListingFinding = {
+    _tag: "Unfinished",
+    timedOut: isCutShort(heard),
+  };
+
+  switch (facts.get("folder") ?? "unknown") {
+    case "missing": {
+      return { _tag: "Missing" };
+    }
+    case "not_directory": {
+      return { _tag: "NotDirectory" };
+    }
+    case "unreadable": {
+      return { _tag: "Unreadable" };
+    }
+    case "found": {
+      return Option.match(
+        Option.filter(placeInListing(facts), () => isSaid(facts, "finished")),
+        {
+          onNone: () => unfinished,
+          onSome: (path) => ({
+            _tag: "Listed",
+            listing: {
+              path,
+              parent: parentOf(path),
+              folders: said
+                .flatMap(([key, name]) =>
+                  key === "repo" || key === "plain"
+                    ? Option.toArray(
+                        Option.map(insideOf(path, name), (inside) => ({
+                          name,
+                          path: inside,
+                          isRepo: key === "repo",
+                        }))
+                      )
+                    : []
+                )
+                .toSorted((left, right) => left.name.localeCompare(right.name)),
+              hasMore: isSaid(facts, "more"),
+            },
+          }),
+        }
+      );
+    }
+    default: {
+      return unfinished;
+    }
+  }
+};
+
+export const browseFindingsOf = (heard: Heard): BrowseFindings =>
+  isSaid(new Map(listedIn(heard.out)), "reached")
+    ? {
+        report: { reach: "reachable", detail: Option.none() },
+        folder: listingOf(heard),
+      }
+    : {
+        report: unreachedReport(heard),
+        folder: { _tag: "Unfinished", timedOut: isCutShort(heard) },
+      };
+
 const listen = (
   stream: ChildProcessSpawner.ChildProcessHandle["stdout"],
   keep: (text: string) => void
@@ -382,6 +538,13 @@ const listen = (
     )
   );
 
+interface Asking {
+  readonly given: "ignore" | Stream.Stream<Uint8Array>;
+  readonly kept: number;
+}
+
+const PLAIN_ASKING: Asking = { given: "ignore", kept: TEXT_KEPT };
+
 export class HandProbe extends Context.Service<
   HandProbe,
   {
@@ -390,6 +553,10 @@ export class HandProbe extends Context.Service<
       folder: Option.Option<HandPath>
     ): Effect.Effect<HandFindings>;
     discover(host: HandConfig["host"]): Effect.Effect<HandDiscovery>;
+    browse(
+      host: HandConfig["host"],
+      folder: Option.Option<HandPath>
+    ): Effect.Effect<BrowseFindings>;
   }
 >()("cairn/server/hand/HandProbe") {
   static readonly layer = Layer.effect(
@@ -398,10 +565,12 @@ export class HandProbe extends Context.Service<
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const ssh = yield* SshProgram;
       const limit = yield* HandProbeLimit;
+      const listings = yield* Semaphore.make(LISTINGS_AT_ONCE);
 
       const ask = Effect.fnUntraced(function* (
         host: HandConfig["host"],
-        script: string
+        script: string,
+        { given, kept }: Asking = PLAIN_ASKING
       ) {
         let out = "";
         let err = "";
@@ -411,14 +580,16 @@ export class HandProbe extends Context.Service<
             ChildProcess.make(
               ssh,
               [...sshArgs(host, bounded(script, limit), CONNECT_WITHIN)],
-              { stdin: "ignore", killSignal: "SIGKILL" }
+              { stdin: given, killSignal: "SIGKILL" }
             )
           );
 
           yield* Effect.all(
             [
               listen(handle.stdout, (text) => {
-                out = `${out}${text}`.slice(0, TEXT_KEPT);
+                if (out.length < kept) {
+                  out = `${out}${text}`.slice(0, kept);
+                }
               }),
               listen(handle.stderr, (text) => {
                 err = `${err}${text}`.slice(-TEXT_KEPT);
@@ -463,7 +634,23 @@ export class HandProbe extends Context.Service<
         return discoveryOf(host, yield* ask(host, DISCOVER_SCRIPT));
       });
 
-      return HandProbe.of({ check, discover });
+      const browse = Effect.fn("HandProbe.browse")(function* (
+        host: HandConfig["host"],
+        folder: Option.Option<HandPath>
+      ) {
+        const line = `${Option.getOrElse(folder, () => "")}\n`;
+
+        return browseFindingsOf(
+          yield* listings.withPermit(
+            ask(host, BROWSE_SCRIPT, {
+              given: Stream.make(line).pipe(Stream.encodeText),
+              kept: LISTING_KEPT,
+            })
+          )
+        );
+      });
+
+      return HandProbe.of({ check, discover, browse });
     })
   );
 }

@@ -43,6 +43,7 @@ const SAID_BY_THE_BRAIN: ReadonlySet<string> = new Set([
   "project_not_found",
   "folder_missing",
   "folder_not_directory",
+  "folder_unreadable",
   "folder_unknown",
 ]);
 
@@ -76,6 +77,7 @@ export const press = <Msg>(
     readonly busy?: boolean;
     readonly disabled?: boolean;
     readonly name?: string;
+    readonly describedBy?: string;
     readonly ref?: Renderer.Ref<HTMLButtonElement>;
   } = {}
 ) =>
@@ -88,8 +90,11 @@ export const press = <Msg>(
       isBusy: options.busy ?? false,
       isDisabled: options.disabled ?? false,
       label: Option.fromUndefinedOr(options.name),
-      element: Option.map(Option.fromUndefinedOr(options.ref), (ref) =>
-        h.button.ref(ref)
+      element: Option.some(
+        (options.ref === undefined ? h.button : h.button.ref(options.ref)).attr(
+          "aria-describedby",
+          options.describedBy
+        )
       ),
       onPress: Option.some(message),
     },

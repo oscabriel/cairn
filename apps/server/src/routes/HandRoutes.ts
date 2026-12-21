@@ -12,12 +12,15 @@ import { shownTitleOf, Thread } from "@cairn/domain/aggregates/Thread";
 import { CurrentActor } from "@cairn/domain/Auth";
 import type { Actor } from "@cairn/domain/Auth";
 import {
+  BrowseHandFoldersRequest,
   ClearHandFolderRequest,
   DiscoverHandRequest,
   HandAnswer,
   HandCheckAnswer,
   HandDiscovery,
   HandFolderAnswer,
+  HandFolderListing,
+  HANDS_BROWSE_FOLDERS_PATH,
   HANDS_CHECK_PATH,
   HANDS_CLEAR_FOLDER_PATH,
   HANDS_DISCOVER_PATH,
@@ -47,13 +50,13 @@ import type {
   HandReport,
   HandStatus,
 } from "@cairn/domain/HandStatus";
-import type { HandName, Title } from "@cairn/domain/Types";
+import type { HandName, HandPath, Title } from "@cairn/domain/Types";
 import type { HandLedgerError } from "@cairn/harness/hands/HandLedger";
-import { DateTime, Effect, Option, Result, Schema } from "effect";
+import { Cause, DateTime, Effect, Option, Result, Schema } from "effect";
 
 import { AuthGate } from "../auth/AuthGate.ts";
 import { HandProbe } from "../hand/HandProbe.ts";
-import type { FolderFinding } from "../hand/HandProbe.ts";
+import type { FolderFinding, ListingFinding } from "../hand/HandProbe.ts";
 import { HandRegistry } from "../hand/HandRegistry.ts";
 import type { NamedHand } from "../hand/HandRegistry.ts";
 import { Hands } from "../hand/Hands.ts";
@@ -113,7 +116,8 @@ const takenName = (
 
 const reachProblem = (
   what: string,
-  { reach, detail }: HandReport
+  { reach, detail }: Pick<HandReport, "reach" | "detail">,
+  so: string
 ): Option.Option<HandRefused> => {
   const because = Option.match(detail, {
     onNone: () => "",
@@ -129,7 +133,7 @@ const reachProblem = (
         refusing(
           502,
           "hand_unreachable",
-          `The brain cannot reach ${what} over SSH, so nothing was saved.${because}`
+          `The brain cannot reach ${what} over SSH${so}.${because}`
         )
       );
     }
@@ -138,7 +142,7 @@ const reachProblem = (
         refusing(
           502,
           "hand_untrusted",
-          `SSH between the brain and ${what} is not trusted, so nothing was saved.${because}`
+          `SSH between the brain and ${what} is not trusted${so}.${because}`
         )
       );
     }
@@ -147,7 +151,7 @@ const reachProblem = (
         refusing(
           502,
           "hand_unknown",
-          `The brain could not tell whether ${what} can be reached, so nothing was saved.${because}`
+          `The brain could not tell whether ${what} can be reached${so}.${because}`
         )
       );
     }
@@ -157,8 +161,14 @@ const reachProblem = (
   }
 };
 
-const reached = (what: string, report: HandReport) =>
-  Option.match(reachProblem(what, report), {
+const NOTHING_SAVED = ", so nothing was saved";
+
+const reached = (
+  what: string,
+  report: Pick<HandReport, "reach" | "detail">,
+  so = NOTHING_SAVED
+) =>
+  Option.match(reachProblem(what, report, so), {
     onNone: () => Effect.void,
     onSome: (refused) => Effect.fail(refused),
   });
@@ -205,6 +215,65 @@ const folderFound = (
   }
 };
 
+const foldersListed = (
+  machine: string,
+  asked: Option.Option<HandPath>,
+  finding: ListingFinding
+) => {
+  const folder = Option.getOrElse(asked, () => "the home folder");
+
+  switch (finding._tag) {
+    case "Listed": {
+      return Effect.succeed(finding.listing);
+    }
+    case "Missing": {
+      return Effect.fail(
+        refusing(
+          409,
+          "folder_missing",
+          Option.isNone(asked)
+            ? `The home folder on ${machine} does not exist.`
+            : `${machine} has no folder at ${folder}.`
+        )
+      );
+    }
+    case "NotDirectory": {
+      return Effect.fail(
+        refusing(
+          409,
+          "folder_not_directory",
+          Option.isNone(asked)
+            ? `On ${machine}, the home folder's path leads to something that is not a folder.`
+            : `On ${machine}, ${folder} is not a folder.`
+        )
+      );
+    }
+    case "Unreadable": {
+      return Effect.fail(
+        refusing(
+          409,
+          "folder_unreadable",
+          `${machine} does not let the brain read ${folder}. If the folder you want is inside it and can be read, type its path.`
+        )
+      );
+    }
+    case "Unfinished": {
+      return Effect.fail(
+        refusing(
+          502,
+          "folder_unknown",
+          finding.timedOut
+            ? `${machine} did not list ${folder} in time. Try again.`
+            : `The brain could not list ${folder} on ${machine}. Try again.`
+        )
+      );
+    }
+    default: {
+      return finding satisfies never;
+    }
+  }
+};
+
 const busyResponse = (
   machine: string,
   { threadIds, unconfirmed }: HandBusy,
@@ -237,6 +306,8 @@ const encodeDiscovery = Schema.encodeSync(HandDiscovery);
 const encodeHand = Schema.encodeSync(HandAnswer);
 
 const encodeFolder = Schema.encodeSync(HandFolderAnswer);
+
+const encodeListing = Schema.encodeSync(HandFolderListing);
 
 const answerOf = (name: HandName, title: Title, status: HandStatus): Response =>
   json(encodeHand({ name, title, status, readiness: handReadinessOf(status) }));
@@ -387,10 +458,14 @@ export const makeHandRoutes = Effect.gen(function* () {
         );
       }).pipe(
         Effect.catchCause((cause) =>
-          Effect.logWarning("a machine route failed", cause).pipe(
-            Effect.annotateLogs({ path }),
-            Effect.as(refuse(500, "hand_failed"))
-          )
+          Cause.hasInterruptsOnly(cause)
+            ? Effect.failCause(
+                Cause.fromReasons(cause.reasons.filter(Cause.isInterruptReason))
+              )
+            : Effect.logWarning("a machine route failed", cause).pipe(
+                Effect.annotateLogs({ path }),
+                Effect.as(refuse(500, "hand_failed"))
+              )
         )
       )
     );
@@ -599,6 +674,27 @@ export const makeHandRoutes = Effect.gen(function* () {
       })
   );
 
+  const browseFolders = handRoute(
+    HANDS_BROWSE_FOLDERS_PATH,
+    BrowseHandFoldersRequest,
+    "{ name } with a folder's absolute path on that machine, or none for the home folder there",
+    (_, { name, folder }) =>
+      Effect.gen(function* () {
+        const { hand } = yield* named(name);
+        const machine = machineText(name, Option.some(hand.title));
+        const asked = Option.fromUndefinedOr(folder);
+        const { report, folder: finding } = yield* probe
+          .browse(hand.host, asked)
+          .pipe(Effect.interruptible);
+
+        yield* reached(machine, report, "");
+
+        const listed = yield* foldersListed(machine, asked, finding);
+
+        return json(encodeListing({ name, ...listed }));
+      })
+  );
+
   return firstRoute([
     probeHost,
     discover,
@@ -608,5 +704,6 @@ export const makeHandRoutes = Effect.gen(function* () {
     check,
     setFolder,
     clearFolder,
+    browseFolders,
   ]) satisfies Route;
 });

@@ -31,6 +31,8 @@ export const HANDS_SET_FOLDER_PATH = "/api/hands/folder/set";
 
 export const HANDS_CLEAR_FOLDER_PATH = "/api/hands/folder/clear";
 
+export const HANDS_BROWSE_FOLDERS_PATH = "/api/hands/folder/browse";
+
 export const ProbeHandRequest = Schema.Struct(HandConfig.fields);
 
 export const RegisterHandRequest = Schema.Struct({
@@ -79,6 +81,27 @@ export const ClearHandFolderRequest = Schema.Struct({
   projectId: ProjectId,
 });
 
+export const BrowseHandFoldersRequest = Schema.Struct({
+  name: HandName,
+  folder: Schema.optionalKey(HandPath),
+});
+
+export const HandFolderListing = Schema.Struct({
+  name: HandName,
+  path: HandPath,
+  parent: Schema.OptionFromNullOr(HandPath),
+  folders: Schema.Array(
+    Schema.Struct({
+      name: Schema.String,
+      path: HandPath,
+      isRepo: Schema.Boolean,
+    })
+  ),
+  hasMore: Schema.Boolean,
+});
+
+export type HandFolderListing = typeof HandFolderListing.Type;
+
 export const HandCheckAnswer = Schema.Struct({
   status: HandStatus,
   readiness: HandReadiness,
@@ -111,6 +134,7 @@ export const HandRefusalCode = Schema.Literals([
   "project_not_found",
   "folder_missing",
   "folder_not_directory",
+  "folder_unreadable",
   "folder_unknown",
   "hand_failed",
 ]);

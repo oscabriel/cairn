@@ -251,6 +251,7 @@ const OPERATION_WORD: Readonly<Record<BrainOperation, string>> = {
   checkHand: "Checking a machine",
   setHandFolder: "Linking a project folder",
   clearHandFolder: "Removing a project folder",
+  browseHandFolders: "Listing a machine's folders",
 };
 
 export const operationWord = (operation: BrainOperation): string =>

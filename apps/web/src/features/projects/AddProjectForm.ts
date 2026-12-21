@@ -30,7 +30,7 @@ import type { NewFolder } from "../../queries/BrainWire.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
 import { callFailureText, commandFailureText } from "../Describe.ts";
-import { FolderBrowser } from "./FolderBrowser.ts";
+import { BRAIN_FOLDERS, FolderBrowser } from "./FolderBrowser.ts";
 
 export const AddProjectSource = Schema.Literals(["folder", "github", "new"]);
 
@@ -571,6 +571,7 @@ export const AddProjectFormNoDeps = AddProjectDef.make({
           model,
           model.isBrowsing &&
             FolderBrowser(h, {
+              place: BRAIN_FOLDERS,
               listing: model.listing,
               error: model.browseError,
               isReading: h.isRunning(BrowseFolders),
@@ -578,6 +579,10 @@ export const AddProjectFormNoDeps = AddProjectDef.make({
               pathRef: FolderPath,
               onOpen: (path) => AddProjectMessage.OpenedFolder({ path }),
               onUse: AddProjectMessage.ClickedUseFolder(),
+              canUse: true,
+              note: Option.none(),
+              onRetry: Option.none(),
+              onClose: Option.none(),
             })
         ),
         model.isPlacing &&

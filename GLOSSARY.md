@@ -18,6 +18,8 @@ _Avoid_: sandbox, runner
 
 _Avoid_: runner, worker, node, remote (for a hand)
 
+**Folder picker**: The list of folders the user walks through to fill in a folder's path instead of typing it (`FolderBrowser.ts`): the brain's own folders when adding a project, or a hand's folders when linking or changing a project's folder there. It names the machine whose folders it shows, starts at the folder already linked or typed and otherwise at the home folder, and goes one level at a time. For a hand, the brain asks the registered machine over SSH for that one level each time: folders only, never files, without the ones whose name starts with a dot, and at most 300, saying when there are more. A name that cannot be part of a linked folder's path, such as one with a line break, is left out. Choosing a folder only fills the field; the folder is checked when it is linked, as a typed one is. While the picker for a hand is open, the project's folder cannot be linked or saved, so the folder on show is never mistaken for the one in the field; typing in the field closes the picker, so a typed path can be used at once. The brain asks for at most four listings at a time, over all hands, and the rest wait their turn. When the machine cannot be read, the picker says why and never shows the brain's folders in its place. A folder inside one the hand may not enter is reported as unreadable, not as missing. _Avoid_: file browser, file explorer
+
 **Machine**: A place that runs work, as Settings shows it: this brain's host or a hand. A phone or laptop that only opens Cairn is a device, not a machine, and a peer brain is another brain.
 
 _Avoid_: device, server, node (for a place that runs work)

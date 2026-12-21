@@ -1,10 +1,13 @@
 import {
+  BrowseHandFoldersRequest,
   ClearHandFolderRequest,
   HandAnswer,
   DiscoverHandRequest,
   HandCheckAnswer,
   HandDiscovery,
   HandFolderAnswer,
+  HandFolderListing,
+  HANDS_BROWSE_FOLDERS_PATH,
   HANDS_CHECK_PATH,
   HANDS_CLEAR_FOLDER_PATH,
   HANDS_DISCOVER_PATH,
@@ -172,6 +175,7 @@ export const BrainOperation = Schema.Literals([
   "checkHand",
   "setHandFolder",
   "clearHandFolder",
+  "browseHandFolders",
 ]);
 
 export type BrainOperation = typeof BrainOperation.Type;
@@ -595,6 +599,10 @@ export class BrainHttp extends Context.Service<
       target: BrainTarget,
       request: typeof ClearHandFolderRequest.Type
     ): Effect.Effect<HandFolderCleared, BrainRequestFailed>;
+    browseHandFolders(
+      target: BrainTarget,
+      request: typeof BrowseHandFoldersRequest.Type
+    ): Effect.Effect<HandFolderListing, BrainRequestFailed>;
     fetchVapidKey(
       target: BrainTarget
     ): Effect.Effect<VapidKey, BrainRequestFailed>;
@@ -1257,6 +1265,16 @@ export class BrainHttp extends Context.Service<
               HANDS_CLEAR_FOLDER_PATH,
               { schema: ClearHandFolderRequest, value: request },
               HandFolderCleared
+            )
+        ),
+        browseHandFolders: Effect.fn("BrainHttp.browseHandFolders")(
+          (target, request) =>
+            post(
+              "browseHandFolders",
+              target,
+              HANDS_BROWSE_FOLDERS_PATH,
+              { schema: BrowseHandFoldersRequest, value: request },
+              HandFolderListing
             )
         ),
         fetchVapidKey: Effect.fn("BrainHttp.fetchVapidKey")((target) =>

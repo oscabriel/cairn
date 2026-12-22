@@ -1,6 +1,6 @@
 # Cairn
 
-Run `pnpm check` before finishing. Warnings fail it. Verify UI changes in a real browser and WebKit on the iPhone. Avoid tests that enforce source layout, cost ratios or goldens.
+Run `pnpm check` once, when the work is done. Warnings fail it. Before that, run only the affected tests with `pnpm test <path>` and confirm the test count, because a path that matches nothing also passes. Verify UI changes in a real browser and WebKit on the iPhone. Avoid tests that enforce source layout, cost ratios or goldens.
 
 `pnpm ship` deploys the live checkout including uncommitted changes and interrupts running turns. Use `ops/cairn/deploy.sh <rev>` for a specific commit.
 
@@ -8,7 +8,7 @@ Run `pnpm check` before finishing. Warnings fail it. Verify UI changes in a real
 
 - Follow `docs/coding-standards.md`, including S69 on comment-free code. Use and update `GLOSSARY.md` for terms in code, UI and prose.
 - Read `node_modules/effect/AGENTS.md` before Effect work. Effect conventions take precedence. Check installed sources for Effect, Alchemy and pi APIs.
-- Before harness changes, read section 12 of `git -C ~/Developer/clones/github.com/earendil-works/pi show origin/main:packages/durable/docs/spec.md`. The checkout is stale and npm omits the spec. An interrupted model request counts as a failed attempt in pi-durable 1.5.
+- Before harness changes, read section 12 of `git -C ~/Developer/clones/github.com/earendil-works/pi show origin/main:packages/durable/docs/spec.md`. The checkout is stale and npm omits the spec. An interrupted model request counts as a failed attempt.
 - Pin each family together in the workspace catalog. Keep Effect with its packages, TypeScript with Oxlint and Effect tooling, Alchemy with its providers, pi packages together and the Agent SDK with its bundled Claude.
 - Adapt ports to Cairn's conventions. Cite T3 ports against `fe27e8e3dc12dcbb108e9a28fd9b8cb65f34ae92` in the sparse clone at `~/Developer/clones/github.com/pingdotgg/t3code`.
 

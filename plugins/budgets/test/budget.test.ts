@@ -6,7 +6,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import type { RequestId, SessionId } from "@earendil-works/pi-roam/v1";
-import { Request, until } from "@earendil-works/pi-roam/v1";
+import {
+  isChordError,
+  Request,
+  until,
+  withTicks,
+  Workspace,
+} from "@earendil-works/pi-roam/v1";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { callAnswer, within } from "@earendil-works/pi-roam/v1/testing";
 
@@ -174,4 +180,54 @@ it("asks once for a session whose subagents reach the limit together", async () 
     assert.equal(await pi.waiting(), 1);
     await raise(next);
   }
+});
+
+it("raises from the limits that hold when a person says yes", async () => {
+  const session = await sessionWith({ dollars: null, tokens: 1 }, [
+    bash("touch a.txt"),
+    "Done.",
+  ]);
+
+  await pi.send(session, "go");
+  const request = await pi.asked(BudgetRaise.name);
+  const thing = await pi.thingIn(session, BudgetKind);
+
+  await pi.asOwner(async (ctx) => {
+    const edit = withTicks(
+      await ctx.get(BudgetKind.contract, { workspace: session, thing }),
+      "edit"
+    );
+
+    assert.ok(edit);
+    await edit.setLimits({ dollars: null, tokens: 2 }, ctx);
+  });
+
+  await delay(700);
+  await raise(request);
+  await pi.answered(session);
+
+  const spend = await pi.asOwner(async (ctx) => {
+    const watched = await ctx.get(SessionSpend, { session });
+
+    return await until(
+      watched.spend,
+      (now) => (now?.standing?.line.tokens ?? 0) > 2,
+      within("the raised line", ctx)
+    );
+  });
+
+  assert.equal((spend?.standing?.line.tokens ?? 0) % 2, 0);
+});
+
+it("keeps a session's own agents from removing its budget", async () => {
+  const session = await sessionWith({ dollars: 5, tokens: null }, ["Done."]);
+  const thing = await pi.thingIn(session, BudgetKind);
+
+  await pi.asAgents(session, async (ctx) => {
+    const here = await ctx.get(Workspace, { workspace: session });
+    assert.ok(here.removeThing);
+    await assert.rejects(here.removeThing({ thing }, ctx), (error) =>
+      isChordError(error, "forbidden")
+    );
+  });
 });

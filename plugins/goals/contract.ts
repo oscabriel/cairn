@@ -2,6 +2,7 @@ import type { IdOf, Static } from "@earendil-works/pi-roam/v1";
 import {
   arr,
   bool,
+  admin,
   editor,
   EpochMs,
   int,
@@ -117,6 +118,7 @@ export const GoalsKind = goalsPlugin.thing("tools", {
   version: 1,
   make: { atLeast: editor, for: "people" },
   override: true,
+  placeAtLeast: { people: editor, agents: admin },
   state: { judge: union([ModelChoice, nul()]) },
   methods: { setJudge: method(obj({ judge: union([ModelChoice, nul()]) })) },
   ticks: {

@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -8,6 +8,8 @@ import type {
   PiRoamPrincipal,
   RequestId,
   SessionId,
+  ThingId,
+  ThingKind,
   WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import {
@@ -81,7 +83,7 @@ export const toolResultsIn = (view: ConversationView): ReadonlyArray<string> =>
     return text === undefined ? [] : [text];
   });
 
-const mainOf = async (session: SessionId, ctx: Ctx<PiRoamPrincipal>) => {
+const agentOf = async (session: SessionId, ctx: Ctx<PiRoamPrincipal>) => {
   const rows = await ctx.get(ThingsList, {
     workspace: session,
     kind: AgentKind.name,
@@ -102,10 +104,11 @@ const mainOf = async (session: SessionId, ctx: Ctx<PiRoamPrincipal>) => {
     throw new Error("the session has no agent");
   }
 
-  const agent = await ctx.get(AgentKind.contract, {
-    workspace: session,
-    thing,
-  });
+  return await ctx.get(AgentKind.contract, { workspace: session, thing });
+};
+
+const mainOf = async (session: SessionId, ctx: Ctx<PiRoamPrincipal>) => {
+  const agent = await agentOf(session, ctx);
 
   const conversation = await until(
     agent.main,
@@ -192,6 +195,15 @@ export class TestPi {
     return await client.root(run, context);
   }
 
+  async asAgents<T>(
+    session: SessionId,
+    run: (ctx: Ctx<PiRoamPrincipal>) => Promise<T>
+  ): Promise<T> {
+    return await this.server.host.root(run, context, {
+      principal: { kind: "worker", session },
+    });
+  }
+
   async scripted(script: ReadonlyArray<string>): Promise<ModelChoice> {
     const provider = await testModelProvider(
       this.server,
@@ -219,6 +231,56 @@ export class TestPi {
       );
 
       return sessionOf(made.workspace);
+    });
+  }
+
+  async thingIn(workspace: WorkspaceId, kind: ThingKind): Promise<ThingId> {
+    return await this.asOwner(async (ctx) => {
+      const { list } = await ctx.get(ThingsList, {
+        workspace,
+        kind: kind.name,
+        from: "",
+      });
+
+      const { rows } = await until(
+        list,
+        (now) => now.rows.some((each) => each.from === null),
+        within(`a ${kind.name} of its own`, ctx)
+      );
+
+      const row = rows.find((each) => each.from === null);
+      const thing = row === undefined ? undefined : idOf(kind, row);
+
+      if (thing === undefined) {
+        throw new Error(`no ${kind.name} here`);
+      }
+
+      return thing;
+    });
+  }
+
+  async moveTo(session: SessionId, name: string): Promise<void> {
+    const folder = ids.folder(path.join(this.folder, name));
+    await mkdir(folder);
+
+    await this.asOwner(async (ctx) => {
+      const agent = withTicks(await agentOf(session, ctx), "configure");
+
+      if (agent === undefined) {
+        throw new Error("the owner may not move the session");
+      }
+
+      const location = await until(
+        agent.location,
+        (now) => now !== null,
+        within("where it runs", ctx)
+      );
+
+      if (location === null) {
+        throw new Error("the session runs nowhere");
+      }
+
+      await agent.moveLocation({ location: { ...location, folder } }, ctx);
     });
   }
 

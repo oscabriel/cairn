@@ -40,7 +40,11 @@ export const shownCall = (
   };
 };
 
-export const fingerprint = (tool: string, args: CallArguments): string =>
+export const fingerprint = (
+  tool: string,
+  args: CallArguments,
+  where: string
+): string =>
   createHash("sha256")
-    .update(JSON.stringify([tool, args]))
+    .update(JSON.stringify([tool, args, where]))
     .digest("hex");

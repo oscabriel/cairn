@@ -27,6 +27,7 @@ export const messages = schedulesPlugin.messages({
     noDays: "Choose at least one day.",
     noZone: "That time zone is not known here.",
     past: "That time has passed.",
+    running: "A run is already starting. Try again in a moment.",
     everyMinutes: (count: number) =>
       count === 1 ? "Every minute" : `Every ${count} minutes`,
     everyHours: (count: number) =>

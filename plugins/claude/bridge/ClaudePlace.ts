@@ -8,7 +8,7 @@ const PlaceQuestion = Schema.Struct({
 
 const PlaceAnswer = Schema.Struct({
   kind: Schema.Literal("cairn.claude.place"),
-  cwd: Schema.String,
+  cwd: Schema.NullOr(Schema.String),
 });
 
 export type PlaceQuestion = typeof PlaceQuestion.Type;
@@ -20,7 +20,7 @@ export const placeQuestion = (sessionId: string): PlaceQuestion => ({
   sessionId,
 });
 
-export const placeAnswer = (cwd: string): PlaceAnswer => ({
+export const placeAnswer = (cwd: string | null): PlaceAnswer => ({
   kind: "cairn.claude.place",
   cwd,
 });

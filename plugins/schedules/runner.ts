@@ -78,11 +78,11 @@ const sentTo = async (firing: Firing, root: Root): Promise<Outcome> => {
   const { schedule, place, maker, plan, slot, manual } = firing;
   const things = await root.get(Things, {});
 
-  const [answer, name, kind] = await Promise.all([
-    things.answerOf(
-      { workspace: place, thing: schedule, callerKey: callerKeyOf(maker) },
-      root
-    ),
+  const callerKey = callerKeyOf(maker);
+
+  const [answer, home, name, kind] = await Promise.all([
+    things.answerOf({ workspace: place, thing: schedule, callerKey }, root),
+    things.answerOf({ workspace: place, thing: place, callerKey }, root),
     things.nameOf({ thing: schedule }, root),
     root
       .get(WorkspaceKindOf, { workspace: place })
@@ -91,14 +91,25 @@ const sentTo = async (firing: Firing, root: Root): Promise<Outcome> => {
 
   const by = sourceOf(maker);
 
-  if (answer?.depth !== 0 || by === undefined) {
+  if (
+    answer?.depth !== 0 ||
+    !answer.ticks.includes("edit") ||
+    by === undefined
+  ) {
     return {
       how: "failed",
-      why: "It was moved, or its maker lost access. Save it again where it is now.",
+      why: "It was moved, or whoever saved it last may no longer change it. Save it again where it is now.",
     };
   }
 
   const inSession = kind === SessionWorkspace.name;
+
+  if (!inSession && home?.makes?.includes(SessionWorkspace.name) !== true) {
+    return {
+      how: "failed",
+      why: "Whoever saved it last may not start a session here.",
+    };
+  }
 
   const workspace = inSession
     ? place

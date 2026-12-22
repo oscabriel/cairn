@@ -11,8 +11,10 @@ import {
   SessionRequestWrites,
   withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type {
+  ConversationId,
   HookApi,
   RequestSettledValue,
   ToolHookCall,
@@ -29,6 +31,7 @@ import {
   WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import type {
+  HeldThing,
   Holding,
   OpenHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
@@ -42,7 +45,12 @@ import {
 
 import type { Standing } from "./allowed.ts";
 import { allowForSession, isAllowed } from "./allowed.ts";
-import { PermissionsKind, SHOWN_MAX, ToolApproval } from "./contract.ts";
+import {
+  InEffect,
+  PermissionsKind,
+  SHOWN_MAX,
+  ToolApproval,
+} from "./contract.ts";
 import type { PermissionMode } from "./modes.ts";
 import { actionOf, verdictOf } from "./modes.ts";
 import { permissionsPlugin } from "./plugin.ts";
@@ -74,18 +82,25 @@ const MODE_SECTIONS: Readonly<Record<PermissionMode, string | undefined>> = {
     "Permission mode: read only. You may read and answer. Every edit, command and other change is refused and nobody is asked. When the task needs a change, describe it and ask the person to change the mode.",
 };
 
-const modeNow = (held: Holding | null | undefined): ModeNow => {
-  if (held === null || held === undefined) {
+const modeNow = (
+  held: Holding | null | undefined,
+  inEffect: Reference<typeof InEffect>
+): ModeNow => {
+  if (inEffect.state.value.kind !== "live") {
     return { kind: "waiting" };
   }
 
-  const nearest = held.things.get(PermissionsKind.name)?.at(-1);
+  const wanted = inEffect.thing.value;
 
-  if (nearest === undefined) {
+  if (wanted === null) {
     return { kind: "known", standing: undefined };
   }
 
-  if (nearest.ref.state.value.kind !== "live") {
+  const nearest = held?.things
+    .get(PermissionsKind.name)
+    ?.find(({ thing }) => thing === wanted);
+
+  if (nearest?.ref.state.value.kind !== "live") {
     return { kind: "waiting" };
   }
 
@@ -98,7 +113,11 @@ const modeNow = (held: Holding | null | undefined): ModeNow => {
     ? { kind: "unreadable" }
     : {
         kind: "known",
-        standing: { thing: nearest.thing, mode: read.mode.value },
+        standing: {
+          thing: nearest.thing,
+          mode: read.mode.value,
+          since: read.since.value,
+        },
       };
 };
 
@@ -138,14 +157,52 @@ const withdraw = async (
   } catch {}
 };
 
+interface Where {
+  readonly key: string;
+  readonly shown: string;
+}
+
+const NOWHERE: Where = { key: "", shown: "" };
+
+const nameOf = ({ ref, thing }: HeldThing): string => {
+  const machine = ref as unknown as Reference<typeof ThisDevice.contract>;
+
+  return machine.state.value.kind === "live" ? machine.name.value : thing;
+};
+
+const whereOf = async (
+  open: OpenHarness,
+  held: Holding | null | undefined,
+  conversation: ConversationId,
+  context: Context
+): Promise<Where> => {
+  const place = await open.location(conversationKey(conversation), context);
+
+  if (place === undefined) {
+    return NOWHERE;
+  }
+
+  const { machine, folder } = place;
+
+  const remote = [...(held?.things.values() ?? [])]
+    .flat()
+    .find(({ thing, kind }) => thing === machine && kind !== ThisDevice.name);
+
+  return {
+    key: `${machine}:${folder}`,
+    shown: remote === undefined ? folder : `${nameOf(remote)}: ${folder}`,
+  };
+};
+
 interface Question {
   readonly open: OpenHarness;
+  readonly where: Where;
   readonly asked: Asked | undefined;
   readonly call: ToolHookCall;
 }
 
 const askPerson = async (
-  { open, asked, call }: Question,
+  { where, asked, call }: Question,
   api: HookApi,
   context: Context
 ) => {
@@ -157,11 +214,6 @@ const askPerson = async (
     };
   }
 
-  const place = await open.location(
-    conversationKey(api.conversationId),
-    context
-  );
-
   const invocation = withRequestInvocation(
     {
       conversationId: api.conversationId,
@@ -171,7 +223,7 @@ const askPerson = async (
     context
   );
 
-  const input = { tool: call.name, shown, hidden, folder: place?.folder ?? "" };
+  const input = { tool: call.name, shown, hidden, folder: where.shown };
 
   const receipt = await raiseAsAgents(
     ToolApproval,
@@ -190,7 +242,7 @@ const askPerson = async (
       ASKED,
       {
         request: receipt.request,
-        call: fingerprint(call.name, call.arguments),
+        call: fingerprint(call.name, call.arguments, where.key),
       },
       context
     );
@@ -204,6 +256,7 @@ const askPerson = async (
 const gate =
   (
     session: SessionId,
+    inEffect: Reference<typeof InEffect>,
     holding: () => Holding | null | undefined,
     harness: () => OpenHarness | undefined
   ) =>
@@ -213,7 +266,7 @@ const gate =
     }
 
     const lookAgain = { sleep: { until: api.now() + LOOK_AGAIN_MS } };
-    const now = modeNow(holding());
+    const now = modeNow(holding(), inEffect);
     const open = harness();
 
     if (now.kind === "waiting" || open === undefined) {
@@ -229,12 +282,6 @@ const gate =
 
     const { standing } = now;
     const asked = await api.memo<Asked>(ASKED, context);
-    const print = fingerprint(call.name, call.arguments);
-
-    if (asked !== undefined && asked.call !== print) {
-      return { block: "The call changed after a person was asked about it." };
-    }
-
     const verdict =
       standing === undefined ? "allow" : verdictOf(standing.mode, call.name);
 
@@ -248,6 +295,20 @@ const gate =
             block: `This session is read only, so ${call.name} did not run. Describe the change and ask the person to change the permission mode.`,
           }
         : undefined;
+    }
+
+    const where = await whereOf(open, holding(), api.conversationId, context);
+
+    if (
+      asked !== undefined &&
+      asked.call !== fingerprint(call.name, call.arguments, where.key)
+    ) {
+      await withdraw(session, asked.request, context);
+
+      return {
+        block:
+          "The call, or where it runs, changed after a person was asked about it. Make the call again.",
+      };
     }
 
     const settled =
@@ -277,7 +338,7 @@ const gate =
       return;
     }
 
-    return await askPerson({ open, asked, call }, api, context);
+    return await askPerson({ open, where, asked, call }, api, context);
   };
 
 export default defineFacet((host) => {
@@ -285,6 +346,7 @@ export default defineFacet((host) => {
     const { session } = self.registry(WorkerRuntime).value;
     const held = self.registry(HeldThings);
     const harness = self.registry(SessionHarness);
+    const inEffect = self.get(InEffect, { session });
 
     self.contribute(HarnessPlugins, [
       defineExtension({
@@ -293,6 +355,7 @@ export default defineFacet((host) => {
           hook(ToolTask, {
             beforeTool: gate(
               session,
+              inEffect,
               () => held.value,
               () => harness.value
             ),

@@ -1,5 +1,6 @@
 import type { Static } from "@earendil-works/pi-roam/v1";
 import {
+  admin,
   editor,
   int,
   method,
@@ -9,6 +10,7 @@ import {
   oneOf,
   Server,
   SessionId,
+  ThingId,
   union,
   viewer,
 } from "@earendil-works/pi-roam/v1";
@@ -34,6 +36,7 @@ export const BudgetKind = budgetsPlugin.thing("budget", {
   version: 1,
   make: { atLeast: editor, for: "people" },
   override: true,
+  placeAtLeast: { people: editor, agents: admin },
   state: { limits: LimitsSchema },
   methods: { setLimits: method(LimitsSchema) },
   ticks: {
@@ -50,6 +53,14 @@ export const BudgetKind = budgetsPlugin.thing("budget", {
     },
   },
   input: LimitsSchema,
+});
+
+export const InEffect = budgetsPlugin.remote("in-effect", {
+  version: 1,
+  params: { session: SessionId },
+  hostAddress: () => Server(),
+  admission: obj({}),
+  state: { thing: union([ThingId, nul()]) },
 });
 
 export const SpendReport = obj({

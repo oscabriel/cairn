@@ -14,9 +14,9 @@ import {
   until,
   Workspace,
 } from "@earendil-works/pi-roam/v1";
-import { callAnswer, within } from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer, person, within } from "@earendil-works/pi-roam/v1/testing";
 
-import { TestPi } from "../../../tools/roam-kit.ts";
+import { context, TestPi } from "../../../tools/roam-kit.ts";
 import { MyDevices, Watching } from "../contract.ts";
 import { PushStore } from "../store.ts";
 
@@ -171,4 +171,30 @@ it("refuses an address that is no push service", async () => {
     }),
     (error) => isChordError(error, "invalid")
   );
+});
+
+it("lets nobody take over someone else's device by its address", async () => {
+  const eve = await person(pi.server, { name: "Eve" }, context);
+  const taken = phone("phone");
+
+  await pi.asOwner(async (ctx) => {
+    await (await ctx.get(MyDevices, {})).add(taken, ctx);
+  });
+
+  const client = await pi.server.client(eve, context);
+
+  await client.root(async (ctx) => {
+    await assert.rejects(
+      (await ctx.get(MyDevices, {})).add(phone("phone"), ctx),
+      (error) => isChordError(error, "invalid")
+    );
+  }, context);
+
+  assert.deepEqual(await endpoints(), [taken.endpoint]);
+
+  await client.root(async (ctx) => {
+    await (await ctx.get(MyDevices, {})).add(taken, ctx);
+  }, context);
+
+  assert.deepEqual(await endpoints(), []);
 });

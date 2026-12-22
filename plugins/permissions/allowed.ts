@@ -21,9 +21,11 @@ const AllowedDoc = defineDoc<AllowedTools>({
 export interface Standing {
   readonly thing: string;
   readonly mode: PermissionMode;
+  readonly since: number;
 }
 
-const underOf = ({ thing, mode }: Standing): string => `${mode}:${thing}`;
+const underOf = ({ thing, mode, since }: Standing): string =>
+  `${mode}:${thing}:${since}`;
 
 export const isAllowed = async (
   durable: OpenHarness["durable"],

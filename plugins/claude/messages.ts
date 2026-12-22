@@ -18,6 +18,8 @@ export const messages = claudePlugin.messages({
     signIn:
       "Run claude auth login on the computer that runs Pi, then check again.",
     noSignInHere: "Claude signs in on the computer that runs Pi, not here.",
+    needsDevice:
+      "Claude runs on the computer that runs Pi. Ask for access to This device first.",
     nothingToRefresh: "Claude's models come with this plugin.",
     plan: "Plan",
     planUnknown: "Unknown",

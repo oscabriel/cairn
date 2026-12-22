@@ -2,6 +2,7 @@ import type { FacetHost, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import {
   arr,
   eq,
+  invalid,
   json,
   method,
   nul,
@@ -15,6 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 
 import { Subscription } from "./contract.ts";
+import { messages } from "./messages.ts";
 import { pushPlugin } from "./plugin.ts";
 import { newVapidKeys } from "./web-push.ts";
 
@@ -25,6 +27,8 @@ export const Device = obj({
   signIn: union([SignInId, nul()]),
   subscription: Subscription,
 });
+
+export const MAX_DEVICES = 20;
 
 const ONLY = "only";
 
@@ -102,10 +106,39 @@ export const servePushStore = (host: FacetHost<PiRoamPrincipal>): void => {
       },
       put: async (device, ctx) =>
         self.tx(async (tx) => {
-          tx.put(devices, {
-            endpoint: device.subscription.endpoint,
-            ...device,
-          });
+          const { person, subscription } = device;
+          const { endpoint } = subscription;
+          const row = await tx.get(devices, { endpoint });
+
+          if (
+            row !== undefined &&
+            row.person !== person &&
+            row.subscription.auth !== subscription.auth
+          ) {
+            throw invalid("args", "push: someone else's device", {
+              message: messages.message("othersDevice"),
+            });
+          }
+
+          if (row?.person !== person) {
+            const mine = query(Devices).where((each) =>
+              eq(each.person, person)
+            );
+
+            let count = 0;
+
+            for await (const _ of tx.rows(devices, mine)) {
+              count += 1;
+            }
+
+            if (count >= MAX_DEVICES) {
+              throw invalid("args", "push: too many devices", {
+                message: messages.message("tooMany"),
+              });
+            }
+          }
+
+          tx.put(devices, { endpoint, ...device });
 
           return null;
         }, ctx),

@@ -8,7 +8,24 @@ import type {
 import type { Criterion, Judge, Verdict } from "./contract.ts";
 import { EVIDENCE_MAX } from "./contract.ts";
 
-const SPAWN = "pi__subagents__tools__spawn";
+const SUBAGENTS = "pi__subagents__tools__";
+
+const SPAWN = `${SUBAGENTS}spawn`;
+
+const JUDGE = "judge-";
+
+const STEERS: ReadonlySet<string> = new Set(
+  ["update", "send", "stop", "answer"].map((verb) => SUBAGENTS + verb)
+);
+
+export const steersJudge = (
+  tool: string,
+  { name, to }: Readonly<Record<string, unknown>>
+): boolean =>
+  STEERS.has(tool) &&
+  [name, to].some(
+    (whom) => typeof whom === "string" && whom.trim().startsWith(JUDGE)
+  );
 
 const ANSWER = {
   type: "object",
@@ -77,7 +94,7 @@ export const judgeByModel = async (
   const answer = await api.executeTool(
     SPAWN,
     {
-      name: `judge-${criterion.id}-${String(api.taskId)}`.slice(0, 60),
+      name: `${JUDGE}${criterion.id}-${String(api.taskId)}`.slice(0, 60),
       task: briefFor(objective, criterion.text, rubric),
       context: "fresh",
       model: { ...model },

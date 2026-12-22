@@ -43,7 +43,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 
 import type { SpendReport } from "./contract.ts";
-import { BudgetKind, BudgetRaise, SessionSpend } from "./contract.ts";
+import { BudgetKind, BudgetRaise, InEffect, SessionSpend } from "./contract.ts";
 import { StopRun } from "./ending.ts";
 import type { Durable, Standing } from "./ledger.ts";
 import {
@@ -53,8 +53,9 @@ import {
   settleAsking,
   spentOf,
   takeAsking,
+  underOf,
 } from "./ledger.ts";
-import type { Limits } from "./line.ts";
+import type { Limits, Spent } from "./line.ts";
 import { isReached, raisedLine } from "./line.ts";
 import { budgetsPlugin } from "./plugin.ts";
 
@@ -67,6 +68,7 @@ const WHY = "This session reached its budget, so its agents stopped.";
 
 type Asked = {
   request: RequestId;
+  under: string;
   proposed: { dollars: number | null; tokens: number | null };
 };
 
@@ -80,24 +82,35 @@ const LineMoved = defineSignal({
 
 const LINE = "line";
 
+interface Session {
+  readonly session: SessionId;
+  readonly inEffect: Reference<typeof InEffect>;
+  readonly holding: () => Holding | null | undefined;
+  readonly harness: () => OpenHarness | undefined;
+}
+
 type BudgetNow =
   | { readonly kind: "none" }
   | { readonly kind: "waiting" }
   | { readonly kind: "unreadable" }
   | { readonly kind: "known"; readonly standing: Standing };
 
-const budgetNow = (held: Holding | null | undefined): BudgetNow => {
-  if (held === null || held === undefined) {
+const budgetNow = ({ holding, inEffect }: Session): BudgetNow => {
+  if (inEffect.state.value.kind !== "live") {
     return { kind: "waiting" };
   }
 
-  const nearest = held.things.get(BudgetKind.name)?.at(-1);
+  const wanted = inEffect.thing.value;
 
-  if (nearest === undefined) {
+  if (wanted === null) {
     return { kind: "none" };
   }
 
-  if (nearest.ref.state.value.kind !== "live") {
+  const nearest = holding()
+    ?.things.get(BudgetKind.name)
+    ?.find(({ thing }) => thing === wanted);
+
+  if (nearest?.ref.state.value.kind !== "live") {
     return { kind: "waiting" };
   }
 
@@ -114,12 +127,6 @@ const budgetNow = (held: Holding | null | undefined): BudgetNow => {
       };
 };
 
-interface Session {
-  readonly session: SessionId;
-  readonly holding: () => Holding | null | undefined;
-  readonly harness: () => OpenHarness | undefined;
-}
-
 const wake = async (
   durable: Durable,
   tasks: ReadonlyArray<TaskId>,
@@ -132,17 +139,15 @@ const wake = async (
   );
 };
 
-const report = async (
-  { session, holding, harness }: Session,
-  context: Context
-): Promise<void> => {
-  const open = harness();
+const report = async (at: Session, context: Context): Promise<void> => {
+  const { session } = at;
+  const open = at.harness();
 
   if (open === undefined || open.closing) {
     return;
   }
 
-  const now = budgetNow(holding());
+  const now = budgetNow(at);
   const spent = spentOf(await open.durable.usage(context));
 
   const standing =
@@ -176,10 +181,22 @@ const withdraw = async (
   } catch {}
 };
 
+const lineAfter = (
+  { under, proposed }: Asked,
+  now: {
+    readonly spent: Spent;
+    readonly line: Limits;
+    readonly standing: Standing;
+  }
+): Limits =>
+  under === underOf(now.standing)
+    ? proposed
+    : raisedLine(now.spent, now.line, now.standing.limits);
+
 const gate =
   (at: Session) =>
   async (call: ToolHookCall, api: HookApi, context: Context) => {
-    const now = budgetNow(at.holding());
+    const now = budgetNow(at);
     const open = at.harness();
 
     if (now.kind === "none") {
@@ -233,7 +250,9 @@ const gate =
 
       if (settled?.kind === "value") {
         const allowed = settled.value.status === "resolved";
-        await settle(allowed ? asked.proposed : undefined);
+        await settle(
+          allowed ? lineAfter(asked, { spent, line, standing }) : undefined
+        );
 
         return allowed ? undefined : { block: STOPPED };
       }
@@ -273,7 +292,11 @@ const gate =
     if (asked === undefined) {
       await api.memo<Asked>(
         ASKED,
-        { request: receipt.request, proposed: { ...proposed } },
+        {
+          request: receipt.request,
+          under: underOf(standing),
+          proposed: { ...proposed },
+        },
         context
       );
     }
@@ -291,7 +314,7 @@ const afterTools =
   ) => {
     await report(at, context);
 
-    const now = budgetNow(at.holding());
+    const now = budgetNow(at);
     const open = at.harness();
 
     if (now.kind !== "known" || open === undefined) {
@@ -332,8 +355,11 @@ export default defineFacet((host) => {
     const held = self.registry(HeldThings);
     const harness = self.registry(SessionHarness);
 
+    const { session } = self.registry(WorkerRuntime).value;
+
     const at: Session = {
-      session: self.registry(WorkerRuntime).value.session,
+      session,
+      inEffect: self.get(InEffect, { session }),
       holding: () => held.value,
       harness: () => harness.value,
     };

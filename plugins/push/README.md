@@ -9,7 +9,7 @@ Tells your phone or browser when a session needs your answer, has finished or ha
 
 ## Who is told
 
-Everyone who can write to the session and turned this on, except people who have the session in front of them at that moment. A device stops getting notifications when its sign-in ends, when its owner turns it off, or when its push service says it is gone. A run that you stop yourself, and a subagent's own run, tell nobody.
+Everyone who can write to the session and turned this on, except people who have the session in front of them at that moment. A device stops getting notifications when its sign-in ends, when its owner turns it off, or when its push service says it is gone. If a proxy in front of Pi signs you in, Pi cannot see that sign-in end, so turn the switch off on a device you give away. A person can have 20 devices. A run that you stop yourself, and a subagent's own run, tell nobody.
 
 ## What leaves this machine
 

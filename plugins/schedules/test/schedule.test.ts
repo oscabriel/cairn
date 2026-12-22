@@ -15,11 +15,18 @@ import {
   Workspace,
 } from "@earendil-works/pi-roam/v1";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { callAnswer, within } from "@earendil-works/pi-roam/v1/testing";
+import type { PagePerson } from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer, person, within } from "@earendil-works/pi-roam/v1/testing";
 
-import { answersIn, TestPi, toolResultsIn } from "../../../tools/roam-kit.ts";
+import {
+  answersIn,
+  context,
+  TestPi,
+  toolResultsIn,
+} from "../../../tools/roam-kit.ts";
 import type { Plan } from "../contract.ts";
 import { ScheduleKind } from "../contract.ts";
+import { ScheduleStore } from "../store.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -88,6 +95,22 @@ const standingWhen = async (
     );
   });
 
+const sessionsIn = async (
+  workspace: WorkspaceId
+): Promise<ReadonlyArray<string>> =>
+  await pi.asOwner(async (ctx) => {
+    const { children } = await ctx.get(Workspace, { workspace });
+    assert.ok(children !== undefined);
+
+    const { rows } = await until(
+      children,
+      (now) => now.rows.some(({ name }) => name === "Morning check"),
+      within("the new session", ctx)
+    );
+
+    return rows.map(({ name }) => name);
+  });
+
 it("messages its session once when the time comes", async () => {
   const session = await pi.session(await pi.scripted(["Checked.", "Twice."]));
 
@@ -134,20 +157,7 @@ it("starts a new session each time in a project", async () => {
   await runNow(pi.home, schedule);
   await standingWhen(pi.home, schedule, "sent");
 
-  const names = await pi.asOwner(async (ctx) => {
-    const { children } = await ctx.get(Workspace, { workspace: pi.home });
-    assert.ok(children !== undefined);
-
-    const rows = await until(
-      children,
-      (now) => now.rows.length > 0,
-      within("the new session", ctx)
-    );
-
-    return rows.rows.map(({ name }) => name);
-  });
-
-  assert.deepEqual(names, ["Morning check"]);
+  assert.deepEqual(await sessionsIn(pi.home), ["Morning check"]);
 });
 
 it("refuses a time that has passed", async () => {
@@ -172,4 +182,112 @@ it("lets an agent make a schedule and read it back", async () => {
   const results = toolResultsIn(await pi.ask(session, "go")).join("");
   assert.match(results, /Tidy up/u);
   assert.match(results, /"enabled":true/u);
+});
+
+const saved = async (
+  who: PagePerson,
+  workspace: WorkspaceId,
+  thing: ThingId
+): Promise<void> => {
+  const client = await pi.server.client(who, context);
+
+  await client.root(async (ctx) => {
+    const edit = withTicks(
+      await ctx.get(ScheduleKind.contract, { workspace, thing }),
+      "edit"
+    );
+
+    assert.ok(edit);
+    await edit.setPlan(
+      { prompt: "Changed", timing: { kind: "every", minutes: 60 } },
+      ctx
+    );
+  }, context);
+};
+
+it("runs as whoever saved it last, and not once they may no longer change it", async () => {
+  await pi.scripted(["Checked."]);
+
+  const eve = await person(
+    pi.server,
+    { name: "Eve", in: [pi.home], role: "editor" },
+    context
+  );
+
+  const schedule = await scheduleIn(pi.home, {
+    prompt: "Check the builds",
+    timing: { kind: "every", minutes: 60 },
+  });
+
+  await saved(eve, pi.home, schedule);
+
+  await pi.asOwner(async (ctx) => {
+    const home = await ctx.get(Workspace, { workspace: pi.home });
+    assert.ok(home.setRole);
+
+    await home.setRole(
+      { party: { kind: "person", person: eve.person }, role: "viewer" },
+      ctx
+    );
+  });
+
+  await runNow(pi.home, schedule);
+  const { last } = await standingWhen(pi.home, schedule, "failed");
+  assert.match(last?.why ?? "", /no longer change it/u);
+});
+
+it("stays where it is when saved from a place below", async () => {
+  const session = await pi.session(await pi.scripted(["Checked."]));
+
+  const schedule = await scheduleIn(pi.home, {
+    prompt: "Check the builds",
+    timing: { kind: "every", minutes: 60 },
+  });
+
+  await saved(pi.owner, session, schedule);
+
+  await runNow(pi.home, schedule);
+  await standingWhen(pi.home, schedule, "sent");
+  assert.deepEqual((await sessionsIn(pi.home)).toSorted(), [
+    "Errands",
+    "Morning check",
+  ]);
+});
+
+it("drops a claimed run once it is turned off, and says when one was missed", async () => {
+  const schedule = "s1" as ThingId;
+  const minute = 60_000;
+  const start = (epochNow() + 1_000_000_000) as EpochMs;
+  const later = (ms: number): EpochMs => (start + ms) as EpochMs;
+
+  await pi.asServer(async (ctx) => {
+    const store = await ctx.get(ScheduleStore, {});
+
+    const make = async (): Promise<void> => {
+      await store.make(
+        {
+          schedule,
+          place: pi.home,
+          maker: { kind: "server" },
+          plan: { prompt: "x", timing: { kind: "once", at: later(minute) } },
+          now: start,
+        },
+        ctx
+      );
+    };
+
+    await make();
+    assert.equal((await store.take({ now: later(minute) }, ctx)).length, 1);
+    await store.setEnabled(
+      { schedule, enabled: false, now: later(minute) },
+      ctx
+    );
+    assert.deepEqual(await store.take({ now: later(minute + 1) }, ctx), []);
+
+    await make();
+    assert.equal((await store.take({ now: later(minute) }, ctx)).length, 1);
+    assert.deepEqual(await store.take({ now: later(20 * minute) }, ctx), []);
+    const page = await store.rows.one.page({ schedule }, 1, ctx);
+    assert.equal(page.items[0]?.standing.last?.how, "missed");
+  });
 });

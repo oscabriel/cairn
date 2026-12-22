@@ -97,6 +97,10 @@ export const serveGoalStore = (host: FacetHost<PiRoamPrincipal>): void => {
             throw invalid("args", "goals: that goal is no longer this one");
           }
 
+          if (goal.paused && by === "judge") {
+            throw invalid("args", "goals: the person paused this goal");
+          }
+
           if ((found.judge.kind === "user") !== (by === "user")) {
             throw invalid("args", "goals: someone else decides that");
           }

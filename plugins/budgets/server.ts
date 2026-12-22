@@ -24,6 +24,7 @@ import {
   LimitsSchema,
   SessionSpend,
 } from "./contract.ts";
+import { serveInEffect } from "./in-effect.ts";
 import { budgetsPlugin } from "./plugin.ts";
 import { serveSpendStore, SpendStore } from "./spend-store.ts";
 
@@ -59,6 +60,7 @@ const admitToSpend = (
 };
 
 export default defineFacet((host, self) => {
+  serveInEffect(host);
   serveRequestTypes(self, [BudgetRaise]);
   serveSpendStore(host);
 

@@ -12,6 +12,7 @@ import {
   eq,
   gt,
   int,
+  invalid,
   json,
   lte,
   method,
@@ -26,6 +27,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 
 import { LastRun, Plan, Standing } from "./contract.ts";
+import { messages } from "./messages.ts";
 import { schedulesPlugin } from "./plugin.ts";
 import { firstAfter, isMissed, nextAfter } from "./timing.ts";
 
@@ -60,7 +62,13 @@ export const ScheduleStore = schedulesPlugin.local("store", {
       })
     ),
     setPlan: method(
-      obj({ schedule: ThingId, place: WorkspaceId, plan: Plan, now: EpochMs })
+      obj({
+        schedule: ThingId,
+        place: union([WorkspaceId, nul()]),
+        maker: Caller,
+        plan: Plan,
+        now: EpochMs,
+      })
     ),
     setEnabled: method(
       obj({ schedule: ThingId, enabled: bool(), now: EpochMs })
@@ -133,7 +141,7 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
 
           return null;
         }, ctx),
-      setPlan: async ({ schedule, place, plan, now }, ctx) =>
+      setPlan: async ({ schedule, place, maker, plan, now }, ctx) =>
         self.tx(async (tx) => {
           const row = await tx.get(rows, { schedule });
 
@@ -149,7 +157,8 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
             { schedule },
             {
               plan,
-              place,
+              maker,
+              place: place ?? row.place,
               ...(kept || !row.enabled
                 ? {}
                 : { due: at(firstAfter(plan.timing, now)) }),
@@ -179,9 +188,17 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
         self.tx(async (tx) => {
           const row = await tx.get(rows, { schedule });
 
-          if (row !== undefined && row.firing === NONE) {
-            tx.update(rows, { schedule }, { firing: now, manual: true });
+          if (row === undefined) {
+            return null;
           }
+
+          if (row.firing !== NONE) {
+            throw invalid("args", "schedules: already running", {
+              message: messages.message("running"),
+            });
+          }
+
+          tx.update(rows, { schedule }, { firing: now, manual: true });
 
           return null;
         }, ctx),
@@ -205,7 +222,24 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
           for await (const row of tx.rows(rows, due)) {
             const { schedule, place, maker, plan } = row;
 
-            if (row.firing !== NONE) {
+            const isStale =
+              row.firing !== NONE &&
+              !row.manual &&
+              (!row.enabled || isMissed(plan.timing, row.firing, now));
+
+            if (isStale) {
+              tx.update(
+                rows,
+                { schedule },
+                {
+                  firing: at(NONE),
+                  session: null,
+                  ...(row.enabled
+                    ? { last: { at: row.firing, how: "missed", why: "" } }
+                    : {}),
+                }
+              );
+            } else if (row.firing !== NONE) {
               firings.push({
                 schedule,
                 place,

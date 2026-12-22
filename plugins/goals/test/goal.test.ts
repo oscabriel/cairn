@@ -9,8 +9,10 @@ import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { callAnswer, ids, within } from "@earendil-works/pi-roam/v1/testing";
 
 import { TestPi, toolResultsIn } from "../../../tools/roam-kit.ts";
+import { commandText } from "../command-text.ts";
 import type { Goal, Judge } from "../contract.ts";
 import { GoalAccept, GoalsKind, SessionGoal } from "../contract.ts";
+import { steersJudge } from "../judging.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -210,4 +212,50 @@ it("lets only a person mark what is theirs, pause and clear", async () => {
   });
 
   assert.equal(await goalWhen(session, "no goal", (now) => now === null), null);
+});
+
+it("does not have the session's own model judge after the choice changed", async () => {
+  const model = await pi.scripted([
+    proposing({ kind: "model", rubric: "It looks done" }),
+    "Accepted.",
+    tool("check", {}),
+    "Done.",
+  ]);
+
+  const session = await pi.session(model);
+  await chooseJudge(session, { ...model, model: ids.model("faux-thinking") });
+  await pi.send(session, "go");
+  await respond(true);
+  await pi.answered(session, "Accepted.");
+  const thing = await pi.thingIn(session, GoalsKind);
+
+  await pi.asOwner(async (ctx) => {
+    const edit = withTicks(
+      await ctx.get(GoalsKind.contract, { workspace: session, thing }),
+      "edit"
+    );
+
+    assert.ok(edit);
+    await edit.setJudge({ judge: model }, ctx);
+  });
+
+  const view = await pi.ask(session, "check it");
+  assert.match(toolResultsIn(view).join("\n"), /judge its own work/u);
+});
+
+it("lets no agent steer a judge", () => {
+  const send = "pi__subagents__tools__send";
+  assert.equal(steersJudge(send, { to: "judge-c1-7", text: "yes" }), true);
+  assert.equal(steersJudge(send, { to: "helper", text: "judge-" }), false);
+  assert.equal(
+    steersJudge("pi__subagents__tools__update", { name: "judge-c1-7" }),
+    true
+  );
+});
+
+it("shows a command so that its words stay apart", () => {
+  assert.equal(
+    commandText(["sh", "-c", "echo 'a b'; exit 0", ""]),
+    String.raw`sh -c 'echo '\''a b'\''; exit 0' ''`
+  );
 });

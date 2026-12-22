@@ -1,6 +1,15 @@
 import type { Static } from "@earendil-works/pi-roam/v1";
-import { defineFacet, epochNow, invalid } from "@earendil-works/pi-roam/v1";
-import { callerOf, thingServer } from "@earendil-works/pi-roam/v1/server";
+import {
+  callerKeyOf,
+  defineFacet,
+  epochNow,
+  invalid,
+} from "@earendil-works/pi-roam/v1";
+import {
+  callerOf,
+  Things,
+  thingServer,
+} from "@earendil-works/pi-roam/v1/server";
 
 import type { Plan, Standing } from "./contract.ts";
 import { ScheduleKind } from "./contract.ts";
@@ -49,7 +58,12 @@ export default defineFacet((host) => {
   serveRunner(host);
 
   thingServer(host, ScheduleKind, {
-    implement: ({ thing: schedule, workspace: place, self: object }) => {
+    implement: ({
+      thing: schedule,
+      workspace: place,
+      caller,
+      self: object,
+    }) => {
       const store = object.get(ScheduleStore, {});
 
       const found = object.liveQuery(
@@ -66,8 +80,25 @@ export default defineFacet((host) => {
         setPlan: async (plan, ctx) => {
           check(plan);
 
+          const answer = await (
+            await ctx.get(Things, {})
+          ).answerOf(
+            {
+              workspace: place,
+              thing: schedule,
+              callerKey: callerKeyOf(caller),
+            },
+            ctx
+          );
+
           return await store.setPlan(
-            { schedule, place, plan, now: epochNow() },
+            {
+              schedule,
+              place: answer?.depth === 0 ? place : null,
+              maker: caller,
+              plan,
+              now: epochNow(),
+            },
             ctx
           );
         },

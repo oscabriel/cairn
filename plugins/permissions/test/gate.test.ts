@@ -4,16 +4,19 @@ import path from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import type { RequestId, SessionId } from "@earendil-works/pi-roam/v1";
+import type {
+  RequestId,
+  SessionId,
+  WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
 import {
-  idOf,
+  isChordError,
   Request,
-  ThingsList,
-  until,
   withTicks,
+  Workspace,
 } from "@earendil-works/pi-roam/v1";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { callAnswer, within } from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer } from "@earendil-works/pi-roam/v1/testing";
 
 import { TestPi, toolResultsIn } from "../../../tools/roam-kit.ts";
 import { PermissionsKind, ToolApproval } from "../contract.ts";
@@ -35,6 +38,25 @@ const made = (name: string): boolean => existsSync(path.join(pi.folder, name));
 
 const bash = (command: string): string => callAnswer("bash", { command });
 
+const permissionsIn = async (
+  workspace: WorkspaceId,
+  mode: PermissionMode
+): Promise<void> => {
+  await pi.asServer(async (ctx) => {
+    await makeThing(
+      await ctx.get(Things, {}),
+      PermissionsKind,
+      {
+        workspace,
+        name: "Permissions",
+        input: { mode },
+        by: { kind: "person", person: pi.owner.person },
+      },
+      ctx
+    );
+  });
+};
+
 const sessionWith = async (
   mode: PermissionMode | undefined,
   script: ReadonlyArray<string>
@@ -42,47 +64,21 @@ const sessionWith = async (
   const session = await pi.session(await pi.scripted(script));
 
   if (mode !== undefined) {
-    await pi.asServer(async (ctx) => {
-      await makeThing(
-        await ctx.get(Things, {}),
-        PermissionsKind,
-        {
-          workspace: session,
-          name: "Permissions",
-          input: { mode },
-          by: { kind: "person", person: pi.owner.person },
-        },
-        ctx
-      );
-    });
+    await permissionsIn(session, mode);
   }
 
   return session;
 };
 
 const setMode = async (
-  session: SessionId,
+  workspace: WorkspaceId,
   to: PermissionMode
 ): Promise<void> => {
+  const thing = await pi.thingIn(workspace, PermissionsKind);
+
   await pi.asOwner(async (ctx) => {
-    const { list } = await ctx.get(ThingsList, {
-      workspace: session,
-      kind: PermissionsKind.name,
-      from: "",
-    });
-
-    const { rows } = await until(
-      list,
-      (now) => now.rows.some((row) => row.from === null),
-      within("the session's mode", ctx)
-    );
-
-    const row = rows.find((each) => each.from === null);
-    const thing = row === undefined ? undefined : idOf(PermissionsKind, row);
-    assert.ok(thing !== undefined);
-
     const edit = withTicks(
-      await ctx.get(PermissionsKind.contract, { workspace: session, thing }),
+      await ctx.get(PermissionsKind.contract, { workspace, thing }),
       "edit"
     );
 
@@ -266,5 +262,77 @@ it("asks about a subagent's command", async () => {
 
   await answer(request, true);
   await pi.answered(session);
+  assert.ok(made("a.txt"));
+});
+
+it("blocks a waiting command when its session moves to another folder", async () => {
+  const session = await sessionWith("supervised", [
+    bash("touch a.txt"),
+    "Done.",
+  ]);
+
+  await pi.send(session, "go");
+  const request = await pi.asked(ToolApproval.name);
+  await pi.moveTo(session, "elsewhere");
+  await answer(request, true).catch(() => {});
+  const view = await pi.answered(session);
+
+  assert.equal(made("a.txt") || made("elsewhere/a.txt"), false);
+  assert.match(toolResultsIn(view).join("\n"), /where it runs, changed/u);
+  assert.equal(await pi.waiting(), 0);
+});
+
+it("does not bring back what was allowed before the mode changed and returned", async () => {
+  const session = await sessionWith("supervised", [
+    bash("touch a.txt"),
+    "Done.",
+    bash("touch b.txt"),
+    "Again.",
+  ]);
+
+  await pi.send(session, "go");
+  await answer(await pi.asked(ToolApproval.name), true, true);
+  await pi.answered(session);
+  await setMode(session, "read-only");
+  await setMode(session, "supervised");
+
+  await pi.send(session, "more");
+  const request = await pi.asked(ToolApproval.name);
+  assert.equal(made("b.txt"), false);
+  await answer(request, true);
+  await pi.answered(session, "Again.");
+});
+
+it("keeps a session's own agents from removing its permissions", async () => {
+  const session = await sessionWith("supervised", ["Done."]);
+  await pi.ask(session, "go");
+  const thing = await pi.thingIn(session, PermissionsKind);
+
+  await pi.asAgents(session, async (ctx) => {
+    const here = await ctx.get(Workspace, { workspace: session });
+    assert.ok(here.removeThing);
+
+    await assert.rejects(here.removeThing({ thing }, ctx), (error) =>
+      isChordError(error, "forbidden")
+    );
+  });
+});
+
+it("asks nobody where a person disabled permissions", async () => {
+  const session = await sessionWith(undefined, [bash("touch a.txt"), "Done."]);
+  const above = await pi.asServer(
+    async (ctx) => await (await ctx.get(Things, {})).pi({}, ctx)
+  );
+
+  await setMode(above, "supervised");
+  const thing = await pi.thingIn(above, PermissionsKind);
+
+  await pi.asOwner(async (ctx) => {
+    const home = await ctx.get(Workspace, { workspace: pi.home });
+    assert.ok(home.hideThing);
+    await home.hideThing({ thing, shown: false }, ctx);
+  });
+
+  await pi.ask(session, "go");
   assert.ok(made("a.txt"));
 });

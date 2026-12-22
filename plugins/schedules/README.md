@@ -7,6 +7,6 @@ A time on chosen days keeps to the time zone it was made in, across clock change
 - A time on chosen days, or a single time, runs late if Pi is back within ten minutes. After that it is recorded as missed.
 - An interval sends one run for all the ones that passed.
 
-An interval skips a run while its session is still working. A run goes out with the access of whoever made the schedule, so it fails once they lose access to the place, and says so. **Run now** sends one right away and leaves the times alone.
+An interval skips a run while its session is still working. A run goes out with the access of whoever saved the schedule last, so it fails once they may no longer change it or start a session there, and says so. Turning a schedule off also drops a run that has not gone out yet. **Run now** sends one right away and leaves the times alone.
 
 Agents can make, read and change schedules with the tools under `cairn__schedules__schedule`. Making or changing one counts as a command to the permissions plugin.

@@ -87,9 +87,7 @@ export default defineFacet((host, self) => {
 
               const folder = await folderOf(api.conversationId, context);
 
-              return folder === undefined
-                ? undefined
-                : { payload: placeAnswer(folder) };
+              return { payload: placeAnswer(folder ?? null) };
             },
             onRunEnd: (end, api) => {
               const session = sessions.get(api.conversationId);

@@ -121,6 +121,12 @@ export class Claude extends Context.Service<
         });
       });
 
+      const forgetPlace = (sessionId: string) =>
+        Ref.update(
+          places,
+          (all) => new Map([...all].filter(([key]) => key !== sessionId))
+        );
+
       const conversations = yield* RcMap.make({
         lookup: (sessionId: string) =>
           openConversation({
@@ -265,7 +271,12 @@ export class Claude extends Context.Service<
             yield* Option.match(readPlace(answered), {
               onNone: () => Effect.void,
               onSome: ({ cwd }) =>
-                noteConversation(sessionId, { cwd, threadId: Option.none() }),
+                cwd === null
+                  ? forgetPlace(sessionId)
+                  : noteConversation(sessionId, {
+                      cwd,
+                      threadId: Option.none(),
+                    }),
             });
           }
 

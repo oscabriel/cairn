@@ -34,13 +34,11 @@ import {
 import { pushPlugin } from "./plugin.ts";
 import { deliver } from "./sender.ts";
 import { isKeptSignIn } from "./sign-in.ts";
-import { PushStore, servePushStore } from "./store.ts";
+import { MAX_DEVICES, PushStore, servePushStore } from "./store.ts";
 import { isPushService, isSubscription } from "./web-push.ts";
 import { WORKER_SCRIPT } from "./worker-script.ts";
 
 const FRESH_MS = 10 * 60 * 1000;
-
-const MAX_DEVICES = 20;
 
 const REMEMBERED = 1000;
 

@@ -145,16 +145,18 @@ export default defineFacet((host) => {
       }
     };
 
+    const keepLooking = async (): Promise<undefined> => {
+      lookUntil = epochNow() + LOOK_FOR_MS;
+
+      return undefined;
+    };
+
     self.contribute(HarnessPlugins, [
       defineExtension({
         name: pushPlugin.id("notices"),
         hooks: [
-          hook(ToolTask, {
-            beforeTool: async () => {
-              lookUntil = epochNow() + LOOK_FOR_MS;
-            },
-          }),
-          hook(GenerationTask, { onRunEnd }),
+          hook(ToolTask, { beforeTool: keepLooking }),
+          hook(GenerationTask, { afterResponse: keepLooking, onRunEnd }),
         ],
       }),
     ]);

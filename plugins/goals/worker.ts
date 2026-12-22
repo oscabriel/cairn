@@ -52,7 +52,7 @@ import {
   Proposal,
   SessionGoal,
 } from "./contract.ts";
-import { judgeByCommand, judgeByModel } from "./judging.ts";
+import { judgeByCommand, judgeByModel, steersJudge } from "./judging.ts";
 import { goalsPlugin } from "./plugin.ts";
 import { goalText, problemWith } from "./proposal.ts";
 
@@ -82,6 +82,12 @@ const goalWork = async (session: SessionId, ctx: Ctx<PiRoamPrincipal>) => {
 const askFirst =
   (at: Working) =>
   async (call: ToolHookCall, api: HookApi, context: Context) => {
+    if (steersJudge(call.name, call.arguments)) {
+      return {
+        block: "A judge decides on its own. Wait for its verdict.",
+      };
+    }
+
     if (call.name !== PROPOSE_TOOL) {
       return;
     }
@@ -211,8 +217,12 @@ const judged = async (
           );
     }
 
-    return criterion.judge.kind === "user" || model === null
-      ? "No judge model is chosen under Goals."
+    if (criterion.judge.kind === "user" || model === null) {
+      return "No judge model is chosen under Goals.";
+    }
+
+    return (await api.agent(context)).model?.modelId === model.model
+      ? "The judge model is the model you run on, so it would judge its own work."
       : await judgeByModel(
           {
             api,
@@ -270,6 +280,12 @@ const check = (at: Working) =>
       const checked = [];
 
       for (const criterion of chosen) {
+        const now = at.goal();
+
+        if (now?.id !== goal.id || now.paused) {
+          break;
+        }
+
         checked.push(await judged(at, goal, criterion, api, context));
       }
 

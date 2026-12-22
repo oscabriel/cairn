@@ -40,7 +40,7 @@ const LedgerDoc = defineDoc<Ledger>({
   checkpointWhen: () => true,
 });
 
-const underOf = ({ thing, limits }: Standing): string =>
+export const underOf = ({ thing, limits }: Standing): string =>
   `${thing}:${limits.dollars}:${limits.tokens}`;
 
 export const spentOf = (usage: UsageState): Spent => {

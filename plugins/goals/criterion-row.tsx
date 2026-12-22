@@ -2,6 +2,7 @@ import { Chip, CodeSnippet, Stack, Text } from "@earendil-works/elanor-react";
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { ReactNode } from "react";
 
+import { commandText } from "./command-text.ts";
 import type { Judge } from "./contract.ts";
 import { messages } from "./messages.ts";
 
@@ -35,7 +36,7 @@ export const CriterionRow = ({
         {judge.kind === "command" ? `. ${t("seconds", judge.seconds)}` : null}
       </Text>
       {judge.kind === "command" ? (
-        <CodeSnippet>{judge.argv.join(" ")}</CodeSnippet>
+        <CodeSnippet>{commandText(judge.argv)}</CodeSnippet>
       ) : null}
       {judge.kind === "model" ? <Text>{judge.rubric}</Text> : null}
       {children}

@@ -1,6 +1,13 @@
 import type { Static } from "@earendil-works/pi-roam/v1";
 import {
+  admin,
   bool,
+  EpochMs,
+  nul,
+  Server,
+  SessionId,
+  ThingId,
+  union,
   editor,
   int,
   method,
@@ -22,12 +29,13 @@ export const PermissionsKind = permissionsPlugin.thing("permissions", {
   version: 1,
   make: { atLeast: editor, for: "people" },
   override: true,
-  state: { mode: Mode },
+  placeAtLeast: { people: editor, agents: admin },
+  state: { mode: Mode, since: EpochMs },
   methods: { setMode: method(obj({ to: Mode })) },
   ticks: {
     read: {
       label: messages.message("tickRead"),
-      gives: ["mode"],
+      gives: ["mode", "since"],
       atLeast: viewer,
     },
     edit: {
@@ -39,6 +47,16 @@ export const PermissionsKind = permissionsPlugin.thing("permissions", {
   },
   input: obj({ mode: Mode }),
   seed: { name: "Permissions", input: { mode: DEFAULT_MODE } },
+});
+
+export const ModeSince = obj({ mode: Mode, since: EpochMs });
+
+export const InEffect = permissionsPlugin.remote("in-effect", {
+  version: 1,
+  params: { session: SessionId },
+  hostAddress: () => Server(),
+  admission: obj({}),
+  state: { thing: union([ThingId, nul()]) },
 });
 
 export const SHOWN_MAX = 20_000;

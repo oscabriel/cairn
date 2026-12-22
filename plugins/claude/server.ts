@@ -2,16 +2,28 @@ import type { Api, Model } from "@earendil-works/pi-roam/v1";
 import {
   constant,
   defineFacet,
+  forbidden,
   invalid,
   method,
   obj,
 } from "@earendil-works/pi-roam/v1";
+import { ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import type { ModelsRefreshedAt } from "@earendil-works/pi-roam/v1/providers";
 import {
   DEFAULT_PROMPT_CACHE,
   PromptCache,
 } from "@earendil-works/pi-roam/v1/providers";
-import { loadProvider, thingServer } from "@earendil-works/pi-roam/v1/server";
+import {
+  callerOf,
+  loadProvider,
+  OneThing,
+  Things,
+  thingServer,
+} from "@earendil-works/pi-roam/v1/server";
+import {
+  machineAnswer,
+  machineAvailable,
+} from "@earendil-works/pi-roam/v1/server/environments";
 import {
   ModelDefinitions,
   modelDefinition,
@@ -95,6 +107,28 @@ export default defineFacet((host, self) => {
 
   thingServer(host, ClaudeProviderKind, {
     values: [PromptCacheValue],
+    making: async ({ workspace, by }, ctx) => {
+      const caller = callerOf(by);
+      const device = (await ctx.get(OneThing, { kind: ThisDevice.name })).thing
+        .value;
+
+      const answer =
+        device === ""
+          ? undefined
+          : await machineAnswer(
+              await ctx.get(Things, {}),
+              workspace,
+              device,
+              caller,
+              ctx
+            );
+
+      if (!machineAvailable(caller, answer)) {
+        throw forbidden("cairn.claude: no access to This device", {
+          message: messages.message("needsDevice"),
+        });
+      }
+    },
     implement: ({ thing, self: object }) => {
       const promptCache = PromptCacheValue.at(object, thing);
       const machine = object.get(Account, {});

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 
-import { BACKGROUND_CONTEXT } from "@earendil-works/pi-roam/v1";
+import {
+  BACKGROUND_CONTEXT,
+  constant,
+  epochNow,
+} from "@earendil-works/pi-roam/v1";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import {
   pageStandIns,
@@ -41,6 +45,7 @@ it("changes the mode from inside a menu that closes on any click", async () => {
       },
       serve: [
         standIn(PermissionsKind, ({ self }) => ({
+          since: () => constant(epochNow()),
           mode: () => mode.watch(self),
           setMode: async ({ to }) => {
             mode.set(to);

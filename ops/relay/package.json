@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "convex": "1.47.0",
-    "supergateway": "4.2.0"
+    "convex": "1.52.0",
+    "supergateway": "4.5.0"
   }
 }

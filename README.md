@@ -1,45 +1,53 @@
 # Cairn
 
-One person's agent harness control plane, in the spirit of t3code and built on pi-durable: a brain at home. Hand work to agents from any device, walk away, and come back to the results.
+One person's agent harness, built on [Pi Roam](https://earendil.com/posts/pi-roam/). Roam runs the server, the sessions and the page. Cairn is a set of six plugins for it, plus how this machine runs them.
 
-## Where it stands
+This branch replaces the Cairn on `main`, which had its own server, web app and CLI. It shares no data with it: threads there stay there, and both can run at once.
 
-The brain runs on the Beelink as a user unit and serves the web app at `code.gneiss.run`. Each device pairs with the brain once and holds its own token. Threads, subagents, workflows and approvals are durable: the domain's events are in `domain.sqlite`, and pi-durable's conversations are in `brain.sqlite`.
+## What Cairn adds
 
-## What is where
+| Plugin | What it does |
+| --- | --- |
+| [`plugins/claude`](plugins/claude/README.md) | Claude models through the `claude` program and the plan it is signed in to |
+| [`plugins/permissions`](plugins/permissions/README.md) | Four modes for what agents do alone and what waits for your yes |
+| [`plugins/budgets`](plugins/budgets/README.md) | Dollar and token limits per session, with a question at the limit |
+| [`plugins/goals`](plugins/goals/README.md) | A goal you accept, with criteria the agent cannot call met |
+| [`plugins/schedules`](plugins/schedules/README.md) | Prompts sent at a time, at an interval or once |
+| [`plugins/push`](plugins/push/README.md) | Notifications on your phone when a session needs you or ends |
 
-- `apps/server`: the brain. It serves the API, the transcript streams and the built web app.
-- `apps/web`: the web app, built on `effect/ui`.
-- `apps/cli`: the `cairn` CLI, which starts a brain, pairs devices, connects providers, links Executor, lists, shows and messages threads, and lists, shows and stops workflow runs.
-- `packages/domain`: the aggregates, views, sagas and policies, with `packages/domain-sqlite` storing them. Its `wire/` folder holds the wire schemas: what the brain and its clients send each other.
-- `packages/harness`: pi-durable, the providers, the tools, the credential vault and the Executor client.
-- `packages/bridge`: the provider built on the Agent SDK.
-- `packages/terminal` holds the terminal frames and Ghostty engine shared by the brain and web app.
-- `packaging/`: how anyone runs a brain of their own.
-- `ops/`: how this brain runs on the Beelink.
-
-## Where to read
-
-- `AGENTS.md`: how the repository works and the rules every change follows.
-- `GLOSSARY.md`: Cairn's words.
-- `docs/coding-standards.md`: the standard.
-- `docs/golden/thread-states.md`: every state a thread can be in and the word the UI shows for it.
-- `ops/executor/NOTES.md`: running and upgrading Executor.
-- `packaging/README.md`: running a brain of your own.
+Everything else is Roam's: sessions and subagents, projects, files, diffs, terminals, search, attachments, secrets, sharing, other model providers, MCP servers and other computers over SSH.
 
 ## Running it
 
-Node 26.11 or later and pnpm (the version in `package.json`).
+Node 26.15.1 or later, pnpm (the version in `package.json`) and `jq`.
 
 ```sh
 pnpm install
-pnpm check   # the gate: format, lint, typecheck and test; one line when it passes
-pnpm dev     # a dev brain and the web client on ephemeral loopback ports, never the deployed 3774
-pnpm ship    # this checkout onto the live brain, committed or not; rolls back if it does not come up
+pnpm roam            # starts the server on 127.0.0.1:8799 and prints a sign-in link
+pnpm roam status     # or stop, restart, plugin list; --help has the rest
+pnpm check           # the gate: format, lint, types, plugin check and tests
 ```
 
-Pair only devices you trust with the brain’s host account. A paired device can start agents, open a shell as the brain’s user and pair other devices.
+`pnpm roam` runs `pi-roam` on a Pi named `cairn`, whose settings are in `~/.config/pi/server/cairn/`. It writes `pi.json` (this checkout's `plugins/` and the port) and `mcp.json` (Executor) only when they are missing, so change them there. `CAIRN_PORT` picks another port for the first run, and `CAIRN_PI` another name. After an edit to a plugin, `pnpm roam apply` loads it into the running server.
 
-A new device needs a pairing code. On the brain's own machine, `node apps/cli/src/main.ts pair --uri` prints the first one; after that, a paired device issues them from Settings.
+Then, in the page:
 
-Steps only the user can do (logins, consent) are wizard scripts under `ops/wizards/`. `ops/wizards/executor-link.sh` gives the brain its Executor grant.
+1. Add Claude under Settings, Model providers. It needs `claude auth login` on this computer.
+2. Sign in to Executor under MCP servers, if you use it.
+3. Turn on Notifications in Your settings, on each device.
+
+A phone needs an HTTPS address, for notifications and to reach the server at all. Put the server behind a proxy with a certificate and add its host name under Public address in Settings, or Roam refuses the request.
+
+## What to know first
+
+- A new Pi starts at Full access. Change the mode under Permissions before you give agents work you would not run yourself.
+- Permission modes are a check on agents, not a sandbox.
+- Roam has its own Anthropic provider, which signs in to a Claude plan directly. Cairn's rule is to reach a plan only through the `claude` program. A Pi's own settings cannot forbid a provider. Only the computer's policy in `/etc/pi/pi.json` can, so on this branch the rule is a habit and not a lock.
+
+## Where to read
+
+- `AGENTS.md`: the rules every change follows.
+- `GLOSSARY.md`: Cairn's words.
+- `docs/coding-standards.md`: the standard.
+- `ops/executor/NOTES.md`: running and upgrading Executor.
+- `node_modules/@earendil-works/pi-roam/docs/`: Roam's own documentation, `plugins.md` first.

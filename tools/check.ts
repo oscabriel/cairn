@@ -1,117 +1,35 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import path from "node:path";
-import { stripVTControlCharacters } from "node:util";
-
-import { testSlack } from "./test-slack.ts";
-
-const root = path.join(import.meta.dirname, "..");
-
-const bin = path.join(root, "node_modules", ".bin");
-
-const verbose = process.env.VERBOSE === "1";
-
-const slack = testSlack();
-
-interface Step {
-  readonly name: string;
-  readonly command: string;
-  readonly args: ReadonlyArray<string>;
-}
+import type { Step } from "./run.ts";
+import { run } from "./run.ts";
 
 const steps: ReadonlyArray<Step> = [
   { name: "fmt", command: "oxfmt", args: ["--check"] },
   { name: "lint", command: "oxlint", args: [] },
   { name: "typecheck", command: "pnpm", args: ["typecheck"] },
-  { name: "test", command: "pnpm", args: ["test"] },
+  { name: "plugins", command: "pi-roam", args: ["plugin", "check", "plugins"] },
+  { name: "test", command: "node", args: ["tools/test.ts"] },
 ];
 
-interface StepResult {
-  readonly code: number;
-  readonly output: string;
-}
-
-const runStep = async (step: Step): Promise<StepResult> => {
-  const child = spawn(step.command, step.args, {
-    cwd: root,
-    env: {
-      ...process.env,
-      PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-    },
-    stdio: verbose ? "inherit" : ["ignore", "pipe", "pipe"],
-  });
-
-  const chunks: Array<Buffer> = [];
-
-  const collect = (chunk: Buffer) => {
-    chunks.push(chunk);
-  };
-
-  child.stdout?.on("data", collect);
-  child.stderr?.on("data", collect);
-
-  try {
-    await once(child, "close");
-
-    return {
-      code: child.exitCode ?? 1,
-      output: Buffer.concat(chunks).toString(),
-    };
-  } catch (error) {
-    return {
-      code: 1,
-      output: `${step.command}: ${error instanceof Error ? error.message : String(error)}\n`,
-    };
-  }
-};
-
-const testCount = (output: string): string | undefined => {
-  const match = /^\s*Tests\s.*?(?<passed>\d+) passed/mu.exec(
-    stripVTControlCharacters(output)
-  );
-
-  return match?.groups?.passed === undefined
-    ? undefined
-    : Number(match.groups.passed).toLocaleString("en-US");
-};
-
-const seconds = (since: number) =>
-  Math.round((performance.now() - since) / 1000);
+const isWarned = (output: string): boolean => /\bwarning\b/iu.test(output);
 
 const started = performance.now();
 
-const runFrom = async (
-  index: number,
-  ran: ReadonlyArray<string>
-): Promise<ReadonlyArray<string>> => {
-  const step = steps[index];
+const results = await Promise.all(steps.map(run));
 
-  if (step === undefined) {
-    return ran;
-  }
-
-  const result = await runStep(step);
-
-  if (result.code !== 0) {
-    process.stderr.write(result.output);
-    process.stderr.write(
-      `check: ${step.name} failed with exit ${result.code} after ${seconds(started)} s (test slack ${slack})\n`
-    );
-    process.exit(result.code);
-  }
-
-  const count = step.name === "test" ? testCount(result.output) : undefined;
-
-  return await runFrom(index + 1, [
-    ...ran,
-    count === undefined ? step.name : `${count} tests`,
-  ]);
-};
-
-const ran = await runFrom(0, []);
-
-const slackNote = slack > 1 ? `, test slack ${slack}` : "";
-
-console.log(
-  `check: ok in ${seconds(started)} s (${ran.join(", ")}${slackNote})`
+const failed = results.filter(
+  ({ name, code, output }) =>
+    code !== 0 || (name === "plugins" && isWarned(output))
 );
+
+for (const { name, output } of failed) {
+  process.stdout.write(`${name} failed:\n${output}\n`);
+}
+
+const seconds = Math.round((performance.now() - started) / 1000);
+
+const summary = results.find(({ name }) => name === "test")?.output.trim();
+
+if (failed.length === 0) {
+  process.stdout.write(`all checks passed, ${summary}, ${seconds}s\n`);
+} else {
+  process.exitCode = 1;
+}

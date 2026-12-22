@@ -1,0 +1,366 @@
+import type {
+  Context,
+  Reference,
+  RequestId,
+  SessionId,
+} from "@earendil-works/pi-roam/v1";
+import {
+  contribute,
+  defineFacet,
+  obj,
+  SessionRequestWrites,
+  withTicks,
+} from "@earendil-works/pi-roam/v1";
+import type {
+  HookApi,
+  RunEndApi,
+  TaskId,
+  ToolHookCall,
+} from "@earendil-works/pi-roam/v1/worker";
+import {
+  chord,
+  defineExtension,
+  defineSignal,
+  GenerationTask,
+  hook,
+  hookTask,
+  raiseAsAgents,
+  RequestSettled,
+  ToolTask,
+  withRequestInvocation,
+  WorkerRuntime,
+} from "@earendil-works/pi-roam/v1/worker";
+import type {
+  Holding,
+  OpenHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+import {
+  againWhen,
+  HarnessPlugins,
+  HeldThings,
+  SessionHarness,
+  thingHarness,
+} from "@earendil-works/pi-roam/v1/worker/harness";
+
+import type { SpendReport } from "./contract.ts";
+import { BudgetKind, BudgetRaise, SessionSpend } from "./contract.ts";
+import { StopRun } from "./ending.ts";
+import type { Durable, Standing } from "./ledger.ts";
+import {
+  orphanedWaiters,
+  positionOf,
+  releaseStop,
+  settleAsking,
+  spentOf,
+  takeAsking,
+} from "./ledger.ts";
+import type { Limits } from "./line.ts";
+import { isReached, raisedLine } from "./line.ts";
+import { budgetsPlugin } from "./plugin.ts";
+
+const LOOK_AGAIN_MS = 500;
+
+const STOPPED =
+  "This session's budget is spent and no more was allowed, so this did not run. Your work ends here.";
+
+const WHY = "This session reached its budget, so its agents stopped.";
+
+type Asked = {
+  request: RequestId;
+  proposed: { dollars: number | null; tokens: number | null };
+};
+
+const ASKED = budgetsPlugin.id("asked");
+
+const LineMoved = defineSignal({
+  name: budgetsPlugin.id("line-moved"),
+  version: 1,
+  schema: obj({}),
+});
+
+const LINE = "line";
+
+type BudgetNow =
+  | { readonly kind: "none" }
+  | { readonly kind: "waiting" }
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "known"; readonly standing: Standing };
+
+const budgetNow = (held: Holding | null | undefined): BudgetNow => {
+  if (held === null || held === undefined) {
+    return { kind: "waiting" };
+  }
+
+  const nearest = held.things.get(BudgetKind.name)?.at(-1);
+
+  if (nearest === undefined) {
+    return { kind: "none" };
+  }
+
+  if (nearest.ref.state.value.kind !== "live") {
+    return { kind: "waiting" };
+  }
+
+  const read = withTicks(
+    nearest.ref as unknown as Reference<typeof BudgetKind.contract>,
+    "read"
+  );
+
+  return read === undefined
+    ? { kind: "unreadable" }
+    : {
+        kind: "known",
+        standing: { thing: nearest.thing, limits: read.limits.value },
+      };
+};
+
+interface Session {
+  readonly session: SessionId;
+  readonly holding: () => Holding | null | undefined;
+  readonly harness: () => OpenHarness | undefined;
+}
+
+const wake = async (
+  durable: Durable,
+  tasks: ReadonlyArray<TaskId>,
+  context: Context
+): Promise<void> => {
+  await Promise.all(
+    tasks.map(async (task) =>
+      durable.signal(task, LineMoved, LINE, {}, context)
+    )
+  );
+};
+
+const report = async (
+  { session, holding, harness }: Session,
+  context: Context
+): Promise<void> => {
+  const open = harness();
+
+  if (open === undefined || open.closing) {
+    return;
+  }
+
+  const now = budgetNow(holding());
+  const spent = spentOf(await open.durable.usage(context));
+
+  const standing =
+    now.kind === "known"
+      ? {
+          budget: now.standing.limits,
+          line: (await positionOf(open.durable, now.standing, context)).line,
+        }
+      : null;
+
+  const told: SpendReport = { spent, standing };
+
+  try {
+    await chord(async (ctx) => {
+      await (await ctx.get(SessionSpend, { session })).report(told, ctx);
+    }, context);
+  } catch {}
+};
+
+const withdraw = async (
+  session: SessionId,
+  request: RequestId,
+  context: Context
+): Promise<void> => {
+  try {
+    await chord(async (ctx) => {
+      await (
+        await ctx.get(SessionRequestWrites, { session })
+      ).withdraw({ request }, ctx);
+    }, context);
+  } catch {}
+};
+
+const gate =
+  (at: Session) =>
+  async (call: ToolHookCall, api: HookApi, context: Context) => {
+    const now = budgetNow(at.holding());
+    const open = at.harness();
+
+    if (now.kind === "none") {
+      return;
+    }
+
+    if (now.kind === "waiting" || open === undefined) {
+      return { sleep: { until: api.now() + LOOK_AGAIN_MS } };
+    }
+
+    if (now.kind === "unreadable") {
+      return { block: "The agents may not read this session's budget." };
+    }
+
+    const { durable } = open;
+    const { standing } = now;
+    const { line, stopped } = await positionOf(durable, standing, context);
+
+    if (stopped) {
+      return { block: STOPPED };
+    }
+
+    const asked = await api.memo<Asked>(ASKED, context);
+    const spent = spentOf(await durable.usage(context));
+
+    const settle = async (to: Limits | undefined): Promise<void> => {
+      await wake(
+        durable,
+        await settleAsking(durable, { task: api.taskId, line: to }, context),
+        context
+      );
+
+      await report(at, context);
+    };
+
+    if (!isReached(spent, line)) {
+      if (asked !== undefined) {
+        await withdraw(at.session, asked.request, context);
+        await settle(line);
+      }
+
+      return;
+    }
+
+    if (asked !== undefined) {
+      const settled = await api.readSignal(
+        RequestSettled,
+        asked.request,
+        context
+      );
+
+      if (settled?.kind === "value") {
+        const allowed = settled.value.status === "resolved";
+        await settle(allowed ? asked.proposed : undefined);
+
+        return allowed ? undefined : { block: STOPPED };
+      }
+    }
+
+    if (!(await takeAsking(durable, api.taskId, context))) {
+      return { sleep: { signals: [LineMoved.key(LINE)] } };
+    }
+
+    const proposed = raisedLine(spent, line, standing.limits);
+
+    const invocation = withRequestInvocation(
+      {
+        conversationId: api.conversationId,
+        callId: call.id,
+        taskId: api.taskId,
+      },
+      context
+    );
+
+    const receipt =
+      asked === undefined
+        ? await raiseAsAgents(
+            BudgetRaise,
+            {
+              input: {
+                spent: { ...spent },
+                line: { ...line },
+                proposed: { ...proposed },
+              },
+              why: WHY,
+            },
+            invocation
+          )
+        : { request: asked.request, status: "open" as const };
+
+    if (asked === undefined) {
+      await api.memo<Asked>(
+        ASKED,
+        { request: receipt.request, proposed: { ...proposed } },
+        context
+      );
+    }
+
+    return { sleep: { signals: [RequestSettled.key(receipt.request)] } };
+  };
+
+const afterTools =
+  (at: Session) =>
+  async (
+    _assistant: unknown,
+    _results: unknown,
+    _api: HookApi,
+    context: Context
+  ) => {
+    await report(at, context);
+
+    const now = budgetNow(at.holding());
+    const open = at.harness();
+
+    if (now.kind !== "known" || open === undefined) {
+      return;
+    }
+
+    const { stopped } = await positionOf(open.durable, now.standing, context);
+
+    return stopped ? { tasks: [hookTask(StopRun, null)] } : undefined;
+  };
+
+const onRunEnd =
+  (at: Session) =>
+  async (_end: unknown, api: RunEndApi, context: Context): Promise<void> => {
+    const open = at.harness();
+
+    if (open === undefined || open.closing) {
+      return;
+    }
+
+    const root = await open.durable.root(context);
+
+    if (root.id === api.conversationId) {
+      await releaseStop(open.durable, context);
+    }
+
+    await wake(
+      open.durable,
+      await orphanedWaiters(open.durable, context),
+      context
+    );
+
+    await report(at, context);
+  };
+
+export default defineFacet((host) => {
+  contribute(host, budgetsPlugin.id("gate"), (self) => {
+    const held = self.registry(HeldThings);
+    const harness = self.registry(SessionHarness);
+
+    const at: Session = {
+      session: self.registry(WorkerRuntime).value.session,
+      holding: () => held.value,
+      harness: () => harness.value,
+    };
+
+    self.contribute(HarnessPlugins, [
+      defineExtension({
+        name: budgetsPlugin.id("gate"),
+        tasks: [StopRun],
+        hooks: [
+          hook(ToolTask, { beforeTool: gate(at) }),
+          hook(GenerationTask, {
+            afterTools: afterTools(at),
+            onRunEnd: onRunEnd(at),
+          }),
+        ],
+      }),
+    ]);
+
+    thingHarness(self, BudgetKind, (things) => {
+      const nearest = things.at(-1);
+
+      const read =
+        nearest === undefined ? undefined : withTicks(nearest.ref, "read");
+
+      return read === undefined
+        ? {}
+        : { again: againWhen([read.limits], (limits) => limits) };
+    });
+  });
+});

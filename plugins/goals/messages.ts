@@ -1,0 +1,35 @@
+import { goalsPlugin } from "./plugin.ts";
+
+export const messages = goalsPlugin.messages({
+  en: {
+    kindTitle: "Goals",
+    tickRead: "See",
+    tickUse: "Propose and check goals",
+    tickEdit: "Change",
+    judge: "Judge",
+    judgeNote:
+      "The model that decides criteria a model can judge. It must differ from the model a session works on.",
+    hiddenLine: "Agents propose no goals here.",
+    requestTitle: "Work toward this goal?",
+    replaces: "This replaces the session's current goal.",
+    accept: "Accept",
+    decline: "Decline",
+    failed: "That did not go through. Try again.",
+    byUser: "You decide",
+    byModel: "Judged by a model",
+    byCommand: "Decided by a command",
+    seconds: (count: number) => `Up to ${count} seconds`,
+    progress: (met: number, all: number) => `Goal ${met} of ${all}`,
+    met: "Met",
+    unmet: "Not met",
+    open: "Not checked",
+    markMet: "Met",
+    markUnmet: "Not met",
+    active: "Active",
+    paused: "Paused",
+    allMet: "Met",
+    pause: "Pause",
+    resume: "Resume",
+    clear: "Clear",
+  },
+});

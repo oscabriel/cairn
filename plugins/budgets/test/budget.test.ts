@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { afterEach, beforeEach, it } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+import type { RequestId, SessionId } from "@earendil-works/pi-roam/v1";
+import { Request, until } from "@earendil-works/pi-roam/v1";
+import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { callAnswer, within } from "@earendil-works/pi-roam/v1/testing";
+
+import { TestPi, toolResultsIn } from "../../../tools/roam-kit.ts";
+import { BudgetKind, BudgetRaise, SessionSpend } from "../contract.ts";
+import type { Limits } from "../line.ts";
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+let pi: TestPi;
+
+beforeEach(async () => {
+  pi = await TestPi.open([ROOT]);
+});
+
+afterEach(async () => {
+  await pi.close();
+});
+
+const made = (name: string): boolean => existsSync(path.join(pi.folder, name));
+
+const bash = (command: string): string => callAnswer("bash", { command });
+
+const sessionWith = async (
+  limits: Limits,
+  script: ReadonlyArray<string>
+): Promise<SessionId> => {
+  const session = await pi.session(await pi.scripted(script));
+
+  await pi.asServer(async (ctx) => {
+    await makeThing(
+      await ctx.get(Things, {}),
+      BudgetKind,
+      {
+        workspace: session,
+        name: "Budget",
+        input: limits,
+        by: { kind: "person", person: pi.owner.person },
+      },
+      ctx
+    );
+  });
+
+  return session;
+};
+
+const raise = async (request: RequestId): Promise<void> => {
+  await pi.asOwner(async (ctx) => {
+    const asked = await ctx.get(Request, { request });
+    assert.ok(asked.answer);
+    await asked.answer({ answer: { raise: "yes" } }, ctx);
+  });
+};
+
+const refuse = async (request: RequestId): Promise<void> => {
+  await pi.asOwner(async (ctx) => {
+    const asked = await ctx.get(Request, { request });
+    assert.ok(asked.decline);
+    await asked.decline({}, ctx);
+  });
+};
+
+it("shows what a session spent once it answered", async () => {
+  const session = await sessionWith({ dollars: 5, tokens: null }, ["Done."]);
+  await pi.ask(session, "go");
+
+  const spend = await pi.asOwner(async (ctx) => {
+    const watched = await ctx.get(SessionSpend, { session });
+
+    return await until(
+      watched.spend,
+      (now) => now !== null && now.spent.tokens > 0,
+      within("the spend", ctx)
+    );
+  });
+
+  assert.deepEqual(spend?.standing?.line, { dollars: 5, tokens: null });
+});
+
+it("waits at the limit, across a restart, and goes on once raised", async () => {
+  const session = await sessionWith({ dollars: null, tokens: 1 }, [
+    bash("touch a.txt"),
+    "Done.",
+  ]);
+
+  await pi.send(session, "go");
+  const request = await pi.asked(BudgetRaise.name);
+  assert.equal(made("a.txt"), false);
+
+  await pi.restart();
+  await raise(request);
+  await pi.answered(session);
+  assert.ok(made("a.txt"));
+});
+
+it("asks once when a script makes several calls", async () => {
+  const session = await sessionWith({ dollars: null, tokens: 1 }, [
+    callAnswer("codemode", {
+      code: 'await Promise.all(["a","b","c"].map((name) => tools.bash({ command: "touch " + name + ".txt" })))',
+    }),
+    "Done.",
+  ]);
+
+  await pi.send(session, "go");
+  const request = await pi.asked(BudgetRaise.name);
+  await delay(300);
+  assert.equal(await pi.waiting(), 1);
+
+  await raise(request);
+  await pi.answered(session);
+  assert.ok(made("a.txt") && made("b.txt") && made("c.txt"));
+});
+
+it("ends the run when nobody allows more, and asks again on the next message", async () => {
+  const session = await sessionWith({ dollars: null, tokens: 1 }, [
+    bash("touch a.txt"),
+    bash("touch b.txt"),
+    "Never reached.",
+  ]);
+
+  await pi.send(session, "go");
+  await refuse(await pi.asked(BudgetRaise.name));
+
+  const view = await pi.viewWhen(session, "the refusal", (now) =>
+    toolResultsIn(now).some((text) => text.includes("budget is spent"))
+  );
+
+  assert.equal(made("a.txt"), false);
+  assert.equal(toolResultsIn(view).length, 1);
+
+  await pi.send(session, "again");
+  await raise(await pi.asked(BudgetRaise.name));
+  await pi.answered(session, "Never reached.");
+  assert.ok(made("b.txt"));
+});
+
+it("asks once for a session whose subagents reach the limit together", async () => {
+  const helper = await pi.scripted([bash("touch $RANDOM.sub"), "Touched."]);
+
+  const code = `return await Promise.all(["one", "two"].map((name) =>
+    tools.pi__subagents__tools__spawn({ name, task: "touch it", once: true, model: ${JSON.stringify(helper)} })))`;
+
+  const session = await sessionWith({ dollars: null, tokens: 1 }, [
+    callAnswer("codemode", { code }),
+    "Done.",
+  ]);
+
+  await pi.send(session, "go");
+  const request = await pi.asked(BudgetRaise.name);
+  await delay(300);
+  assert.equal(await pi.waiting(), 1);
+  await raise(request);
+
+  const over = (async (): Promise<undefined> => {
+    await pi.answered(session);
+  })();
+
+  for (;;) {
+    const next = await Promise.race([over, pi.asked(BudgetRaise.name)]);
+
+    if (next === undefined) {
+      break;
+    }
+
+    assert.equal(await pi.waiting(), 1);
+    await raise(next);
+  }
+});

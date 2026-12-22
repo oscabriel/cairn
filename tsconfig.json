@@ -4,13 +4,13 @@
     "types": ["node"]
   },
   "include": [
-    "apps/web/vite.config.ts",
-    "apps/web/vitest.config.ts",
     "ops",
+    "plugins/claude/bridge",
+    "plugins/claude/bridge-test",
     "stacks",
     "tools/*.ts",
     "tools/oxlint/automation",
     "vitest.config.ts"
   ],
-  "exclude": ["ops/executor/apps"]
+  "exclude": ["ops/executor/apps", "tools/roam-kit.ts"]
 }

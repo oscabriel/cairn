@@ -1,0 +1,24 @@
+{
+  "name": "@cairn/plugins",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./budgets/contract": "./budgets/contract.ts",
+    "./goals/contract": "./goals/contract.ts",
+    "./permissions/contract": "./permissions/contract.ts",
+    "./push/contract": "./push/contract.ts",
+    "./schedules/contract": "./schedules/contract.ts"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-roam": "1.11.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "^1.11.0"
+  },
+  "chord": {
+    "plugins": [
+      "*"
+    ]
+  }
+}

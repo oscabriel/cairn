@@ -1,0 +1,12 @@
+# Schedules
+
+Sends a prompt on its own: every so many minutes, at a time on chosen days, or once. A schedule in a session messages that session. A schedule anywhere else, such as a project, starts a new session there for each run.
+
+A time on chosen days keeps to the time zone it was made in, across clock changes. Each run is sent once, however often Pi restarts. When Pi was off:
+
+- A time on chosen days, or a single time, runs late if Pi is back within ten minutes. After that it is recorded as missed.
+- An interval sends one run for all the ones that passed.
+
+An interval skips a run while its session is still working. A run goes out with the access of whoever made the schedule, so it fails once they lose access to the place, and says so. **Run now** sends one right away and leaves the times alone.
+
+Agents can make, read and change schedules with the tools under `cairn__schedules__schedule`. Making or changing one counts as a command to the permissions plugin.

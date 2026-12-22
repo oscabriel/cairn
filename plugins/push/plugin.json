@@ -1,0 +1,15 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "cairn.push",
+  "version": "0.1.0",
+  "title": "Notifications",
+  "description": "Tells your phone or browser when a session needs your answer or has finished.",
+  "icon": "bolt",
+  "requires": [
+    "pi.harness",
+    "pi.sessions",
+    "pi.things",
+    "pi.preferences",
+    "pi.sign-in"
+  ]
+}

@@ -1,5 +1,7 @@
 # Executor operations notes
 
+The upgrade log below describes the Cairn on `main` where it names `GatedCall.ts`, `ExecutorSweep.ts` or `parseReply`.
+
 Executor 2.0.0-beta.79 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:a985a591…`), declared in `stacks/home.ts` since 2026-11-15. Installed 2026-10-21 on beta.25 by the phase 0 wizard and a systemd unit, which retired at the cutover. Organization "Cairn", slug `executor`.
 
 ## Deploying
@@ -41,18 +43,17 @@ Installed apps are copies: reinstalling one from the catalog or regenerating it 
 - `EXECUTOR_APPS_ALLOW_PRIVATE_FETCH=true` lets apps reach private, loopback and LAN addresses. It is instance-wide: there is no per-app or per-host allowance.
 - `EXECUTOR_URL_ALLOW_HTTP_ORIGINS=["http://host.docker.internal:3776"]` lets an app's MCP URL use plain HTTP to the relay's origin.
 
-The container reaches the host through ufw's rule `allow in on docker0 to 172.17.0.1 port 3776` (stage 8 of `ops/wizards/phase-0.sh`); without it requests time out.
+The container reaches the host through ufw's rule `allow in on docker0 to 172.17.0.1 port 3776` (stage 8 of `ops/wizards/phase-0.sh` at `0b2d7b82`); without it requests time out.
 
-## Cairn's grant
+## Roam's connection
 
-Cairn reaches Executor through one scoped connection named Cairn (GitHub and Convex, Executor's own app off; Cairn bridges until 2026-11-20), with one OAuth grant on it. Stage 9 of `ops/wizards/phase-0.sh` has the user create the connection in the UI (`mcp-connections` refuses the setup token) and runs `ops/executor/grant.ts`, which registers a public client by DCR, waits for consent on `127.0.0.1:3777/callback` (not 3774, the brain's port) and writes the grant to `~/.config/cairn/executor-grant.json` (mode 600). `ops/wizards/executor-link.sh` runs the consent, hands that grant to the brain (`cairn auth executor`, with the refresh token, the expiry and the connection) and removes the file: the brain keeps the grant in its vault, sends the connection on every MCP request and renews the grant when it expires or Executor answers 401 (`ExecutorEndpoint.layerVault`).
+Roam reaches Executor as an MCP server. `ops/roam/roam.sh` copies `ops/roam/mcp.json` into the Pi's settings, and a person signs in from the server's page under MCP servers. Roam keeps that grant and renews it. It is separate from the grant the Cairn on `main` holds.
 
-- Access tokens last an hour. A 401 makes the client refresh by itself, and every refresh rotates the refresh token, so only one process may hold the grant. Checked 2026-10-21 by spoiling the stored access token.
-- **Tokens die with the browser session that approved them.** Executor ties every token of a grant to the dashboard session that gave consent, carries it through each refresh, and refuses the token at `/mcp` once that session expires (Better Auth's default: 7 days after its last use). A refresh still succeeds and hands out new tokens, which are refused too, so the grant looks alive and is not. Signing out ends the session differently: Better Auth revokes its access tokens and detaches its `offline_access` refresh tokens, which then keep working. Source: `usableGrants` in `packages/mcp-auth/src/implementation/oauth.ts` and the session check in `apps/hosted/server/src/implementation/bearer-access.ts`, unchanged from beta.25 to beta.34. Found 2026-10-31: the grant consented on 2026-10-22 was refused from about 2026-10-29, while refreshes kept working; Cairn showed it as unreachable until `ExecutorLink` learned that a 401 after the refresh means sign-in.
-- **So after every consent, sign out of Executor in the browser that gave it.** The refresh token detaches from the session and the grant lasts until it is revoked or idle for 30 days (`expireIdleMcpGrants`). The brain's next call gets a 401 on the revoked access token and refreshes into a detached one (the `executor` CLI does not; see below).
-- A refreshed-away access token still works until it expires: refreshing does not revoke it.
-- The revocation endpoint needs client authentication, which a public client lacks, so Cairn cannot revoke its own grant. Ending it from the UI is untested.
-- Search through the connection lists only the apps the connection allows (checked: Cairn bridges and GitHub, no Executor).
+Not tried yet on this branch: the consent itself, and whether the session rule below holds for a grant Roam keeps.
+
+- **Tokens die with the browser session that approved them.** Executor ties every token of a grant to the dashboard session that gave consent, carries it through each refresh, and refuses the token at `/mcp` once that session expires (7 days after its last use by default). A refresh still succeeds and hands out new tokens, which are refused too. Signing out detaches the `offline_access` refresh tokens, which then keep working. So after a consent, sign out of Executor in the browser that gave it.
+- Access tokens last an hour, and every refresh rotates the refresh token.
+- The scoped connections, the wizards and the grant script the older Cairn used are in `git show 0b2d7b82:ops/executor/grant.ts` and `0b2d7b82:ops/wizards/`.
 
 ## Other clients: Claude Code, OpenCode and pi
 
@@ -94,4 +95,4 @@ Cutover, 2026-11-20: the Cairn connection now allows Convex and GitHub (Cairn br
 
 ## Fresh install
 
-Stages 1 and 2 of `ops/wizards/phase-0.sh`: deploy the stack, add the Caddy route, then finish owner setup at `https://exec.gneiss.run`, which only the tailnet reaches. Since beta.53 the built-in app calls its own origin without the network, so the built-in app fix above is not needed on a fresh install. Run `ops/executor/convex-app.sh` with an account token before stage 9, so the Convex app exists when the Cairn connection is made.
+Stages 1 and 2 of `ops/wizards/phase-0.sh` at `0b2d7b82`: deploy the stack, add the Caddy route, then finish owner setup at `https://exec.gneiss.run`, which only the tailnet reaches. Since beta.53 the built-in app calls its own origin without the network, so the built-in app fix above is not needed on a fresh install. Run `ops/executor/convex-app.sh` with an account token to add the Convex app.

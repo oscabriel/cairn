@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "cairn.schedules",
+  "version": "0.1.0",
+  "title": "Schedules",
+  "description": "Prompts Pi sends to an agent on its own: every so often, at a time on chosen days, or once.",
+  "icon": "calendar_month",
+  "requires": ["pi.harness", "pi.sessions", "pi.things"]
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "cairn.budgets",
+  "version": "0.1.0",
+  "title": "Budgets",
+  "description": "What a session has spent, and a limit where its agents stop and ask for more.",
+  "icon": "monitoring",
+  "requires": ["pi.harness", "pi.sessions", "pi.things"]
+}

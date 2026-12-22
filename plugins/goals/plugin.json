@@ -1,0 +1,15 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "cairn.goals",
+  "version": "0.1.0",
+  "title": "Goals",
+  "description": "A goal you accept for a session, with criteria that only someone other than its agent can call met.",
+  "icon": "task_alt",
+  "requires": [
+    "pi.harness",
+    "pi.sessions",
+    "pi.things",
+    "pi.providers",
+    "pi.subagents"
+  ]
+}

@@ -1,0 +1,30 @@
+{
+  "name": "@cairn/claude",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./contract": "./contract.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "0.3.356",
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "effect": "4.2.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-roam": "1.11.0"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-roam": "^1.11.0"
+  },
+  "chord": {
+    "external": [
+      "@anthropic-ai/claude-agent-sdk",
+      "@modelcontextprotocol/sdk",
+      "effect",
+      "zod"
+    ]
+  }
+}

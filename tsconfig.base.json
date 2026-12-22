@@ -23,38 +23,8 @@
         "name": "@effect/language-service",
         "diagnostics": false,
         "barrelImportPackages": ["effect"],
-        "allowedUnstableApis": [
-          "@effect/platform-browser",
-          "@effect/platform-node",
-          "@effect/sql-sqlite-node",
-          "effect/FileSystem",
-          "effect/Path",
-          "effect/PlatformError",
-          "effect/Stdio",
-          "effect/ai",
-          "effect/cluster",
-          "effect/crypto",
-          "effect/http",
-          "effect/http-api",
-          "effect/observability",
-          "effect/persistence",
-          "effect/process",
-          "effect/reactivity",
-          "effect/rpc",
-          "effect/schema",
-          "effect/socket",
-          "effect/sql",
-          "effect/ui",
-          "effect/ui/html",
-          "effect/ui/html/testing",
-          "effect/ui/kit",
-          "effect/ui/testing",
-          "effect/workflow"
-        ],
-        "allowedExperimentalApis": [
-          "effect/ai/McpClient",
-          "effect/ai/McpClientError"
-        ]
+        "allowedUnstableApis": [],
+        "allowedExperimentalApis": []
       }
     ]
   }

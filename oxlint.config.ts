@@ -15,374 +15,50 @@ const vitestForEffect = {
   })),
 };
 
-type Library =
-  | "agentSdk"
-  | "anthropicOAuth"
-  | "codingAgent"
-  | "durable"
-  | "nodePty"
-  | "piAi"
-  | "twinkleplop";
-
-const restrictions = {
-  durable: {
-    paths: [
-      {
-        name: "@earendil-works/pi-durable",
-        message:
-          "pi-durable is imported only under packages/harness/ and in the tests of packages/bridge, packages/domain-sqlite and apps/server (coding standard S42).",
-      },
-    ],
-    patterns: [
-      {
-        group: ["@earendil-works/pi-durable/**"],
-        message:
-          "pi-durable is imported only under packages/harness/ and in the tests of packages/bridge, packages/domain-sqlite and apps/server (coding standard S42).",
-      },
-    ],
-  },
-  piAi: {
-    paths: [
-      {
-        name: "@earendil-works/pi-ai",
-        allowTypeImports: true,
-        message:
-          "pi-ai is imported at runtime only under packages/bridge/ and packages/harness/; use `import type` elsewhere (coding standard S42).",
-      },
-    ],
-    patterns: [
-      {
-        group: ["@earendil-works/pi-ai/**"],
-        allowTypeImports: true,
-        message:
-          "pi-ai is imported at runtime only under packages/bridge/ and packages/harness/; use `import type` elsewhere (coding standard S42).",
-      },
-    ],
-  },
-  codingAgent: {
-    paths: [
-      {
-        name: "@earendil-works/pi-coding-agent",
-        message:
-          "pi-coding-agent is imported only in packages/harness/src/providers/HostFallback.ts and packages/harness/src/context/PiResources.ts (coding standard S42).",
-      },
-    ],
-    patterns: [],
-  },
-  agentSdk: {
-    paths: [
-      {
-        name: "@anthropic-ai/claude-agent-sdk",
-        message:
-          "The Agent SDK is imported only in packages/bridge/src/ClaudeSdk.ts (coding standard S42).",
-      },
-    ],
-    patterns: [
-      {
-        group: ["@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk/**"],
-        message:
-          "The MCP SDK is imported only in packages/bridge/src/ClaudeSdk.ts (coding standard S42).",
-      },
-    ],
-  },
-  anthropicOAuth: {
-    paths: [
-      {
-        name: "@earendil-works/pi-ai/providers/anthropic",
-        message:
-          "pi-ai's anthropic provider carries the Anthropic OAuth login; only packages/harness/src/providers/AnthropicGuard.ts imports it (ADR 0002).",
-      },
-      {
-        name: "@earendil-works/pi-ai/providers/all",
-        importNames: ["builtinProviders", "builtinModels"],
-        message:
-          "builtinProviders() and builtinModels() include the Anthropic OAuth login; only packages/harness/src/providers/AnthropicGuard.ts imports them (ADR 0002).",
-      },
-    ],
-    patterns: [],
-  },
-  twinkleplop: {
-    paths: [],
-    patterns: [
-      {
-        group: ["@twinkleplop/*", "@twinkleplop/**"],
-        message:
-          "twinkleplop's grammars are imported only in apps/web/src/features/thread/GrammarLoader.ts, which loads each one on demand (coding standard S42).",
-      },
-    ],
-  },
-  nodePty: {
-    paths: [
-      {
-        name: "node-pty",
-        message:
-          "node-pty is imported only in apps/server/src/terminal/TerminalHost.ts (coding standard S42).",
-      },
-    ],
-    patterns: [
-      {
-        group: ["node-pty/**"],
-        message:
-          "node-pty is imported only in apps/server/src/terminal/TerminalHost.ts (coding standard S42).",
-      },
-    ],
-  },
-} satisfies Record<
-  Library,
-  {
-    paths: Array<{
-      name: string;
-      message: string;
-      allowTypeImports?: boolean;
-      importNames?: Array<string>;
-    }>;
-    patterns: Array<{
-      group: Array<string>;
-      message: string;
-      allowTypeImports?: boolean;
-    }>;
-  }
->;
-
-const libraries: ReadonlyArray<Library> = [
-  "durable",
-  "piAi",
-  "codingAgent",
-  "agentSdk",
-  "anthropicOAuth",
-  "twinkleplop",
-  "nodePty",
-];
-
-const server = (pattern: string) => `apps/server/src/${pattern}`;
-
-const cairn = (...names: Array<string>) =>
-  names.flatMap((name) => [`@cairn/${name}`, `@cairn/${name}/**`]);
-
-const escapes = (...names: Array<string>) =>
-  ["apps", "packages", ...names].flatMap((name) => [
-    `**/../${name}`,
-    `**/../${name}/**`,
-  ]);
-
-const appsGroup = ["**/apps/**"];
-
-const runtimeHostLibraries = {
-  group: ["@earendil-works/**", "@anthropic-ai/**"],
-  allowTypeImports: true,
+const agentSdk = {
+  paths: [
+    {
+      name: "@anthropic-ai/claude-agent-sdk",
+      message:
+        "The Agent SDK is imported only in plugins/claude/bridge/ClaudeSdk.ts (coding standard S42).",
+    },
+  ],
+  patterns: [
+    {
+      group: ["@modelcontextprotocol/sdk", "@modelcontextprotocol/sdk/**"],
+      message:
+        "The MCP SDK is imported only in plugins/claude/bridge/ClaudeSdk.ts (coding standard S42).",
+    },
+  ],
 };
 
-const nodeBuiltins = ["node:*", "node:*/**"];
-
-const piPackages = [
-  "@earendil-works/pi-*",
-  "@earendil-works/pi-*/**",
-  "@anthropic-ai/**",
-];
-
-const strata: ReadonlyArray<{
-  root: string;
-  nodeFree: boolean;
-  patterns: Array<{
-    group: Array<string>;
-    message: string;
-    allowTypeImports?: boolean;
-  }>;
-}> = [
-  {
-    root: "packages/domain-sqlite/src/",
-    nodeFree: false,
-    patterns: [
-      {
-        group: [
-          ...appsGroup,
-          ...cairn("server", "web", "cli", "harness", "bridge"),
-          ...escapes("server", "web", "cli", "harness", "bridge"),
-          "@earendil-works/**",
-          "@anthropic-ai/**",
-        ],
-        message:
-          "packages/domain-sqlite/src stores the domain and imports only @cairn/domain among Cairn's packages, with no Pi or Agent SDK code (coding standard S42).",
-      },
-    ],
-  },
-  {
-    root: "packages/harness/src/",
-    nodeFree: false,
-    patterns: [
-      {
-        group: [
-          ...appsGroup,
-          ...cairn("server", "web", "cli", "domain-sqlite"),
-          ...escapes("server", "web", "cli", "domain-sqlite"),
-        ],
-        message:
-          "packages/harness/src imports only @cairn/domain and @cairn/bridge among Cairn's packages (coding standard S42).",
-      },
-    ],
-  },
-  {
-    root: "packages/bridge/src/",
-    nodeFree: false,
-    patterns: [
-      {
-        group: [
-          ...appsGroup,
-          ...cairn("server", "web", "cli", "domain-sqlite", "harness"),
-          ...escapes("server", "web", "cli", "domain-sqlite", "harness"),
-        ],
-        message:
-          "packages/bridge/src sits below the harness and the apps, and never imports them or the domain store (coding standard S42).",
-      },
-    ],
-  },
-  {
-    root: "apps/server/src/",
-    nodeFree: false,
-    patterns: [
-      {
-        group: [...cairn("web", "cli"), ...escapes("web", "cli")],
-        message:
-          "apps/server/src never imports the web client or the CLI, by name or by a relative path out of apps/server (coding standard S42).",
-      },
-      {
-        ...runtimeHostLibraries,
-        message:
-          "apps/server/src reaches Pi and the Agent SDK through @cairn/harness and @cairn/bridge; use `import type` for their types (coding standard S42).",
-      },
-    ],
-  },
-  {
-    root: "apps/web/src/",
-    nodeFree: true,
-    patterns: [
-      {
-        group: [
-          ...nodeBuiltins,
-          ...cairn("server", "cli", "domain-sqlite", "harness", "bridge"),
-          ...escapes("server", "cli", "domain-sqlite", "harness", "bridge"),
-          "@earendil-works/**",
-          "@anthropic-ai/**",
-        ],
-        message:
-          "apps/web/src runs in the browser and talks to the brain over HTTP: no Node builtins, server packages, relative paths out of apps/web, Pi or Agent SDK (coding standard S42).",
-      },
-    ],
-  },
-  {
-    root: "apps/cli/src/",
-    nodeFree: false,
-    patterns: [
-      {
-        group: [...cairn("web"), ...escapes("server", "web")],
-        message:
-          "apps/cli/src never imports the web client, and reaches the server only as @cairn/server (coding standard S42).",
-      },
-      {
-        ...runtimeHostLibraries,
-        message:
-          "apps/cli/src reaches Pi and the Agent SDK through @cairn/server and @cairn/harness; use `import type` for their types (coding standard S42).",
-      },
-    ],
-  },
-  {
-    root: "packages/terminal/src/",
-    nodeFree: true,
-    patterns: [
-      {
-        group: [
-          ...nodeBuiltins,
-          ...appsGroup,
-          "@cairn/**",
-          ...escapes("domain", "domain-sqlite", "harness", "bridge"),
-          ...piPackages,
-        ],
-        message:
-          "The terminal wire format and Ghostty engine are shared by the browser and brain. Keep host and app dependencies in the adapters (coding standard S44).",
-      },
-    ],
-  },
-];
-
-const zones: ReadonlyArray<{
-  files: Array<string>;
-  allowed: ReadonlyArray<Library>;
-}> = [
-  { files: ["**/*.ts", "**/*.mts", "**/*.js", "**/*.mjs"], allowed: [] },
-  { files: ["packages/bridge/**"], allowed: ["piAi"] },
-  { files: ["packages/bridge/src/**"], allowed: ["piAi"] },
-  {
-    files: ["packages/bridge/test/**/*.test.ts"],
-    allowed: ["piAi", "durable"],
-  },
-  {
-    files: ["packages/bridge/src/ClaudeSdk.ts"],
-    allowed: ["piAi", "agentSdk"],
-  },
-  { files: ["packages/domain-sqlite/src/**"], allowed: [] },
-  {
-    files: ["packages/domain-sqlite/test/**"],
-    allowed: ["piAi", "durable"],
-  },
-  { files: ["packages/harness/**"], allowed: ["piAi", "durable"] },
-  { files: ["packages/harness/src/**"], allowed: ["piAi", "durable"] },
-  {
-    files: [
-      "packages/harness/src/providers/HostFallback.ts",
-      "packages/harness/src/context/PiResources.ts",
-    ],
-    allowed: ["piAi", "durable", "codingAgent"],
-  },
-  {
-    files: ["packages/harness/src/providers/AnthropicGuard.ts"],
-    allowed: ["piAi", "durable", "anthropicOAuth"],
-  },
-  { files: [server("**")], allowed: [] },
-  { files: [server("terminal/TerminalHost.ts")], allowed: ["nodePty"] },
-  { files: ["apps/server/test/**"], allowed: ["piAi", "durable"] },
-  { files: ["apps/web/src/**"], allowed: [] },
-  {
-    files: ["apps/web/src/features/thread/GrammarLoader.ts"],
-    allowed: ["twinkleplop"],
-  },
-  { files: ["apps/cli/src/**"], allowed: [] },
-  { files: ["packages/terminal/src/**"], allowed: [] },
-];
-
-type Stratum = (typeof strata)[number];
-
-const stratumOf = (files: ReadonlyArray<string>): Stratum | undefined =>
-  strata.find((stratum) =>
-    files.every((file) => file.startsWith(stratum.root))
-  );
-
-const refuseAllBut = (
-  allowed: ReadonlyArray<Library>,
-  stratum: Stratum | undefined
-) => {
-  const refused = libraries.filter((library) => !allowed.includes(library));
-
-  return {
-    ...(stratum?.nodeFree === true
-      ? { "import/no-nodejs-modules": "error" }
-      : {}),
-    "no-restricted-imports": [
-      "error",
-      {
-        paths: refused.flatMap((library) => restrictions[library].paths),
-        patterns: [
-          ...refused.flatMap((library) => restrictions[library].patterns),
-          ...(stratum?.patterns ?? []),
-        ],
-      },
-    ],
-  } as const;
+const anthropicOAuth = {
+  paths: [
+    {
+      name: "@earendil-works/pi-ai/providers/anthropic",
+      message:
+        "pi-ai's anthropic provider carries the Anthropic OAuth login; Claude runs through the bridge (ADR 0002).",
+    },
+    {
+      name: "@earendil-works/pi-ai/providers/all",
+      message:
+        "pi-ai's full provider list includes the Anthropic OAuth login; Claude runs through the bridge (ADR 0002).",
+    },
+  ],
 };
 
-const boundaryOverrides = zones.map(({ files, allowed }) => ({
-  files,
-  rules: refuseAllBut(allowed, stratumOf(files)),
-}));
+const roamOnly = {
+  group: [
+    "@earendil-works/chord",
+    "@earendil-works/chord/**",
+    "@earendil-works/pi-durable",
+    "@earendil-works/pi-durable/**",
+    "@earendil-works/pi-ai",
+    "@earendil-works/pi-ai/**",
+  ],
+  message:
+    "Plugins reach Pi through @earendil-works/pi-roam/v1 entries only (coding standard S42).",
+};
 
 const coreIgnores = core.ignorePatterns ?? [];
 
@@ -415,106 +91,73 @@ export default defineConfig({
   overrides: [
     {
       files: ["**/*.test.ts"],
-      rules: {
-        "effecttsgo/unstable-api-usage": "off",
-      },
+      rules: { "effecttsgo/unstable-api-usage": "off" },
     },
     {
-      files: [
-        "apps/server/src/**",
-        "apps/cli/src/**",
-        "packages/bridge/src/**",
-        "packages/harness/src/**",
-      ],
+      files: ["plugins/claude/bridge/**"],
       rules: { "automation/no-bare-effect-run": "error" },
     },
     {
-      files: [
-        server("main.ts"),
-        server("dev-main.ts"),
-        "apps/cli/src/main.ts",
-        "**/fixtures/**",
-        "**/*.test.ts",
-        "**/*TestKit.ts",
+      files: ["plugins/**/*.ts", "plugins/**/*.tsx", "tools/roam-kit.ts"],
+      excludeFiles: [
+        "plugins/claude/bridge/**",
+        "plugins/claude/bridge-test/**",
       ],
-      rules: { "automation/no-bare-effect-run": "off" },
-    },
-    {
-      files: [
-        "apps/server/**/*.test.ts",
-        "apps/cli/**/*.test.ts",
-        "tools/**/*.test.ts",
-      ],
-      rules: { "automation/no-raw-test-limit": "error" },
-    },
-    ...boundaryOverrides,
-    {
-      files: ["packages/domain/src/**"],
       rules: {
-        "import/no-nodejs-modules": "error",
+        "automation/no-ambient-nondeterminism": "off",
+        "consistent-return": "off",
+        "no-await-in-loop": "off",
+        "require-await": "off",
+        "typescript/consistent-type-definitions": "off",
+        "typescript/no-floating-promises": [
+          "error",
+          {
+            allowForKnownSafeCalls: [
+              { from: "package", name: ["it"], package: "node:test" },
+            ],
+          },
+        ],
+        "typescript/no-unsafe-type-assertion": "off",
+        "typescript/return-await": "off",
+        "typescript/unbound-method": "off",
+        "unicorn/no-await-expression-member": "off",
+      },
+    },
+    {
+      files: ["plugins/*/test/**/*.test.{ts,tsx}"],
+      plugins: ["vitest"],
+      rules: { "vitest/no-import-node-test": "off" },
+    },
+    {
+      files: ["**/*.ts", "**/*.tsx"],
+      rules: {
         "no-restricted-imports": [
           "error",
           {
-            paths: libraries.flatMap((library) => restrictions[library].paths),
-            patterns: [
-              ...libraries.flatMap((library) => restrictions[library].patterns),
-              {
-                group: [
-                  "node:*",
-                  "node:*/**",
-                  "bun:*",
-                  "bun:*/**",
-                  "better-sqlite3",
-                  "@effect/platform-bun",
-                  "@effect/platform-bun/**",
-                  "@effect/platform-node",
-                  "@effect/platform-node/**",
-                  "@effect/platform-node-shared",
-                  "@effect/platform-node-shared/**",
-                  "@effect/sql",
-                  "@effect/sql/**",
-                  "@effect/sql-*",
-                  "@effect/sql-*/**",
-                  "effect/unstable/sql",
-                  "effect/unstable/sql/**",
-                  "@earendil-works/**",
-                  "@anthropic-ai/**",
-                  "@alchemy.run/cloudflare",
-                  "@alchemy.run/cloudflare/**",
-                  "@alchemy.run/docker",
-                  "@alchemy.run/docker/**",
-                  "@alchemy.run/aws",
-                  "@alchemy.run/aws/**",
-                  "@alchemy.run/gcp",
-                  "@alchemy.run/gcp/**",
-                  "@alchemy.run/rivet",
-                  "@alchemy.run/rivet/**",
-                  "@alchemy.run/effect-cluster",
-                  "@alchemy.run/effect-cluster/**",
-                  "@alchemy.run/domain/DurableObjects",
-                  "@alchemy.run/domain/InMemory",
-                  "@alchemy.run/domain/InMemoryWorkflows",
-                  "@alchemy.run/domain/Cloudflare",
-                  "@alchemy.run/domain/Cloudflare/**",
-                  "@alchemy.run/domain/Rivet",
-                  "@alchemy.run/domain/Rivet/**",
-                  "@alchemy.run/domain/EffectCluster",
-                  "@alchemy.run/domain/EffectCluster/**",
-                  "@alchemy.run/domain/AWS",
-                  "@alchemy.run/domain/AWS/**",
-                  "@alchemy.run/domain/GCP",
-                  "@alchemy.run/domain/GCP/**",
-                  "alchemy",
-                  "alchemy/**",
-                  "@cairn/**",
-                  "**/apps/**",
-                  "**/domain-sqlite/**",
-                  ...escapes("server", "web", "cli", "harness", "bridge"),
-                ],
-                message:
-                  "packages/domain/src must stay pure: zero Node, SQLite, host-adapter, or Pi imports.",
-              },
-            ],
+            paths: [...agentSdk.paths, ...anthropicOAuth.paths],
+            patterns: agentSdk.patterns,
+          },
+        ],
+      },
+    },
+    {
+      files: ["plugins/claude/bridge/ClaudeSdk.ts"],
+      rules: {
+        "no-restricted-imports": ["error", { paths: anthropicOAuth.paths }],
+      },
+    },
+    {
+      files: ["plugins/**/*.ts", "plugins/**/*.tsx"],
+      excludeFiles: [
+        "plugins/claude/bridge/**",
+        "plugins/claude/bridge-test/**",
+      ],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            paths: [...agentSdk.paths, ...anthropicOAuth.paths],
+            patterns: [...agentSdk.patterns, roamOnly],
           },
         ],
       },

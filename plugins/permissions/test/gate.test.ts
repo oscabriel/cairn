@@ -336,3 +336,18 @@ it("asks nobody where a person disabled permissions", async () => {
   await pi.ask(session, "go");
   assert.ok(made("a.txt"));
 });
+
+it("runs a waiting command once its session gets a mode of its own that allows it", async () => {
+  const above = await pi.asServer(
+    async (ctx) => await (await ctx.get(Things, {})).pi({}, ctx)
+  );
+
+  await setMode(above, "supervised");
+  const session = await sessionWith(undefined, [bash("touch a.txt"), "Done."]);
+  await pi.send(session, "go");
+  await pi.asked(ToolApproval.name);
+  await permissionsIn(session, "full-access");
+  await pi.answered(session);
+  assert.ok(made("a.txt"));
+  assert.equal(await pi.waiting(), 0);
+});

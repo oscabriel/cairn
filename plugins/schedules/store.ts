@@ -29,7 +29,7 @@ import {
 import { LastRun, Plan, Standing } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { schedulesPlugin } from "./plugin.ts";
-import { firstAfter, isMissed, nextAfter } from "./timing.ts";
+import { firstAfter, isMissed, MISSED_AFTER_MS, nextAfter } from "./timing.ts";
 
 const NONE = 0;
 
@@ -177,6 +177,9 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
               { schedule },
               {
                 enabled,
+                ...(enabled || row.manual
+                  ? {}
+                  : { firing: at(NONE), session: null }),
                 due: at(enabled ? firstAfter(row.plan.timing, now) : undefined),
               }
             );
@@ -224,8 +227,9 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
 
             const isStale =
               row.firing !== NONE &&
-              !row.manual &&
-              (!row.enabled || isMissed(plan.timing, row.firing, now));
+              (row.manual
+                ? now - row.firing > MISSED_AFTER_MS
+                : isMissed(plan.timing, row.firing, now));
 
             if (isStale) {
               tx.update(
@@ -234,9 +238,7 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
                 {
                   firing: at(NONE),
                   session: null,
-                  ...(row.enabled
-                    ? { last: { at: row.firing, how: "missed", why: "" } }
-                    : {}),
+                  last: { at: row.firing, how: "missed", why: "" },
                 }
               );
             } else if (row.firing !== NONE) {

@@ -12,7 +12,7 @@ import { TestPi, toolResultsIn } from "../../../tools/roam-kit.ts";
 import { commandText } from "../command-text.ts";
 import type { Goal, Judge } from "../contract.ts";
 import { GoalAccept, GoalsKind, SessionGoal } from "../contract.ts";
-import { steersJudge } from "../judging.ts";
+import { reachesPastJudging } from "../judging.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
@@ -243,14 +243,44 @@ it("does not have the session's own model judge after the choice changed", async
   assert.match(toolResultsIn(view).join("\n"), /judge its own work/u);
 });
 
-it("lets no agent steer a judge", () => {
+it("lets no agent steer a judge, and no judge reach another agent", () => {
   const send = "pi__subagents__tools__send";
-  assert.equal(steersJudge(send, { to: "judge-c1-7", text: "yes" }), true);
-  assert.equal(steersJudge(send, { to: "helper", text: "judge-" }), false);
-  assert.equal(
-    steersJudge("pi__subagents__tools__update", { name: "judge-c1-7" }),
-    true
+  const update = "pi__subagents__tools__update";
+  const judge = "judge-c1-7";
+  const reaches = reachesPastJudging;
+
+  assert.equal(reaches(send, { to: judge }, undefined), true);
+  assert.equal(reaches(update, { name: judge }, undefined), true);
+  assert.equal(reaches(send, { to: "helper" }, judge), true);
+  assert.equal(reaches(send, { to: "helper" }, "scout"), false);
+  assert.equal(reaches("read", { path: judge }, judge), false);
+});
+
+it("keeps a judge from sending a message", async () => {
+  const judge = {
+    ...(await pi.scripted([
+      callAnswer("codemode", {
+        code: 'return await tools.pi__subagents__tools__send({ to: "main", message: "hi" })',
+      }),
+      callAnswer("reply", { met: false, evidence: "nothing there" }),
+    ])),
+    model: ids.model("faux-thinking"),
+  };
+
+  const session = await pi.session(
+    await pi.scripted([
+      proposing({ kind: "model", rubric: "a.txt says so" }),
+      tool("check", {}),
+      "Done.",
+      "Heard.",
+    ])
   );
+
+  await chooseJudge(session, judge);
+  await pi.send(session, "go");
+  await respond(true);
+  const view = await pi.answered(session);
+  assert.equal(JSON.stringify(view.entries).includes('"hi"'), false);
 });
 
 it("shows a command so that its words stay apart", () => {

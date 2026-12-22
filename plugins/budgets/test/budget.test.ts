@@ -17,10 +17,15 @@ import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { callAnswer, within } from "@earendil-works/pi-roam/v1/testing";
 
 import { TestPi, toolResultsIn } from "../../../tools/roam-kit.ts";
+import { PermissionsKind, ToolApproval } from "../../permissions/contract.ts";
 import { BudgetKind, BudgetRaise, SessionSpend } from "../contract.ts";
 import type { Limits } from "../line.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
+
+const PERMISSIONS = fileURLToPath(
+  new URL("../../permissions", import.meta.url)
+);
 
 let pi: TestPi;
 
@@ -31,6 +36,20 @@ beforeEach(async () => {
 afterEach(async () => {
   await pi.close();
 });
+
+const budgetAt = async (session: SessionId, limits: Limits): Promise<void> => {
+  const thing = await pi.thingIn(session, BudgetKind);
+
+  await pi.asOwner(async (ctx) => {
+    const edit = withTicks(
+      await ctx.get(BudgetKind.contract, { workspace: session, thing }),
+      "edit"
+    );
+
+    assert.ok(edit);
+    await edit.setLimits(limits, ctx);
+  });
+};
 
 const made = (name: string): boolean => existsSync(path.join(pi.folder, name));
 
@@ -190,18 +209,7 @@ it("raises from the limits that hold when a person says yes", async () => {
 
   await pi.send(session, "go");
   const request = await pi.asked(BudgetRaise.name);
-  const thing = await pi.thingIn(session, BudgetKind);
-
-  await pi.asOwner(async (ctx) => {
-    const edit = withTicks(
-      await ctx.get(BudgetKind.contract, { workspace: session, thing }),
-      "edit"
-    );
-
-    assert.ok(edit);
-    await edit.setLimits({ dollars: null, tokens: 2 }, ctx);
-  });
-
+  await budgetAt(session, { dollars: null, tokens: 2 });
   await delay(700);
   await raise(request);
   await pi.answered(session);
@@ -230,4 +238,80 @@ it("keeps a session's own agents from removing its budget", async () => {
       isChordError(error, "forbidden")
     );
   });
+});
+
+const parkedAtLimit = async (): Promise<SessionId> => {
+  const session = await sessionWith({ dollars: null, tokens: 1 }, [
+    bash("touch a.txt"),
+    "Done.",
+  ]);
+
+  await pi.send(session, "go");
+  await pi.asked(BudgetRaise.name);
+
+  return session;
+};
+
+it("goes on and closes the question once the limit no longer holds", async () => {
+  const session = await parkedAtLimit();
+  await budgetAt(session, { dollars: null, tokens: 9_000_000 });
+  await pi.answered(session);
+  assert.ok(made("a.txt"));
+  assert.equal(await pi.waiting(), 0);
+});
+
+it("goes on and closes the question once the budget is removed", async () => {
+  const session = await parkedAtLimit();
+  const thing = await pi.thingIn(session, BudgetKind);
+
+  await pi.asOwner(async (ctx) => {
+    const here = await ctx.get(Workspace, { workspace: session });
+    assert.ok(here.removeThing);
+    await here.removeThing({ thing }, ctx);
+  });
+
+  await pi.answered(session);
+  assert.ok(made("a.txt"));
+  assert.equal(await pi.waiting(), 0);
+});
+
+it("raises once for each yes, also when the call then waits for something else", async () => {
+  await pi.close();
+  pi = await TestPi.open([ROOT, PERMISSIONS]);
+
+  const session = await sessionWith({ dollars: null, tokens: 1 }, [
+    bash("touch a.txt"),
+    "Done.",
+  ]);
+
+  await pi.asServer(async (ctx) => {
+    await makeThing(
+      await ctx.get(Things, {}),
+      PermissionsKind,
+      {
+        workspace: session,
+        name: "Permissions",
+        input: { mode: "supervised" },
+        by: { kind: "person", person: pi.owner.person },
+      },
+      ctx
+    );
+  });
+
+  await pi.send(session, "go");
+  await raise(await pi.asked(BudgetRaise.name));
+  const request = await pi.asked(ToolApproval.name);
+  await budgetAt(session, { dollars: null, tokens: 2 });
+
+  await pi.asOwner(async (ctx) => {
+    const asked = await ctx.get(Request, { request });
+    await asked.answer?.({ answer: { allow: true, remember: false } }, ctx);
+  });
+
+  const view = await pi.viewWhen(session, "the refusal", (now) =>
+    toolResultsIn(now).some((text) => text.includes("Make the call again"))
+  );
+
+  assert.equal(made("a.txt"), false);
+  assert.equal(toolResultsIn(view).length, 1);
 });

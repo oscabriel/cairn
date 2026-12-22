@@ -21,6 +21,7 @@ import {
 import {
   makeWorkspace,
   ServerRuntime,
+  SessionAccess,
   Things,
   WorkspaceKindOf,
 } from "@earendil-works/pi-roam/v1/server";
@@ -74,6 +75,24 @@ const newSession = async (
   return workspace;
 };
 
+const mayMessage = async (
+  maker: Firing["maker"],
+  place: WorkspaceId,
+  root: Root
+): Promise<boolean> => {
+  const access = await root.get(SessionAccess, {
+    session: sessionOf(place),
+    callerKey: callerKeyOf(maker),
+  });
+
+  const answer = await until(access.answer, () => true, root);
+
+  return (
+    answer?.ticks.includes(maker.kind === "person" ? "send" : "configure") ===
+    true
+  );
+};
+
 const sentTo = async (firing: Firing, root: Root): Promise<Outcome> => {
   const { schedule, place, maker, plan, slot, manual } = firing;
   const things = await root.get(Things, {});
@@ -103,6 +122,13 @@ const sentTo = async (firing: Firing, root: Root): Promise<Outcome> => {
   }
 
   const inSession = kind === SessionWorkspace.name;
+
+  if (inSession && !(await mayMessage(maker, place, root))) {
+    return {
+      how: "failed",
+      why: "Whoever saved it last may no longer write to this session.",
+    };
+  }
 
   if (!inSession && home?.makes?.includes(SessionWorkspace.name) !== true) {
     return {

@@ -1,4 +1,4 @@
-import type { Context } from "@earendil-works/pi-roam/v1";
+import type { Context, RequestId } from "@earendil-works/pi-roam/v1";
 import { defineDoc } from "@earendil-works/pi-roam/v1/worker";
 import type { TaskId, UsageState } from "@earendil-works/pi-roam/v1/worker";
 import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
@@ -24,7 +24,10 @@ type Ledger = {
   asker: number | null;
   waiting: Array<number>;
   stopped: boolean;
+  applied: Array<string>;
 };
+
+const APPLIED_KEPT = 200;
 
 const LedgerDoc = defineDoc<Ledger>({
   kind: budgetsPlugin.id("ledger"),
@@ -36,6 +39,7 @@ const LedgerDoc = defineDoc<Ledger>({
     asker: null,
     waiting: [],
     stopped: false,
+    applied: [],
   }),
   checkpointWhen: () => true,
 });
@@ -60,7 +64,13 @@ export const spentOf = (usage: UsageState): Spent => {
 export interface Position {
   readonly line: Limits;
   readonly stopped: boolean;
+  readonly applied: ReadonlyArray<string>;
 }
+
+export type Outcome =
+  | { readonly kind: "line"; readonly line: Limits }
+  | { readonly kind: "stopped" }
+  | { readonly kind: "dropped" };
 
 export const positionOf = async (
   durable: Durable,
@@ -80,6 +90,7 @@ export const positionOf = async (
     return {
       line: { ...ledger.line },
       stopped: ledger.stopped,
+      applied: [...ledger.applied],
     };
   }, context);
 
@@ -122,17 +133,24 @@ export const settleAsking = async (
   durable: Durable,
   settled: {
     readonly task: TaskId;
-    readonly line: Limits | undefined;
+    readonly request: RequestId | undefined;
+    readonly to: Outcome;
   },
   context: Context
 ): Promise<ReadonlyArray<TaskId>> =>
   await durable.commit(async (tx) => {
     const ledger = await tx.doc(LedgerDoc);
 
-    if (settled.line === undefined) {
+    const { request, to } = settled;
+
+    if (to.kind === "stopped") {
       ledger.stopped = true;
-    } else {
-      ledger.line = { ...settled.line };
+    } else if (to.kind === "line") {
+      ledger.line = { ...to.line };
+    }
+
+    if (request !== undefined && !ledger.applied.includes(request)) {
+      ledger.applied = [...ledger.applied, request].slice(-APPLIED_KEPT);
     }
 
     if (ledger.asker === settled.task) {

@@ -19,8 +19,10 @@ import {
   union,
   withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type {
+  ConversationId,
   HookApi,
   ToolExecutionApi,
   ToolHookCall,
@@ -40,6 +42,7 @@ import {
   againWhen,
   answered,
   defineTool,
+  SessionSettings,
   thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 
@@ -52,7 +55,7 @@ import {
   Proposal,
   SessionGoal,
 } from "./contract.ts";
-import { judgeByCommand, judgeByModel, steersJudge } from "./judging.ts";
+import { judgeByCommand, judgeByModel, reachesPastJudging } from "./judging.ts";
 import { goalsPlugin } from "./plugin.ts";
 import { goalText, problemWith } from "./proposal.ts";
 
@@ -64,6 +67,7 @@ interface Working {
   readonly session: SessionId;
   readonly goal: () => Goal | null;
   readonly judge: () => ModelChoice | null;
+  readonly nameOf: (conversation: ConversationId) => string | undefined;
 }
 
 const goalIdOf = (api: { readonly taskId: unknown }): string =>
@@ -82,9 +86,15 @@ const goalWork = async (session: SessionId, ctx: Ctx<PiRoamPrincipal>) => {
 const askFirst =
   (at: Working) =>
   async (call: ToolHookCall, api: HookApi, context: Context) => {
-    if (steersJudge(call.name, call.arguments)) {
+    if (
+      reachesPastJudging(
+        call.name,
+        call.arguments,
+        at.nameOf(api.conversationId)
+      )
+    ) {
       return {
-        block: "A judge decides on its own. Wait for its verdict.",
+        block: "A judge decides on its own, from what it reads.",
       };
     }
 
@@ -296,6 +306,7 @@ const check = (at: Working) =>
 export default defineFacet((host) => {
   contribute(host, goalsPlugin.id("harness"), (self) => {
     const { session } = self.registry(WorkerRuntime).value;
+    const settings = self.registry(SessionSettings);
     const { goal } = self.get(SessionGoal, { session });
 
     thingHarness(self, GoalsKind, (things) => {
@@ -312,6 +323,13 @@ export default defineFacet((host) => {
         session,
         goal: () => goal.value,
         judge: () => use.judge.value,
+        nameOf: (conversation) => {
+          const now = settings.value;
+
+          return now?.known === true
+            ? now.conversations.get(conversationKey(conversation))?.name
+            : undefined;
+        },
       };
 
       return {

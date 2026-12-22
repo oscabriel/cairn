@@ -35,6 +35,7 @@ import type {
   OpenHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
+  againAll,
   againWhen,
   HarnessPlugins,
   HeldThings,
@@ -45,7 +46,7 @@ import {
 import type { SpendReport } from "./contract.ts";
 import { BudgetKind, BudgetRaise, InEffect, SessionSpend } from "./contract.ts";
 import { StopRun } from "./ending.ts";
-import type { Durable, Standing } from "./ledger.ts";
+import type { Durable, Outcome, Standing } from "./ledger.ts";
 import {
   orphanedWaiters,
   positionOf,
@@ -63,6 +64,9 @@ const LOOK_AGAIN_MS = 500;
 
 const STOPPED =
   "This session's budget is spent and no more was allowed, so this did not run. Your work ends here.";
+
+const SPENT_AGAIN =
+  "The budget was reached again after a person raised it for this call, so this did not run. Make the call again to ask for more.";
 
 const WHY = "This session reached its budget, so its agents stopped.";
 
@@ -84,7 +88,7 @@ const LINE = "line";
 
 interface Session {
   readonly session: SessionId;
-  readonly inEffect: Reference<typeof InEffect>;
+  readonly inEffect: () => Reference<typeof InEffect>;
   readonly holding: () => Holding | null | undefined;
   readonly harness: () => OpenHarness | undefined;
 }
@@ -95,7 +99,9 @@ type BudgetNow =
   | { readonly kind: "unreadable" }
   | { readonly kind: "known"; readonly standing: Standing };
 
-const budgetNow = ({ holding, inEffect }: Session): BudgetNow => {
+const budgetNow = ({ holding, ...at }: Session): BudgetNow => {
+  const inEffect = at.inEffect();
+
   if (inEffect.state.value.kind !== "live") {
     return { kind: "waiting" };
   }
@@ -199,46 +205,65 @@ const gate =
     const now = budgetNow(at);
     const open = at.harness();
 
-    if (now.kind === "none") {
-      return;
-    }
-
     if (now.kind === "waiting" || open === undefined) {
       return { sleep: { until: api.now() + LOOK_AGAIN_MS } };
     }
 
-    if (now.kind === "unreadable") {
-      return { block: "The agents may not read this session's budget." };
-    }
-
     const { durable } = open;
-    const { standing } = now;
-    const { line, stopped } = await positionOf(durable, standing, context);
-
-    if (stopped) {
-      return { block: STOPPED };
-    }
-
     const asked = await api.memo<Asked>(ASKED, context);
-    const spent = spentOf(await durable.usage(context));
 
-    const settle = async (to: Limits | undefined): Promise<void> => {
+    const settle = async (to: Outcome): Promise<void> => {
       await wake(
         durable,
-        await settleAsking(durable, { task: api.taskId, line: to }, context),
+        await settleAsking(
+          durable,
+          { task: api.taskId, request: asked?.request, to },
+          context
+        ),
         context
       );
 
       await report(at, context);
     };
 
-    if (!isReached(spent, line)) {
+    if (now.kind === "none") {
       if (asked !== undefined) {
         await withdraw(at.session, asked.request, context);
-        await settle(line);
+        await settle({ kind: "dropped" });
       }
 
       return;
+    }
+
+    if (now.kind === "unreadable") {
+      return { block: "The agents may not read this session's budget." };
+    }
+
+    const { standing } = now;
+
+    const { line, stopped, applied } = await positionOf(
+      durable,
+      standing,
+      context
+    );
+
+    if (stopped) {
+      return { block: STOPPED };
+    }
+
+    const spent = spentOf(await durable.usage(context));
+
+    if (!isReached(spent, line)) {
+      if (asked !== undefined) {
+        await withdraw(at.session, asked.request, context);
+        await settle({ kind: "line", line });
+      }
+
+      return;
+    }
+
+    if (asked !== undefined && applied.includes(asked.request)) {
+      return { block: SPENT_AGAIN };
     }
 
     if (asked !== undefined) {
@@ -251,7 +276,12 @@ const gate =
       if (settled?.kind === "value") {
         const allowed = settled.value.status === "resolved";
         await settle(
-          allowed ? lineAfter(asked, { spent, line, standing }) : undefined
+          allowed
+            ? {
+                kind: "line",
+                line: lineAfter(asked, { spent, line, standing }),
+              }
+            : { kind: "stopped" }
         );
 
         return allowed ? undefined : { block: STOPPED };
@@ -350,16 +380,27 @@ const onRunEnd =
     await report(at, context);
   };
 
+const wakesParkedCalls = () => hook(ToolTask, { beforeTool: async () => {} });
+
 export default defineFacet((host) => {
   contribute(host, budgetsPlugin.id("gate"), (self) => {
     const held = self.registry(HeldThings);
     const harness = self.registry(SessionHarness);
 
-    const { session } = self.registry(WorkerRuntime).value;
+    const runtime = self.registry(WorkerRuntime);
+    const { session } = runtime.value;
+
+    const inEffect = self.open(
+      async (context) =>
+        runtime.value.host.hold(InEffect, { session }, context),
+      async (reference) => {
+        reference.release();
+      }
+    );
 
     const at: Session = {
       session,
-      inEffect: self.get(InEffect, { session }),
+      inEffect: () => inEffect.value,
       holding: () => held.value,
       harness: () => harness.value,
     };
@@ -386,7 +427,13 @@ export default defineFacet((host) => {
 
       return read === undefined
         ? {}
-        : { again: againWhen([read.limits], (limits) => limits) };
+        : {
+            hooks: [wakesParkedCalls()],
+            again: againAll(
+              againWhen([read.limits], (limits) => limits),
+              againWhen([inEffect.value.thing], (thing) => thing)
+            ),
+          };
     });
   });
 });

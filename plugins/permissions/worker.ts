@@ -36,6 +36,7 @@ import type {
   OpenHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import {
+  againAll,
   againWhen,
   HarnessPlugins,
   HeldThings,
@@ -56,17 +57,14 @@ import { actionOf, verdictOf } from "./modes.ts";
 import { permissionsPlugin } from "./plugin.ts";
 import { fingerprint, shownCall } from "./shown-call.ts";
 
-type Asked = {
-  request: RequestId;
-  call: string;
-};
-
 type ModeNow =
   | { readonly kind: "known"; readonly standing: Standing | undefined }
   | { readonly kind: "waiting" }
   | { readonly kind: "unreadable" };
 
 const ASKED = permissionsPlugin.id("asked");
+
+const ASKED_ABOUT = permissionsPlugin.id("asked-about");
 
 const LOOK_AGAIN_MS = 500;
 
@@ -145,9 +143,13 @@ const refusal = (status: RequestSettledValue["status"]): string => {
 
 const withdraw = async (
   session: SessionId,
-  request: RequestId,
+  request: RequestId | undefined,
   context: Context
 ): Promise<void> => {
+  if (request === undefined) {
+    return;
+  }
+
   try {
     await chord(async (ctx) => {
       const writes = await ctx.get(SessionRequestWrites, { session });
@@ -197,7 +199,7 @@ const whereOf = async (
 interface Question {
   readonly open: OpenHarness;
   readonly where: Where;
-  readonly asked: Asked | undefined;
+  readonly asked: RequestId | undefined;
   readonly call: ToolHookCall;
 }
 
@@ -212,6 +214,14 @@ const askPerson = async (
     return {
       block: `This command is too long to show a person whole (${shown.length + hidden} characters). Put it in a file and run that.`,
     };
+  }
+
+  if (asked === undefined) {
+    await api.memo<string>(
+      ASKED_ABOUT,
+      fingerprint(call.name, call.arguments, where.key),
+      context
+    );
   }
 
   const invocation = withRequestInvocation(
@@ -234,18 +244,11 @@ const askPerson = async (
       throw error;
     }
 
-    return { request: asked.request, status: "open" as const };
+    return { request: asked, status: "open" as const };
   });
 
   if (asked === undefined) {
-    await api.memo<Asked>(
-      ASKED,
-      {
-        request: receipt.request,
-        call: fingerprint(call.name, call.arguments, where.key),
-      },
-      context
-    );
+    await api.memo<RequestId>(ASKED, receipt.request, context);
   }
 
   return receipt.status === "open" || receipt.status === "resolved"
@@ -256,7 +259,7 @@ const askPerson = async (
 const gate =
   (
     session: SessionId,
-    inEffect: Reference<typeof InEffect>,
+    inEffect: () => Reference<typeof InEffect>,
     holding: () => Holding | null | undefined,
     harness: () => OpenHarness | undefined
   ) =>
@@ -266,7 +269,7 @@ const gate =
     }
 
     const lookAgain = { sleep: { until: api.now() + LOOK_AGAIN_MS } };
-    const now = modeNow(holding(), inEffect);
+    const now = modeNow(holding(), inEffect());
     const open = harness();
 
     if (now.kind === "waiting" || open === undefined) {
@@ -281,14 +284,13 @@ const gate =
     }
 
     const { standing } = now;
-    const asked = await api.memo<Asked>(ASKED, context);
+    const asked = await api.memo<RequestId>(ASKED, context);
+    const askedAbout = await api.memo<string>(ASKED_ABOUT, context);
     const verdict =
       standing === undefined ? "allow" : verdictOf(standing.mode, call.name);
 
     if (standing === undefined || verdict !== "ask") {
-      if (asked !== undefined) {
-        await withdraw(session, asked.request, context);
-      }
+      await withdraw(session, asked, context);
 
       return verdict === "refuse"
         ? {
@@ -300,10 +302,10 @@ const gate =
     const where = await whereOf(open, holding(), api.conversationId, context);
 
     if (
-      asked !== undefined &&
-      asked.call !== fingerprint(call.name, call.arguments, where.key)
+      askedAbout !== undefined &&
+      askedAbout !== fingerprint(call.name, call.arguments, where.key)
     ) {
-      await withdraw(session, asked.request, context);
+      await withdraw(session, asked, context);
 
       return {
         block:
@@ -314,7 +316,7 @@ const gate =
     const settled =
       asked === undefined
         ? undefined
-        : await api.readSignal(RequestSettled, asked.request, context);
+        : await api.readSignal(RequestSettled, asked, context);
 
     if (settled?.kind === "value") {
       const answer = answerOf(settled.value.result);
@@ -331,9 +333,7 @@ const gate =
     }
 
     if (await isAllowed(open.durable, standing, call.name, context)) {
-      if (asked !== undefined) {
-        await withdraw(session, asked.request, context);
-      }
+      await withdraw(session, asked, context);
 
       return;
     }
@@ -343,10 +343,18 @@ const gate =
 
 export default defineFacet((host) => {
   contribute(host, permissionsPlugin.id("gate"), (self) => {
-    const { session } = self.registry(WorkerRuntime).value;
+    const runtime = self.registry(WorkerRuntime);
+    const { session } = runtime.value;
     const held = self.registry(HeldThings);
     const harness = self.registry(SessionHarness);
-    const inEffect = self.get(InEffect, { session });
+
+    const inEffect = self.open(
+      async (context) =>
+        runtime.value.host.hold(InEffect, { session }, context),
+      async (reference) => {
+        reference.release();
+      }
+    );
 
     self.contribute(HarnessPlugins, [
       defineExtension({
@@ -355,7 +363,7 @@ export default defineFacet((host) => {
           hook(ToolTask, {
             beforeTool: gate(
               session,
-              inEffect,
+              () => inEffect.value,
               () => held.value,
               () => harness.value
             ),
@@ -382,7 +390,10 @@ export default defineFacet((host) => {
           : {
               prompt: [section("cairn_permission_mode", () => text)],
             }),
-        again: againWhen([read.mode], (mode) => mode),
+        again: againAll(
+          againWhen([read.mode], (mode) => mode),
+          againWhen([inEffect.value.thing], (thing) => thing)
+        ),
       };
     });
   });

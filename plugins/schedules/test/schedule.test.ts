@@ -42,7 +42,8 @@ afterEach(async () => {
 
 const scheduleIn = async (
   workspace: WorkspaceId,
-  plan: Static<typeof Plan>
+  plan: Static<typeof Plan>,
+  maker: PagePerson = pi.owner
 ): Promise<ThingId> =>
   await pi.asServer(async (ctx) => {
     const made = await makeThing(
@@ -52,7 +53,7 @@ const scheduleIn = async (
         workspace,
         name: "Morning check",
         input: plan,
-        by: { kind: "person", person: pi.owner.person },
+        by: { kind: "person", person: maker.person },
       },
       ctx
     );
@@ -282,6 +283,10 @@ it("drops a claimed run once it is turned off, and says when one was missed", as
       { schedule, enabled: false, now: later(minute) },
       ctx
     );
+    await store.setEnabled(
+      { schedule, enabled: true, now: later(minute) },
+      ctx
+    );
     assert.deepEqual(await store.take({ now: later(minute + 1) }, ctx), []);
 
     await make();
@@ -290,4 +295,46 @@ it("drops a claimed run once it is turned off, and says when one was missed", as
     const page = await store.rows.one.page({ schedule }, 1, ctx);
     assert.equal(page.items[0]?.standing.last?.how, "missed");
   });
+});
+
+it("sends nothing to a session its maker may no longer write to", async () => {
+  const session = await pi.session(await pi.scripted(["Checked."]));
+  const eve = await person(
+    pi.server,
+    { name: "Eve", in: [session], role: "editor" },
+    context
+  );
+
+  const schedule = await scheduleIn(
+    session,
+    { prompt: "Check the builds", timing: { kind: "every", minutes: 60 } },
+    eve
+  );
+
+  await pi.asOwner(async (ctx) => {
+    const here = await ctx.get(Workspace, { workspace: session });
+    assert.ok(here.setRole);
+
+    await here.setRole(
+      { party: { kind: "person", person: eve.person }, role: "viewer" },
+      ctx
+    );
+  });
+
+  await runNow(session, schedule);
+  const { last } = await standingWhen(session, schedule, "failed");
+  assert.match(last?.why ?? "", /no longer/u);
+});
+
+it("messages a session for its own agents", async () => {
+  const code = `return await tools.cairn__schedules__schedule__make({
+    name: "Nightly", plan: { prompt: "Tidy up", timing: { kind: "every", minutes: 60 } } })`;
+
+  const session = await pi.session(
+    await pi.scripted([callAnswer("codemode", { code }), "Made.", "Tidied."])
+  );
+
+  await pi.ask(session, "go", "Made.");
+  await runNow(session, await pi.thingIn(session, ScheduleKind));
+  await pi.answered(session, "Tidied.");
 });

@@ -1,5 +1,10 @@
 import path from "node:path";
 
+import type {
+  ContentMatch,
+  ContentRange,
+  ContentSearchResult,
+} from "@cairn/domain/wire/Files";
 import {
   Context,
   Duration,
@@ -44,29 +49,6 @@ export const ContentQuery = Schema.Struct({
 });
 
 export type ContentQuery = typeof ContentQuery.Type;
-
-export const ContentRange = Schema.Struct({
-  start: Schema.Int,
-  end: Schema.Int,
-});
-
-export type ContentRange = typeof ContentRange.Type;
-
-export const ContentMatch = Schema.Struct({
-  path: Schema.String,
-  line: Schema.Int,
-  text: Schema.String,
-  ranges: Schema.Array(ContentRange),
-});
-
-export type ContentMatch = typeof ContentMatch.Type;
-
-export const ContentSearchResult = Schema.Struct({
-  matches: Schema.Array(ContentMatch),
-  truncated: Schema.Boolean,
-});
-
-export type ContentSearchResult = typeof ContentSearchResult.Type;
 
 const collected = Effect.fnUntraced(function* <E, R>(
   matches: Stream.Stream<ContentMatch, E, R>,

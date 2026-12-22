@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { BrainHealth } from "@cairn/domain/wire/Access";
 import { Clock, Effect, FileSystem, Option, Schema } from "effect";
 import { Headers, HttpServerResponse } from "effect/http";
 
@@ -15,6 +16,8 @@ export const WEB_BUILD_FILE = "cairn-build.json";
 const WebBuild = Schema.Struct({
   build: Schema.String.check(Schema.isNonEmpty()),
 });
+
+const encodeHealth = Schema.encodeSync(BrainHealth);
 
 const decodeWebBuild = Schema.decodeOption(Schema.fromJsonString(WebBuild));
 
@@ -110,18 +113,17 @@ export const makeHealthRoute = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fs)
     );
 
-    return json({
-      ok: true,
-      brainId: config.brainId,
-      name: config.name,
-      version: config.version,
-      protocolVersion: gate.descriptor.protocolVersion,
-      ...Option.match(build, {
-        onNone: () => ({}),
-        onSome: (served) => ({ build: served }),
-      }),
-      time: yield* Clock.currentTimeMillis,
-    });
+    return json(
+      encodeHealth({
+        ok: true,
+        brainId: config.brainId,
+        name: config.name,
+        version: config.version,
+        protocolVersion: gate.descriptor.protocolVersion,
+        build,
+        time: Option.some(yield* Clock.currentTimeMillis),
+      })
+    );
   });
 
   const handle: Route = (request, pathname) =>

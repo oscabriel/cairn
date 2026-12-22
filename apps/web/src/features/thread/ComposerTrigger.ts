@@ -6,9 +6,9 @@ import {
   SKILL_MENTION_SIGIL,
   STARTS_WITH_SKILL_SIGIL,
 } from "@cairn/domain/SkillMentions";
+import type { PathEntry } from "@cairn/domain/wire/Files";
 import { Option, Schema } from "effect";
 
-import type { PathEntry } from "../../queries/BrainWire.ts";
 import { linkDestinationCandidate } from "./FileLinks.ts";
 import { THREAD_LINK_PREFIX } from "./ThreadLinks.ts";
 

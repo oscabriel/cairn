@@ -1,5 +1,6 @@
-import { AttachmentRef, NonNegativeInt } from "@cairn/domain/Types";
 import { Schema } from "effect";
+
+import { AttachmentRef, NonNegativeInt } from "../Types.ts";
 
 export const TranscriptRole = Schema.Literals([
   "user",
@@ -156,6 +157,18 @@ export const TranscriptFrame = Schema.Union([
 
 export type TranscriptFrame = typeof TranscriptFrame.Type;
 
-export const HISTORY_PAGE_LIMIT = 50;
+export const ThreadFindMatch = Schema.Struct({
+  offset: NonNegativeInt,
+  entryId: NonNegativeInt,
+  count: NonNegativeInt,
+});
 
-export const HISTORY_MAX_LIMIT = 200;
+export type ThreadFindMatch = typeof ThreadFindMatch.Type;
+
+export const ThreadFindResult = Schema.Struct({
+  total: NonNegativeInt,
+  matches: Schema.Array(ThreadFindMatch),
+  truncated: Schema.Boolean,
+});
+
+export type ThreadFindResult = typeof ThreadFindResult.Type;

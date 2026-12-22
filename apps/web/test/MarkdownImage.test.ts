@@ -1,3 +1,4 @@
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Layer, Option, Redacted, Schema } from "effect";
 import { HttpClient } from "effect/http";
@@ -27,7 +28,6 @@ import { BrainAccess, BrainUnavailable } from "../src/queries/BrainAccess.ts";
 import { BrainHttp } from "../src/queries/BrainHttp.ts";
 import { FilePreview, FilePreviewQuery } from "../src/queries/FileQueries.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import { fakeHttpClient, jsonRoute, serverOf, urlOf } from "./FakeBrain.ts";
 import type { FakeServer, SeenRequest } from "./FakeBrain.ts";

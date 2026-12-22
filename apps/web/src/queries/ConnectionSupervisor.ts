@@ -1,4 +1,6 @@
 import type { BrainId } from "@cairn/domain/Ids";
+import { BRAIN_PROTOCOL_VERSION } from "@cairn/domain/wire/Access";
+import type { AuthDescriptor, BrainHealth } from "@cairn/domain/wire/Access";
 import {
   Clock,
   Context,
@@ -23,8 +25,6 @@ import type { BrainEntry } from "../domain/BrainCatalog.ts";
 import { BrainClock } from "./BrainClock.ts";
 import type { BrainRequestReason, BrainTarget } from "./BrainHttp.ts";
 import { BrainHttp, BrainRequestFailed } from "./BrainHttp.ts";
-import { BRAIN_PROTOCOL_VERSION } from "./BrainWire.ts";
-import type { AuthDescriptor, BrainHealth } from "./BrainWire.ts";
 import { BrainApiTransport, mountBrainUi } from "./CairnUi.ts";
 import type { BrainServices } from "./CairnUi.ts";
 import { HeldWebSocket } from "./HeldWebSocket.ts";

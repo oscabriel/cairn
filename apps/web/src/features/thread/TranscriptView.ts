@@ -16,6 +16,7 @@ import type {
 } from "@cairn/domain/PlanTools";
 import { AttachmentRef } from "@cairn/domain/Types";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
+import type { LiveToolSlot } from "@cairn/domain/wire/Transcript";
 import { Option, Schema } from "effect";
 import { UiSchema } from "effect/ui";
 import type { View } from "effect/ui";
@@ -33,7 +34,6 @@ import { Icon, StatusGlyph } from "../../kit/Icons.ts";
 import type { IconName, StatusMark } from "../../kit/Icons.ts";
 import { markOfTone, TONE_TEXT } from "../../kit/Tone.ts";
 import { isPreviewable } from "../../queries/FileQueries.ts";
-import type { LiveToolSlot } from "../../queries/TranscriptWire.ts";
 import {
   folderTail,
   machineTitleOr,

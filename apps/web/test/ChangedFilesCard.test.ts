@@ -7,6 +7,8 @@ import type {
   ChangedFiles,
   CheckpointLine,
 } from "@cairn/domain/views/ChangedFilesView";
+import type { ChangesSummary } from "@cairn/domain/wire/Changes";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Effect, Option, Predicate } from "effect";
 import { Component } from "effect/ui";
@@ -47,13 +49,11 @@ import type {
   DeriveContext,
   TimelineRow,
 } from "../src/features/thread/TranscriptModel.ts";
-import type { ChangesSummary } from "../src/queries/ChangesWire.ts";
 import {
   applyEvent,
   emptyTranscript,
   NO_LIVE_TEXT,
 } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   AT,

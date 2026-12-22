@@ -12,29 +12,32 @@ import {
   UPLOAD_URL_TTL_MILLIS,
 } from "@cairn/domain/AttachmentLimits";
 import type { Actor } from "@cairn/domain/Auth";
-import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
+import type { ThreadId } from "@cairn/domain/Ids";
+import { AttachmentId } from "@cairn/domain/Ids";
+import { PreparedAttachment } from "@cairn/domain/Types";
 import {
-  AttachmentName,
-  MimeType,
-  PositiveInt,
-  PreparedAttachment,
-} from "@cairn/domain/Types";
+  AssetUrl,
+  AssetUrlRequest,
+  AttachmentStatus,
+  UploadUrl,
+  UploadUrlRequest,
+} from "@cairn/domain/wire/Attachments";
+import type {
+  AttachmentResource,
+  AttachmentVariant,
+  ThreadFileResource,
+  AssetResource,
+} from "@cairn/domain/wire/Attachments";
 import { AttachmentIntake } from "@cairn/harness/attachments/AttachmentIntake";
 import { AttachmentStore } from "@cairn/harness/attachments/AttachmentStore";
-import type { AttachmentVariant } from "@cairn/harness/attachments/AttachmentStore";
 import { OCTET_STREAM } from "@cairn/harness/attachments/Sniff";
 import { Clock, Effect, Option, Result, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
 import { Headers, HttpServerResponse } from "effect/http";
 
 import { AuthGate } from "../auth/AuthGate.ts";
-import { AssetResource, SignedTokens } from "../auth/SignedTokens.ts";
-import type {
-  AssetClaims,
-  AttachmentResource,
-  SignedTokenRefused,
-  ThreadFileResource,
-} from "../auth/SignedTokens.ts";
+import { SignedTokens } from "../auth/SignedTokens.ts";
+import type { AssetClaims, SignedTokenRefused } from "../auth/SignedTokens.ts";
 import { hexOf } from "../auth/Tokens.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
 import { FolderFiles } from "../workspace/FolderFiles.ts";
@@ -63,44 +66,6 @@ export const ATTACHMENT_PREFIX = "/api/attachments/";
 export const ASSET_URL_PATH = "/api/assets/url";
 
 export const ASSET_PREFIX = "/api/assets/";
-
-export const UploadUrlRequest = Schema.Struct({
-  name: AttachmentName,
-  mimeType: MimeType,
-  sizeBytes: PositiveInt,
-});
-
-export type UploadUrlRequest = typeof UploadUrlRequest.Type;
-
-export const UploadUrlResponse = Schema.Struct({
-  attachmentId: AttachmentId,
-  uploadPath: Schema.String,
-  expiresAt: Schema.Int,
-});
-
-export type UploadUrlResponse = typeof UploadUrlResponse.Type;
-
-export const AttachmentStatus = Schema.Struct({
-  attachment: PreparedAttachment,
-  state: Schema.Literals(["pending", "claimed"]),
-  threadId: Schema.OptionFromNullOr(ThreadId),
-});
-
-export type AttachmentStatus = typeof AttachmentStatus.Type;
-
-export const AssetUrlRequest = Schema.Struct({
-  resource: AssetResource,
-  download: Schema.optionalKey(Schema.Boolean),
-});
-
-export type AssetUrlRequest = typeof AssetUrlRequest.Type;
-
-export const AssetUrlResponse = Schema.Struct({
-  url: Schema.String,
-  expiresAt: Schema.Int,
-});
-
-export type AssetUrlResponse = typeof AssetUrlResponse.Type;
 
 export interface AssetReply {
   readonly contentType: string;
@@ -147,9 +112,9 @@ const encodePrepared = Schema.encodeSync(PreparedAttachment);
 
 const encodeStatus = Schema.encodeSync(AttachmentStatus);
 
-const encodeUploadUrl = Schema.encodeSync(UploadUrlResponse);
+const encodeUploadUrl = Schema.encodeSync(UploadUrl);
 
-const encodeAssetUrl = Schema.encodeSync(AssetUrlResponse);
+const encodeAssetUrl = Schema.encodeSync(AssetUrl);
 
 const decodeAttachmentId = Schema.decodeUnknownOption(AttachmentId);
 

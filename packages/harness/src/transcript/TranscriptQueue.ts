@@ -1,28 +1,10 @@
-import { AttachmentRef, NonNegativeInt } from "@cairn/domain/Types";
+import { AttachmentRef } from "@cairn/domain/Types";
+import type { QueuedFrom, QueuedRow } from "@cairn/domain/wire/Transcript";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { InboxItem } from "@earendil-works/pi-durable";
 import { Option, Predicate, Schema } from "effect";
 
 import { NOTE_ENTRY_KIND, USER_ENTRY_KIND } from "./TranscriptProjection.ts";
-
-export const QueuedFrom = Schema.Literals(["user", "brain", "note"]);
-
-export type QueuedFrom = typeof QueuedFrom.Type;
-
-export const QueuedMode = Schema.Literals(["steer", "followUp"]);
-
-export type QueuedMode = typeof QueuedMode.Type;
-
-export const QueuedRow = Schema.Struct({
-  submissionId: NonNegativeInt,
-  requestId: Schema.OptionFromNullOr(Schema.String),
-  mode: QueuedMode,
-  from: QueuedFrom,
-  text: Schema.String,
-  attachments: Schema.Array(AttachmentRef),
-});
-
-export type QueuedRow = typeof QueuedRow.Type;
 
 export type QueuedInput = Exclude<InboxItem, { readonly mode: "write" }>;
 

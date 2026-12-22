@@ -1,3 +1,7 @@
+import {
+  THREAD_SEARCH_PATH,
+  ThreadSearchResult,
+} from "@cairn/domain/wire/ThreadSearch";
 import { Effect, Option, Result, Schema } from "effect";
 
 import { AuthGate } from "../auth/AuthGate.ts";
@@ -6,13 +10,10 @@ import {
   THREAD_SEARCH_MAX_LIMIT,
   ThreadSearch,
   ThreadSearchQuery,
-  ThreadSearchResult,
 } from "../rim/ThreadSearch.ts";
 import { actorOf } from "./Guard.ts";
 import { json, queryOf, refuse } from "./Http.ts";
 import type { Request, Route, RouteEffect } from "./Http.ts";
-
-export const THREAD_SEARCH_PATH = "/api/search/threads";
 
 const decodeQuery = Schema.decodeOption(ThreadSearchQuery);
 

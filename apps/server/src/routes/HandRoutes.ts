@@ -15,11 +15,6 @@ import {
   BrowseHandFoldersRequest,
   ClearHandFolderRequest,
   DiscoverHandRequest,
-  HandAnswer,
-  HandCheckAnswer,
-  HandDiscovery,
-  HandFolderAnswer,
-  HandFolderListing,
   HANDS_BROWSE_FOLDERS_PATH,
   HANDS_CHECK_PATH,
   HANDS_CLEAR_FOLDER_PATH,
@@ -29,6 +24,14 @@ import {
   HANDS_REMOVE_PATH,
   HANDS_SET_FOLDER_PATH,
   HANDS_UPDATE_PATH,
+  HandAnswer,
+  HandCheckAnswer,
+  HandDiscovery,
+  HandFolderAnswer,
+  HandFolderCleared,
+  HandFolderListing,
+  HandHeldRefusal,
+  HandRemoved,
   NamedHandRequest,
   ProbeHandRequest,
   RegisterHandRequest,
@@ -274,6 +277,12 @@ const foldersListed = (
   }
 };
 
+const encodeHeld = Schema.encodeSync(HandHeldRefusal);
+
+const encodeRemoved = Schema.encodeSync(HandRemoved);
+
+const encodeCleared = Schema.encodeSync(HandFolderCleared);
+
 const busyResponse = (
   machine: string,
   { threadIds, unconfirmed }: HandBusy,
@@ -281,21 +290,21 @@ const busyResponse = (
 ): Response =>
   threadIds.length > 0
     ? json(
-        {
-          code: "hand_busy" satisfies HandRefusalCode,
+        encodeHeld({
+          code: "hand_busy",
           message: `Work on ${machine} is starting or has not ended in ${threadsText(titles)}, so it cannot be changed or removed now. Stop the work or wait for it to end.`,
           threadIds,
           unconfirmed,
-        },
+        }),
         409
       )
     : json(
-        {
-          code: "hand_unconfirmed" satisfies HandRefusalCode,
+        encodeHeld({
+          code: "hand_unconfirmed",
           message: `${machine} has not confirmed the end of earlier work in ${threadsText(titles)}, so it cannot be changed or removed now. Wait until it answers. If it never will, remove it with force: true; Cairn then stops following that work, and its recorded outcome stays as it is.`,
           threadIds: unconfirmed,
           unconfirmed,
-        },
+        }),
         409
       );
 
@@ -589,7 +598,7 @@ export const makeHandRoutes = Effect.gen(function* () {
           : hands.whileIdle(name, removal);
         yield* changed("hand.removed", name);
 
-        return json({ removed: true });
+        return json(encodeRemoved({ removed: true }));
       })
   );
 
@@ -670,7 +679,7 @@ export const makeHandRoutes = Effect.gen(function* () {
         );
         yield* changed("hand.folder_cleared", name);
 
-        return json({ cleared: true });
+        return json(encodeCleared({ cleared: true }));
       })
   );
 

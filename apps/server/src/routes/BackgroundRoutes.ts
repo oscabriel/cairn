@@ -1,4 +1,5 @@
 import { ThreadId } from "@cairn/domain/Ids";
+import { BackgroundCommandStopped } from "@cairn/domain/wire/ThreadRequests";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import { piTaskId } from "@cairn/harness/pi/PiIds";
 import type { BackgroundStopOutcome } from "@cairn/harness/tools/BackgroundCommands";
@@ -15,6 +16,8 @@ export const BACKGROUND_STOP_ROUTE =
   /^\/api\/threads\/(?<threadId>[^/]+)\/background\/(?<commandId>\d+)\/stop$/u;
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+
+const encodeStopped = Schema.encodeSync(BackgroundCommandStopped);
 
 const decodedSegment = (raw: string): Option.Option<string> =>
   Option.liftThrowable(() => decodeURIComponent(raw))();
@@ -36,7 +39,7 @@ export const stopReplyOf = (outcome: BackgroundStopOutcome): Response => {
         "command_ended",
         "This background command had already ended, so nothing was stopped."
       )
-    : json({ outcome: "stopped" });
+    : json(encodeStopped({ outcome: "stopped" }));
 };
 
 export const makeBackgroundRoutes = Effect.gen(function* () {

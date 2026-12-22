@@ -1,5 +1,6 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import type { TodoStatus } from "@cairn/domain/PlanTools";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { Duration, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Subscription, UiSchema } from "effect/ui";
@@ -11,7 +12,6 @@ import type { StatusMark } from "../../kit/Icons.ts";
 import { brainClockTicks } from "../../queries/BrainClock.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
-import type { TranscriptItem } from "../../queries/TranscriptWire.ts";
 import { latestTodoSteps } from "./PlanArtifacts.ts";
 import type { TodoStep, TodoSteps } from "./PlanArtifacts.ts";
 import { formatElapsed } from "./TimeFormat.ts";

@@ -4,6 +4,8 @@ import { AccountId, BrainId, DeviceId, ThreadId } from "@cairn/domain/Ids";
 import { ModelSpec, Title } from "@cairn/domain/Types";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
 import type { UsagePage } from "@cairn/domain/views/UsagePageView";
+import type { ExecutorStatus } from "@cairn/domain/wire/Executor";
+import type { ProviderMethods } from "@cairn/domain/wire/Providers";
 import { assert, describe, it, layer } from "@effect/vitest";
 import { DateTime, Effect, Layer, Option } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
@@ -29,10 +31,6 @@ import {
   LinkPeer,
   RefreshProvider,
 } from "../src/queries/BrainCommands.ts";
-import type {
-  ExecutorStatus,
-  ProviderMethods,
-} from "../src/queries/BrainWire.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import { SaveClientSettings } from "../src/queries/ClientCommands.ts";
 import {
@@ -437,6 +435,7 @@ describe("settings: providers", () => {
         accountId: AccountId.make("account-go"),
         health: "ok",
         models: ["opencode-go/glm-5", "opencode-go/kimi-k3"],
+        problem: Option.none(),
         message: Option.none(),
       })
         .emitted(
@@ -574,6 +573,7 @@ describe("settings: providers", () => {
         accountId: ENDPOINT_ACCOUNT,
         health: "ok",
         models: [SHED_SMALL, "openai-compatible/shed-large"],
+        problem: Option.none(),
         message: Option.none(),
       })
         .expect(HtmlLocator.role("status"))
@@ -583,6 +583,7 @@ describe("settings: providers", () => {
           accountId: ENDPOINT_ACCOUNT,
           health: "failing",
           models: [SHED_SMALL],
+          problem: Option.none(),
           message: Option.some(UNANSWERED),
         })
         .expect(HtmlLocator.role("alert"))

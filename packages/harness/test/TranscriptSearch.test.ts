@@ -1,7 +1,7 @@
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 
-import type { TranscriptItem } from "../src/transcript/TranscriptProjection.ts";
 import {
   searchItems,
   searchTranscript,

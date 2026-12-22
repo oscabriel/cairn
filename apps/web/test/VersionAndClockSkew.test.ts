@@ -1,4 +1,9 @@
 import type { BrainId } from "@cairn/domain/Ids";
+import { BRAIN_PROTOCOL_VERSION } from "@cairn/domain/wire/Access";
+import type {
+  TranscriptItem,
+  TranscriptWindow,
+} from "@cairn/domain/wire/Transcript";
 import { assert, describe, expect, it } from "@effect/vitest";
 import {
   Cause,
@@ -38,7 +43,6 @@ import { todoClockTicks } from "../src/features/thread/TodoStepsPanel.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import { BrainClock, offsetOfReading } from "../src/queries/BrainClock.ts";
 import type { BrainTarget } from "../src/queries/BrainHttp.ts";
-import { BRAIN_PROTOCOL_VERSION } from "../src/queries/BrainWire.ts";
 import {
   ConnectionSupervisor,
   ConnectionWake,
@@ -56,10 +60,6 @@ import type {
   TranscriptKey,
   TranscriptState,
 } from "../src/queries/TranscriptState.ts";
-import type {
-  TranscriptItem,
-  TranscriptWindow,
-} from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import type { Dial, FakeServer, SeenRequest } from "./FakeBrain.ts";
 import {

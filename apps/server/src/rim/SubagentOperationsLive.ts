@@ -97,6 +97,7 @@ import { SettingsView } from "@cairn/domain/views/SettingsView";
 import type { ProviderLine } from "@cairn/domain/views/SettingsView";
 import { ThreadDetailView } from "@cairn/domain/views/ThreadDetailView";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
+import type { QueuedRow } from "@cairn/domain/wire/Transcript";
 import type { HandThread } from "@cairn/harness/hands/HandLedger";
 import { durable } from "@cairn/harness/pi/Durable";
 import type { PiDurableError } from "@cairn/harness/pi/Durable";
@@ -167,7 +168,6 @@ import type {
   SubagentOutput,
   SubagentSummary,
 } from "@cairn/harness/tools/SubagentTools";
-import type { QueuedRow } from "@cairn/harness/transcript/TranscriptQueue";
 import {
   DateTime,
   Duration,

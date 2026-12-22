@@ -1,8 +1,9 @@
 import { ApprovalId, ThreadId } from "@cairn/domain/Ids";
+import { SecretProvided } from "@cairn/domain/wire/ThreadRequests";
 import { Effect, Schema } from "effect";
 import { Command } from "effect/ui";
 
-import { BrainHttp, BrainRequestFailed, SecretProvided } from "./BrainHttp.ts";
+import { BrainHttp, BrainRequestFailed } from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
 
 export class ProvideSecret extends Command.Service<ProvideSecret>()(

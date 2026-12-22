@@ -1,16 +1,18 @@
 import type { ThreadId } from "@cairn/domain/Ids";
 import type { TurnInputKind } from "@cairn/domain/Ports";
+import type {
+  QueueState,
+  TranscriptEvent,
+} from "@cairn/domain/wire/Transcript";
 import type { FauxResponseStep } from "@earendil-works/pi-ai";
 import type { ConversationId, EntryRecord } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { Context, Effect, Layer, Option, Queue, Stream } from "effect";
 
 import type { PiHarness } from "../src/pi/PiHarness.ts";
-import type { QueueState } from "../src/transcript/QueueState.ts";
 import { TranscriptHub } from "../src/transcript/TranscriptHub.ts";
 import { TranscriptSource } from "../src/transcript/TranscriptSource.ts";
 import { TranscriptStream } from "../src/transcript/TranscriptStream.ts";
-import type { TranscriptEvent } from "../src/transcript/TranscriptStream.ts";
 import {
   request,
   runTurn,

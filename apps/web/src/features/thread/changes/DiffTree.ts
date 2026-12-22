@@ -1,6 +1,5 @@
+import type { ChangedEntry } from "@cairn/domain/wire/Changes";
 import { Option } from "effect";
-
-import type { ChangedEntry } from "../../../queries/ChangesWire.ts";
 
 export interface DiffStat {
   readonly added: number;

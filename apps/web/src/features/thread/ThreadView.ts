@@ -34,6 +34,10 @@ import type {
   ApprovalLine,
   ThreadDetail,
 } from "@cairn/domain/views/ThreadDetailView";
+import type {
+  ThreadFindMatch,
+  TranscriptItem,
+} from "@cairn/domain/wire/Transcript";
 import {
   DateTime,
   Duration,
@@ -72,14 +76,12 @@ import {
   LoadTranscriptThrough,
   ThreadFindQuery,
 } from "../../queries/BrainCommands.ts";
-import type { ThreadFindMatch } from "../../queries/BrainHttp.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { CarryDraft, CopyText, MintId } from "../../queries/ClientCommands.ts";
 import { PageOutcome } from "../../queries/TranscriptPaging.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import { hasEarlier } from "../../queries/TranscriptState.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
-import type { TranscriptItem } from "../../queries/TranscriptWire.ts";
 import {
   fitsViewport,
   placeShowing,

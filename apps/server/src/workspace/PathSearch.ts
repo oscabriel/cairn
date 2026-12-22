@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import type { PathEntry, PathSearchResult } from "@cairn/domain/wire/Files";
 import {
   Cache,
   Context,
@@ -8,12 +9,9 @@ import {
   FileSystem,
   Layer,
   Option,
-  Schema,
   Stream,
 } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-
-import { EntryKind } from "./FolderFiles.ts";
 
 export const PATH_INDEX_LIMIT = 25_000;
 
@@ -33,20 +31,6 @@ export const WALK_SKIPPED: ReadonlySet<string> = new Set([
 ]);
 
 export const WALK_DEPTH = 12;
-
-export const PathEntry = Schema.Struct({
-  path: Schema.String,
-  kind: EntryKind,
-});
-
-export type PathEntry = typeof PathEntry.Type;
-
-export const PathSearchResult = Schema.Struct({
-  entries: Schema.Array(PathEntry),
-  truncated: Schema.Boolean,
-});
-
-export type PathSearchResult = typeof PathSearchResult.Type;
 
 export interface PathIndex {
   readonly entries: ReadonlyArray<PathEntry>;

@@ -1,4 +1,5 @@
 import { ThreadId } from "@cairn/domain/Ids";
+import { ThreadToolsListing } from "@cairn/domain/wire/ThreadRequests";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import { Effect, Option, Result, Schema } from "effect";
 
@@ -12,18 +13,6 @@ import { guardThreadWith } from "./ThreadAccess.ts";
 
 export const THREAD_TOOLS_ROUTE =
   /^\/api\/threads\/(?<threadId>[^/]+)\/tools$/u;
-
-export const ThreadSkillListing = Schema.Struct({
-  name: Schema.String,
-  description: Schema.String,
-});
-
-export const ThreadToolsListing = Schema.Struct({
-  skills: Schema.Array(ThreadSkillListing),
-  runsOnPeer: Schema.Boolean,
-});
-
-export type ThreadToolsListing = typeof ThreadToolsListing.Type;
 
 const encodeListing = Schema.encodeSync(ThreadToolsListing);
 

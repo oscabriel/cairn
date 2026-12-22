@@ -12,7 +12,7 @@ import {
   HandSystem,
   HandTitle,
 } from "./HandStatus.ts";
-import { ProjectId } from "./Ids.ts";
+import { ProjectId, ThreadId } from "./Ids.ts";
 import { DisplayText, HandName, HandPath, Title } from "./Types.ts";
 
 export const HANDS_PROBE_PATH = "/api/hands/probe";
@@ -140,3 +140,26 @@ export const HandRefusalCode = Schema.Literals([
 ]);
 
 export type HandRefusalCode = typeof HandRefusalCode.Type;
+
+export const HandRemoved = Schema.Struct({ removed: Schema.Literal(true) });
+
+export type HandRemoved = typeof HandRemoved.Type;
+
+export const HandFolderCleared = Schema.Struct({
+  cleared: Schema.Literal(true),
+});
+
+export type HandFolderCleared = typeof HandFolderCleared.Type;
+
+export const HandHeldCode = Schema.Literals(["hand_busy", "hand_unconfirmed"]);
+
+export type HandHeldCode = typeof HandHeldCode.Type;
+
+export const HandHeldRefusal = Schema.Struct({
+  code: HandHeldCode,
+  message: Schema.String,
+  threadIds: Schema.Array(ThreadId),
+  unconfirmed: Schema.Array(ThreadId),
+});
+
+export type HandHeldRefusal = typeof HandHeldRefusal.Type;

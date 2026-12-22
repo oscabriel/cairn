@@ -1,12 +1,12 @@
 import type { ThreadId } from "@cairn/domain/Ids";
-import { Option } from "effect";
-
-import type { ContentRange } from "../../queries/ContentSearchWire.ts";
-import { searchableThreadQuery } from "../../queries/ThreadSearchWire.ts";
+import type { ContentRange } from "@cairn/domain/wire/Files";
 import type {
   MessageSource,
   ThreadSearchHit,
-} from "../../queries/ThreadSearchWire.ts";
+} from "@cairn/domain/wire/ThreadSearch";
+import { Option } from "effect";
+
+import { searchableThreadQuery } from "../../queries/SearchedThreads.ts";
 import { titleOr } from "../Describe.ts";
 import type { PickRow } from "./PaletteFiles.ts";
 import { PaletteTarget } from "./PaletteItems.ts";

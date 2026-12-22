@@ -13,6 +13,7 @@ import {
   ThinkingLevel,
 } from "@cairn/domain/Types";
 import type { CredentialSource } from "@cairn/domain/Types";
+import type { ProviderDescriptor } from "@cairn/domain/wire/Providers";
 import type {
   Api,
   ApiKeyAuth,
@@ -54,7 +55,6 @@ import {
   refuseApiKey,
   refuseOAuth,
 } from "./ProviderAuthMethod.ts";
-import type { ProviderDescriptor } from "./ProviderAuthMethod.ts";
 
 export class ExtraProviders extends Context.Reference<ReadonlyArray<Provider>>(
   "cairn/harness/providers/ProviderRegistry/ExtraProviders",

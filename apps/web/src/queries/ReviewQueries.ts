@@ -1,12 +1,16 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import {
+  CommitList,
+  FilePatch,
+  ReviewSummary,
+} from "@cairn/domain/wire/Changes";
 import { Effect, Schema } from "effect";
 import { Query } from "effect/ui";
 
 import { BrainAccess } from "./BrainAccess.ts";
 import { BrainCallFailed } from "./BrainCommands.ts";
 import { BrainHttp } from "./BrainHttp.ts";
-import { FilePatch } from "./ChangesWire.ts";
-import { CommitList, ReviewRange, ReviewSummary } from "./ReviewWire.ts";
+import { ReviewRange } from "./ReviewRange.ts";
 
 export class ReviewQuery extends Query.Service<ReviewQuery>()(
   "cairn/web/ReviewQuery",

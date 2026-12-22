@@ -7,6 +7,11 @@ import type {
   ShellSidebar,
   ThreadRow,
 } from "@cairn/domain/views/ShellSidebarView";
+import type {
+  TranscriptItem,
+  TranscriptRole,
+  TranscriptWindow,
+} from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import {
   Duration,
@@ -63,11 +68,6 @@ import type {
   TranscriptKey,
   TranscriptState,
 } from "../src/queries/TranscriptState.ts";
-import type {
-  TranscriptItem,
-  TranscriptRole,
-  TranscriptWindow,
-} from "../src/queries/TranscriptWire.ts";
 import type { Dial, FakeServer, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, pairAll, serverOf, urlOf } from "./FakeBrain.ts";
 import { machinesView } from "./Fixtures.ts";

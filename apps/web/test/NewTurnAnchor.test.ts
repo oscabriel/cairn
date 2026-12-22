@@ -1,3 +1,4 @@
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
@@ -9,7 +10,6 @@ import {
 } from "../src/features/thread/Composer.ts";
 import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import type { Rows } from "../src/timeline/list/Layout.ts";
 import { layoutOf } from "../src/timeline/list/Layout.ts";
 import { Message } from "../src/timeline/list/Message.ts";

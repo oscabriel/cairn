@@ -1,6 +1,9 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { AttachmentRef } from "@cairn/domain/Types";
+import type { QueueItemChange } from "@cairn/domain/wire/ThreadRequests";
+import { QueuedFrom } from "@cairn/domain/wire/Transcript";
+import type { QueueState, QueuedRow } from "@cairn/domain/wire/Transcript";
 import { Effect, Option, Schema, Stream } from "effect";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlSubscription } from "effect/ui/html";
@@ -25,11 +28,8 @@ import type {
   BrainCallFailed,
   SubmitFailed,
 } from "../../queries/BrainCommands.ts";
-import type { QueueItemChange } from "../../queries/BrainHttp.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
-import { QueuedFrom } from "../../queries/TranscriptWire.ts";
-import type { QueuedRow, QueueState } from "../../queries/TranscriptWire.ts";
 import { callFailureText } from "../Describe.ts";
 import { pressedKey } from "../shell/ThreadKeys.ts";
 import type { ThreadKeyPayload } from "../shell/ThreadKeys.ts";

@@ -1,5 +1,6 @@
 import type { RequestedApproval } from "@cairn/domain/aggregates/Approval";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { DateTime, Option } from "effect";
 import { describe, expect, it } from "vitest";
 
@@ -24,7 +25,6 @@ import type {
 } from "../src/features/thread/TranscriptModel.ts";
 import { stopBadgeText } from "../src/features/thread/TranscriptView.ts";
 import { NO_LIVE_TEXT } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { approvalLine, approvalOf } from "./Fixtures.ts";
 
 const STARTED = 1_765_000_000_000;

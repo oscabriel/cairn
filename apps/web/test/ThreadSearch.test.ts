@@ -1,5 +1,7 @@
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
+import type { ThreadSearchHit } from "@cairn/domain/wire/ThreadSearch";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Option, Stream } from "effect";
 import { Component } from "effect/ui";
@@ -32,18 +34,14 @@ import {
 } from "../src/features/thread/ThreadView.ts";
 import { LoadTranscriptThrough } from "../src/queries/BrainCommands.ts";
 import { BrainRequestFailed } from "../src/queries/BrainHttp.ts";
-import { threadSearchPath } from "../src/queries/ThreadSearchWire.ts";
-import type {
-  ThreadSearchHit,
-  SearchedThreads,
-} from "../src/queries/ThreadSearchWire.ts";
+import { threadSearchPath } from "../src/queries/SearchedThreads.ts";
+import type { SearchedThreads } from "../src/queries/SearchedThreads.ts";
 import {
   applyEarlier,
   applyEvent,
   emptyTranscript,
 } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,

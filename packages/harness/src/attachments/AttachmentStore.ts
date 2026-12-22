@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 
 import type { AttachmentId } from "@cairn/domain/Ids";
+import { AttachmentVariant } from "@cairn/domain/wire/Attachments";
 import {
   Context,
   Effect,
@@ -15,14 +16,6 @@ import {
 } from "effect";
 
 import { PARTIAL_TTL_MILLIS } from "./Limits.ts";
-
-export const AttachmentVariant = Schema.Literals([
-  "original",
-  "prepared",
-  "text",
-]);
-
-export type AttachmentVariant = typeof AttachmentVariant.Type;
 
 export interface ReceivedUpload {
   readonly bytes: Uint8Array;

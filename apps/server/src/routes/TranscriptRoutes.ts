@@ -8,36 +8,38 @@ import { Hand } from "@cairn/domain/aggregates/Hand";
 import { Project } from "@cairn/domain/aggregates/Project";
 import { canRetryLaunch, Thread } from "@cairn/domain/aggregates/Thread";
 import type { ThreadState } from "@cairn/domain/aggregates/Thread";
-import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
 import { machineText } from "@cairn/domain/HandStatus";
-import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
+import type { AttachmentId } from "@cairn/domain/Ids";
+import { ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { StartSubagent } from "@cairn/domain/sagas/StartSubagent";
 import { MESSAGE_TEXT_MAX_LENGTH } from "@cairn/domain/Types";
 import type { HandFolder, PreparedAttachment } from "@cairn/domain/Types";
+import type { UnavailableAttachment } from "@cairn/domain/wire/ThreadRequests";
 import {
-  compactRequestOf,
+  AcceptedTurn,
+  AttachmentsRefused,
+  MessageRequest,
   SlashCommandList,
-} from "@cairn/harness/context/SlashCommands";
+} from "@cairn/domain/wire/ThreadRequests";
+import {
+  ThreadFindResult,
+  TranscriptFrame,
+  TranscriptWindow,
+} from "@cairn/domain/wire/Transcript";
+import { compactRequestOf } from "@cairn/harness/context/SlashCommands";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import type {
   PiHarnessError,
   SubmittedTurn,
 } from "@cairn/harness/pi/PiHarness";
-import {
-  imageAt,
-  TranscriptWindow,
-} from "@cairn/harness/transcript/TranscriptProjection";
+import { imageAt } from "@cairn/harness/transcript/TranscriptProjection";
 import {
   FIND_MATCH_LIMIT,
   searchTranscript,
-  ThreadFindResult,
 } from "@cairn/harness/transcript/TranscriptSearch";
 import { TranscriptSource } from "@cairn/harness/transcript/TranscriptSource";
-import {
-  TranscriptEvent,
-  TranscriptStream,
-} from "@cairn/harness/transcript/TranscriptStream";
+import { TranscriptStream } from "@cairn/harness/transcript/TranscriptStream";
 import type { ResumePoint } from "@cairn/harness/transcript/TranscriptStream";
 import {
   Context,
@@ -99,28 +101,10 @@ export const HeartbeatInterval = Context.Reference<Duration.Duration>(
   { defaultValue: () => Duration.seconds(15) }
 );
 
-const HEARTBEAT: TranscriptEvent = { _tag: "Heartbeat" };
+const HEARTBEAT: TranscriptFrame = { _tag: "Heartbeat" };
 
 export const IMAGE_ROUTE =
   /^\/api\/threads\/(?<threadId>[^/]+)\/entries\/(?<entryId>\d+)\/images\/(?<index>\d+)$/u;
-
-export const TurnMode = Schema.Literals(["follow_up", "steer"]);
-
-export type TurnMode = typeof TurnMode.Type;
-
-export const MessageRequest = Schema.Struct({
-  text: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
-  attachments: Schema.optionalKey(
-    Schema.Array(AttachmentId).check(
-      Schema.isMaxLength(MAX_ATTACHMENTS_PER_MESSAGE)
-    )
-  ),
-  requestId: Schema.optionalKey(RequestId),
-  mode: Schema.optionalKey(TurnMode),
-  continue: Schema.optionalKey(Schema.Literal(true)),
-});
-
-export type MessageRequest = typeof MessageRequest.Type;
 
 const characterCount = (count: number): string => count.toLocaleString("en-US");
 
@@ -130,13 +114,6 @@ export const messageTooLong = (length: number): Response =>
     "message_too_long",
     `This message has ${characterCount(length)} characters, over the ${characterCount(MESSAGE_TEXT_MAX_LENGTH)} a message may hold, so nothing was sent. Shorten it, or attach the long text as a file.`
   );
-
-export const UnavailableAttachment = Schema.Struct({
-  attachmentId: AttachmentId,
-  reason: Schema.Literals(["missing", "claimed_elsewhere"]),
-});
-
-export type UnavailableAttachment = typeof UnavailableAttachment.Type;
 
 const claimableBy =
   (holders: ReadonlySet<ThreadId>, now: DateTime.Utc) =>
@@ -187,7 +164,9 @@ export const imageReplyOf = (mimeType: string): ImageReply => {
 
 const decodeBase64 = Schema.decodeUnknownOption(Schema.Uint8ArrayFromBase64);
 
-const encodeUnavailable = Schema.encodeSync(UnavailableAttachment);
+const encodeAttachmentsRefused = Schema.encodeSync(AttachmentsRefused);
+
+const encodeAccepted = Schema.encodeSync(AcceptedTurn);
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 
@@ -197,7 +176,7 @@ const encodeCommands = Schema.encodeSync(SlashCommandList);
 
 const encodeFound = Schema.encodeSync(ThreadFindResult);
 
-const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(TranscriptEvent));
+const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(TranscriptFrame));
 
 const nonNegativeInt = (text: string): Option.Option<number> => {
   const value = Number(text);
@@ -265,7 +244,7 @@ const answeredSubmit = (
   );
 
 const acceptedTurn = (requestId: RequestId): Response =>
-  json({ accepted: true, requestId }, 202);
+  json(encodeAccepted({ accepted: true, requestId }), 202);
 
 const submitted = (
   submit: Effect.Effect<void, PiHarnessError>,
@@ -463,7 +442,11 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         }).pipe(
           Effect.catchTag("ThreadNotOpen", () =>
             Effect.succeed(
-              json({ entriesOffset: 0, activeEntries: 0, items: [] })
+              json({
+                entriesOffset: 0,
+                activeEntries: 0,
+                items: [],
+              } satisfies typeof TranscriptWindow.Encoded)
             )
           ),
           Effect.catchCause((cause) =>
@@ -503,7 +486,13 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
           return json(encodeFound(searchTranscript(entries, query, limit)));
         }).pipe(
           Effect.catchTag("ThreadNotOpen", () =>
-            Effect.succeed(json({ total: 0, matches: [], truncated: false }))
+            Effect.succeed(
+              json({
+                total: 0,
+                matches: [],
+                truncated: false,
+              } satisfies typeof ThreadFindResult.Encoded)
+            )
           ),
           Effect.catchCause((cause) =>
             Effect.logWarning("could not search a transcript", cause).pipe(
@@ -684,14 +673,12 @@ export const makeTranscriptRoutes = Effect.gen(function* () {
         if (unavailable.length > 0) {
           return claimedRefused(
             json(
-              {
+              encodeAttachmentsRefused({
                 code: "attachment_unavailable",
                 message:
                   "Some attachments are gone or belong to another thread. Remove them and attach the files again.",
-                attachments: unavailable.map((entry) =>
-                  encodeUnavailable(entry)
-                ),
-              },
+                attachments: unavailable,
+              }),
               409
             )
           );

@@ -1,3 +1,4 @@
+import type { TranscriptWindow } from "@cairn/domain/wire/Transcript";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
@@ -10,7 +11,6 @@ import type {
   ContextUsage,
   TranscriptState,
 } from "../src/queries/TranscriptState.ts";
-import type { TranscriptWindow } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,

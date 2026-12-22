@@ -11,8 +11,6 @@ export const PROOF_WINDOW_SECONDS = 300;
 
 export const PROOF_MAX_LENGTH = 4096;
 
-export const PROOF_HEADER = "dpop";
-
 export const ES256_SIGNATURE_BYTES = 64;
 
 const Coordinate = Schema.String.check(

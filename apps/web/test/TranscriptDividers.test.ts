@@ -1,3 +1,4 @@
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
@@ -14,7 +15,6 @@ import {
   emptyTranscript,
   NO_LIVE_TEXT,
 } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import {
   ObserveList,
   ROW_KEY,

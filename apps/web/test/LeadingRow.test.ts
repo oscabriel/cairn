@@ -1,3 +1,4 @@
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
@@ -7,7 +8,6 @@ import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { LEADING_ROW_SPACE } from "../src/features/thread/TranscriptView.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,

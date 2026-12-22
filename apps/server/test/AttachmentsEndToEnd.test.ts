@@ -4,16 +4,13 @@ import path from "node:path";
 import { HTML_RENDER_TOOL } from "@cairn/domain/HtmlRender";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
+import { AssetUrl, UploadUrl } from "@cairn/domain/wire/Attachments";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Schema } from "effect";
 
 import { signWith } from "../src/auth/SignedTokens.ts";
-import {
-  AssetUrlResponse,
-  HTML_RENDER_POLICY,
-  UploadUrlResponse,
-} from "../src/routes/AttachmentRoutes.ts";
+import { HTML_RENDER_POLICY } from "../src/routes/AttachmentRoutes.ts";
 import {
   bearer,
   bootBrain,
@@ -144,9 +141,7 @@ const uploaded = Effect.fnUntraced(function* (
     mimeType,
     sizeBytes: bytes.length,
   });
-  const granted = yield* Schema.decodeUnknownEffect(UploadUrlResponse)(
-    asked.body
-  );
+  const granted = yield* Schema.decodeUnknownEffect(UploadUrl)(asked.body);
   const stored = yield* upload(brain, granted.uploadPath, bytes, mimeType);
 
   return { granted, stored };
@@ -163,9 +158,7 @@ const assetUrl = (
     { resource: { _tag: "Attachment", attachmentId, variant } },
     bearer(token)
   ).pipe(
-    Effect.flatMap((reply) =>
-      Schema.decodeUnknownEffect(AssetUrlResponse)(reply.body)
-    )
+    Effect.flatMap((reply) => Schema.decodeUnknownEffect(AssetUrl)(reply.body))
   );
 
 describe("attachments end to end", () => {
@@ -231,7 +224,7 @@ describe("attachments end to end", () => {
           sizeBytes: 10,
         }).pipe(
           Effect.flatMap((reply) =>
-            Schema.decodeUnknownEffect(UploadUrlResponse)(reply.body)
+            Schema.decodeUnknownEffect(UploadUrl)(reply.body)
           )
         );
         const short = yield* upload(

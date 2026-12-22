@@ -2,7 +2,8 @@ import {
   mayHoldSkillMention,
   skillMentionsOf,
 } from "@cairn/domain/SkillMentions";
-import { Array, Context, Effect, Layer, Option, Order, Schema } from "effect";
+import type { SlashCommand } from "@cairn/domain/wire/ThreadRequests";
+import { Array, Context, Effect, Layer, Option, Order } from "effect";
 
 import { AgentDir } from "./ContextSections.ts";
 import { makePiResources } from "./PiResources.ts";
@@ -174,27 +175,6 @@ export const mayHoldCommand = (text: string): boolean =>
 
 export const skillBlock = (skill: CatalogSkill, body: string): string =>
   `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
-
-export const SlashCommandKind = Schema.Literals([
-  "builtin",
-  "template",
-  "skill",
-]);
-
-export const SlashCommand = Schema.Struct({
-  kind: SlashCommandKind,
-  name: Schema.String,
-  description: Schema.String,
-  argumentHint: Schema.OptionFromNullOr(Schema.String),
-});
-
-export type SlashCommand = typeof SlashCommand.Type;
-
-export const SlashCommandList = Schema.Struct({
-  commands: Schema.Array(SlashCommand),
-});
-
-export type SlashCommandList = typeof SlashCommandList.Type;
 
 export const COMPACT_COMMAND_NAME = "compact";
 

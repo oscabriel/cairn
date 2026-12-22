@@ -1,7 +1,7 @@
+import type { BrainHealth } from "@cairn/domain/wire/Access";
 import { Context, Effect, Option, Predicate, Schema } from "effect";
 
 import type { BrainTarget } from "./BrainHttp.ts";
-import type { BrainHealth } from "./BrainWire.ts";
 
 export const RELOADED_FOR_KEY = "cairn:reloaded-for-build";
 

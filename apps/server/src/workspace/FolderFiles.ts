@@ -4,6 +4,13 @@ import type { FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { MAX_ATTACHMENT_BYTES } from "@cairn/domain/AttachmentLimits";
+import type {
+  DirectoryEntry,
+  DirectoryListing,
+  FileRead,
+  PathKind,
+} from "@cairn/domain/wire/Files";
+import { MediaFileKind, TextFileKind } from "@cairn/domain/wire/Files";
 import { OCTET_STREAM } from "@cairn/harness/attachments/Sniff";
 import {
   Context,
@@ -25,25 +32,12 @@ export const PATH_LIMIT = 4096;
 
 export const LISTING_PROBE_CONCURRENCY = 16;
 
-export const TextKind = Schema.Literals([
-  "text",
-  "markdown",
-  "delimited",
-  "html",
-]);
-
-export type TextKind = typeof TextKind.Type;
-
-export const MediaKind = Schema.Literals(["image", "pdf"]);
-
-export type MediaKind = typeof MediaKind.Type;
-
 export const ServedKind = Schema.Literals(["image", "pdf", "html", "download"]);
 
 export type ServedKind = typeof ServedKind.Type;
 
 export const TextFile = Schema.Struct({
-  kind: TextKind,
+  kind: TextFileKind,
   path: Schema.String,
   sizeBytes: Schema.Int,
   truncated: Schema.Boolean,
@@ -51,7 +45,7 @@ export const TextFile = Schema.Struct({
 });
 
 export const MediaFile = Schema.Struct({
-  kind: MediaKind,
+  kind: MediaFileKind,
   path: Schema.String,
   sizeBytes: Schema.Int,
   mimeType: Schema.String,
@@ -67,37 +61,6 @@ export const DirectoryFile = Schema.Struct({
   kind: Schema.Literal("directory"),
   path: Schema.String,
 });
-
-export const FileRead = Schema.Union([
-  TextFile,
-  MediaFile,
-  BinaryFile,
-  DirectoryFile,
-]);
-
-export type FileRead = typeof FileRead.Type;
-
-export const EntryKind = Schema.Literals(["file", "directory"]);
-
-export type EntryKind = typeof EntryKind.Type;
-
-export const ListingEntry = Schema.Struct({
-  name: Schema.String,
-  path: Schema.String,
-  kind: EntryKind,
-  sizeBytes: Schema.OptionFromNullOr(Schema.Int),
-});
-
-export type ListingEntry = typeof ListingEntry.Type;
-
-export const DirectoryListing = Schema.Struct({
-  path: Schema.String,
-  parent: Schema.OptionFromNullOr(Schema.String),
-  entries: Schema.Array(ListingEntry),
-  truncated: Schema.Boolean,
-});
-
-export type DirectoryListing = typeof DirectoryListing.Type;
 
 export const FileRefusal = Schema.Literals([
   "bad_path",
@@ -133,7 +96,7 @@ export interface ServedFile {
   readonly bytes: Uint8Array;
 }
 
-export type NameKind = TextKind | MediaKind | "plain";
+export type NameKind = TextFileKind | MediaFileKind | "plain";
 
 const MARKDOWN_EXTENSIONS = new Set([".md", ".mdx", ".markdown"]);
 
@@ -347,7 +310,7 @@ const statOf = (handle: FileHandle, shown: string) =>
     catch: openFailure(shown),
   });
 
-const kindRank = (kind: EntryKind): number => (kind === "directory" ? 0 : 1);
+const kindRank = (kind: PathKind): number => (kind === "directory" ? 0 : 1);
 
 const shownOf = (relative: string): string =>
   relative === "" ? "the thread's folder" : relative;
@@ -542,12 +505,12 @@ export class FolderFiles extends Context.Service<
             : Option.some(child);
 
         if (Option.isNone(target)) {
-          return Option.none<ListingEntry>();
+          return Option.none<DirectoryEntry>();
         }
 
         const info = yield* fs.stat(target.value).pipe(Effect.option);
 
-        return Option.flatMap(info, (found): Option.Option<ListingEntry> => {
+        return Option.flatMap(info, (found): Option.Option<DirectoryEntry> => {
           if (found.type === "Directory") {
             return Option.some({
               name: entry.name,

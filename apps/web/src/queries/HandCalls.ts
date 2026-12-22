@@ -1,4 +1,6 @@
 import {
+  HandFolderCleared,
+  HandRemoved,
   BrowseHandFoldersRequest,
   ClearHandFolderRequest,
   DiscoverHandRequest,
@@ -21,7 +23,7 @@ import { Command } from "effect/ui";
 import { BrainAccess, BrainUnavailable } from "./BrainAccess.ts";
 import { BrainCallFailed } from "./BrainCommands.ts";
 import { BrainHttp, BrainRequestFailed } from "./BrainHttp.ts";
-import { HandFolderCleared, HandIsHeld, HandRemoved } from "./HandWire.ts";
+import { HandIsHeld } from "./HandIsHeld.ts";
 
 const HandChangeFailed = Schema.Union([
   BrainRequestFailed,

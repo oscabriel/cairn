@@ -1,5 +1,10 @@
 import type { DeviceId } from "@cairn/domain/Ids";
 import {
+  IssuedSession,
+  PROOF_HEADER,
+  SESSION_PATH,
+} from "@cairn/domain/wire/Access";
+import {
   Clock,
   Context,
   DateTime,
@@ -9,7 +14,6 @@ import {
   Option,
   Redacted,
   Ref,
-  Schema,
   Semaphore,
 } from "effect";
 import {
@@ -31,21 +35,9 @@ import {
 } from "./DeviceKeys.ts";
 import type { DeviceKey } from "./DeviceKeys.ts";
 
-export const SESSION_PATH = "/api/auth/session";
-
-export const PROOF_HEADER = "dpop";
-
 export const RENEW_BEFORE = Duration.seconds(60);
 
 export const CLOCK_SKEW_TOLERANCE = Duration.seconds(30);
-
-export const IssuedSession = Schema.Struct({
-  accessToken: Schema.String,
-  tokenType: Schema.Literal("DPoP"),
-  expiresIn: Schema.Int,
-});
-
-export type IssuedSession = typeof IssuedSession.Type;
 
 export interface OfferedKey {
   readonly storageId: DeviceId;

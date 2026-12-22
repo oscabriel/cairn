@@ -11,6 +11,8 @@ import {
 } from "@cairn/domain/Types";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
 import type { SidebarFacts } from "@cairn/domain/views/ShellSidebarView";
+import { UnavailableAttachment } from "@cairn/domain/wire/ThreadRequests";
+import type { SlashCommand } from "@cairn/domain/wire/ThreadRequests";
 import {
   Duration,
   Effect,
@@ -76,14 +78,13 @@ import {
   SubmitTurn,
   VerifyDraftAttachments,
 } from "../../queries/BrainCommands.ts";
-import { UnavailableAttachment } from "../../queries/BrainWire.ts";
-import type { CommandScope, SlashCommand } from "../../queries/BrainWire.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import {
   CarryDraft,
   ClearDraft,
   MintId,
 } from "../../queries/ClientCommands.ts";
+import type { CommandScope } from "../../queries/CommandScope.ts";
 import {
   PATH_SEARCH_LIMIT,
   PathSearchQuery,

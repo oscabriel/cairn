@@ -4,15 +4,12 @@ import path from "node:path";
 
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
+import { ChangesSummary, FilePatch } from "@cairn/domain/wire/Changes";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Predicate, Schema } from "effect";
 
 import { peerToken } from "../src/auth/Tokens.ts";
-import {
-  ChangesSummary,
-  FilePatch,
-  PATCH_BYTE_LIMIT,
-} from "../src/workspace/CheckpointDiff.ts";
+import { PATCH_BYTE_LIMIT } from "../src/workspace/CheckpointDiff.ts";
 import {
   bearer,
   bootBrain,

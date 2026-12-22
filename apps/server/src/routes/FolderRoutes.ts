@@ -3,7 +3,13 @@ import path from "node:path";
 
 import { folderNameOf } from "@cairn/domain/FolderName";
 import { parseGitHubRepo } from "@cairn/domain/GitHubRepo";
-import { Title, WorkspacePath } from "@cairn/domain/Types";
+import type { FolderEntry } from "@cairn/domain/wire/Files";
+import {
+  CloneRepoRequest,
+  CreateRepoRequest,
+  FolderListing,
+  NewFolder,
+} from "@cairn/domain/wire/Files";
 import { Duration, Effect, FileSystem, Option, Result, Schema } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 
@@ -25,35 +31,13 @@ export const FIRST_COMMIT_LIMIT = Duration.seconds(20);
 
 export const FIRST_COMMIT_MESSAGE = "Initial commit";
 
-export const CloneRequest = Schema.Struct({
-  address: Schema.String.check(Schema.isMaxLength(2048)),
-  parent: WorkspacePath,
-});
+const encodeListing = Schema.encodeSync(FolderListing);
 
-export const CreateRequest = Schema.Struct({
-  title: Title,
-  parent: WorkspacePath,
-});
-
-export interface NewFolder {
-  readonly path: string;
-}
+const encodeNewFolder = Schema.encodeSync(NewFolder);
 
 type Placed = Result.Result<string, Response>;
 
 export const FOLDER_PROBE_CONCURRENCY = 16;
-
-export interface FolderEntry {
-  readonly name: string;
-  readonly path: string;
-  readonly isRepo: boolean;
-}
-
-export interface FolderListing {
-  readonly path: string;
-  readonly parent: string | null;
-  readonly folders: ReadonlyArray<FolderEntry>;
-}
 
 const isHidden = (name: string): boolean => name.startsWith(".");
 
@@ -145,7 +129,7 @@ export const makeFolderRoutes = Effect.gen(function* () {
 
     return {
       path: folder,
-      parent: parentOf(folder),
+      parent: Option.fromNullOr(parentOf(folder)),
       folders: found
         .flatMap((entry) => Option.toArray(entry))
         .toSorted((left, right) => left.name.localeCompare(right.name)),
@@ -173,7 +157,7 @@ export const makeFolderRoutes = Effect.gen(function* () {
       const folder = yield* nearestFolder(path.resolve(asked));
 
       return yield* listingOf(folder).pipe(
-        Effect.map((listing) => json(listing)),
+        Effect.map((listing) => json(encodeListing(listing))),
         Effect.catchTag("PlatformError", () =>
           Effect.succeed(
             refuse(409, "folder_unreadable", `The brain cannot read ${folder}.`)
@@ -255,7 +239,7 @@ export const makeFolderRoutes = Effect.gen(function* () {
         return actor.failure;
       }
 
-      const body = yield* readBody(request, CloneRequest);
+      const body = yield* readBody(request, CloneRepoRequest);
       const repo = Option.flatMap(body, (sent) =>
         parseGitHubRepo(sent.address)
       );
@@ -289,7 +273,7 @@ export const makeFolderRoutes = Effect.gen(function* () {
       }
 
       return Option.match(failed.value, {
-        onNone: () => json({ path: destination } satisfies NewFolder),
+        onNone: () => json(encodeNewFolder({ path: destination })),
         onSome: (reason) =>
           refuse(
             422,
@@ -311,7 +295,7 @@ export const makeFolderRoutes = Effect.gen(function* () {
         return actor.failure;
       }
 
-      const body = yield* readBody(request, CreateRequest);
+      const body = yield* readBody(request, CreateRepoRequest);
       const name = Option.flatMap(body, (sent) => folderNameOf(sent.title));
 
       if (Option.isNone(body) || Option.isNone(name)) {
@@ -347,7 +331,7 @@ export const makeFolderRoutes = Effect.gen(function* () {
 
       yield* firstCommit(destination);
 
-      return json({ path: destination } satisfies NewFolder);
+      return json(encodeNewFolder({ path: destination }));
     }).pipe(
       Effect.provideContext(services),
       Effect.catchTag("PlatformError", gitUnavailable)

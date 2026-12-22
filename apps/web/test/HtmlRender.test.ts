@@ -7,6 +7,7 @@ import {
 } from "@cairn/domain/HtmlRender";
 import type { HtmlRenderRef } from "@cairn/domain/HtmlRender";
 import { AttachmentId } from "@cairn/domain/Ids";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { Option } from "effect";
 import { describe, expect, it } from "vitest";
 
@@ -27,7 +28,6 @@ import type {
   TimelineRow,
 } from "../src/features/thread/TranscriptModel.ts";
 import { NO_LIVE_TEXT } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 
 const STARTED = 1_765_000_000_000;
 

@@ -5,11 +5,11 @@ import { RequestLaunch, Thread } from "@cairn/domain/aggregates/Thread";
 import { CurrentActor } from "@cairn/domain/Auth";
 import { BrainId, DeviceId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
+import { PairRequest } from "@cairn/domain/wire/Access";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import { describe, expect, it } from "@effect/vitest";
 import { Duration, Effect, Layer, Option, Schema } from "effect";
 
-import { PairRequest } from "../src/auth/AuthGate.ts";
 import { peerToken } from "../src/auth/Tokens.ts";
 import { DomainAccess } from "../src/model/DomainAccess.ts";
 import {

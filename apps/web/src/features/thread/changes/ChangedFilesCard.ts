@@ -8,6 +8,7 @@ import type {
   ChangedFiles,
   CheckpointLine,
 } from "@cairn/domain/views/ChangedFilesView";
+import type { ChangedEntry } from "@cairn/domain/wire/Changes";
 import { Effect, Option, Random, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
@@ -21,7 +22,6 @@ import {
   TYPE,
 } from "../../../kit/Classes.ts";
 import { Icon } from "../../../kit/Icons.ts";
-import type { ChangedEntry } from "../../../queries/ChangesWire.ts";
 import { PanelRequest, PanelTab, RequestPanel } from "../PanelRequests.ts";
 import { diffTreeOf, diffTreeRows, statOf, totalStatOf } from "./DiffTree.ts";
 import type { DiffStat, DiffTreeNode } from "./DiffTree.ts";

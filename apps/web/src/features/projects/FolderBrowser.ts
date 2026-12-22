@@ -1,3 +1,4 @@
+import type { FolderEntry, FolderListing } from "@cairn/domain/wire/Files";
 import { Option } from "effect";
 import type { Renderer } from "effect/ui";
 import type { Html } from "effect/ui/html";
@@ -13,7 +14,6 @@ import {
   WEIGHT_MEDIUM,
 } from "../../kit/Classes.ts";
 import { Icon, StatusGlyph } from "../../kit/Icons.ts";
-import type { FolderEntry, FolderListing } from "../../queries/BrainWire.ts";
 
 export interface FolderBrowserPlace {
   readonly label: string;

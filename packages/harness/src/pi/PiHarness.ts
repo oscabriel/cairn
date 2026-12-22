@@ -47,6 +47,14 @@ import type {
   Title,
   Workspace,
 } from "@cairn/domain/Types";
+import type { SlashCommand } from "@cairn/domain/wire/ThreadRequests";
+import type {
+  LiveDelta,
+  LiveToolSlot,
+  LiveToolStatus,
+  QueueState,
+  QueuedRow,
+} from "@cairn/domain/wire/Transcript";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import {
   AgentDoc,
@@ -106,7 +114,6 @@ import {
   SlashCommands,
   withBuiltins,
 } from "../context/SlashCommands.ts";
-import type { SlashCommand } from "../context/SlashCommands.ts";
 import {
   earlierOutcomeText,
   handEndingLines,
@@ -132,15 +139,8 @@ import {
   runOwesResult,
   writeResultRequest,
 } from "../tools/TypedResult.ts";
-import type { QueueState } from "../transcript/QueueState.ts";
-import type {
-  LiveDelta,
-  LiveToolSlot,
-  LiveToolStatus,
-} from "../transcript/TranscriptHub.ts";
 import { USER_ENTRY_KIND } from "../transcript/TranscriptProjection.ts";
 import { queuedRowsOf } from "../transcript/TranscriptQueue.ts";
-import type { QueuedRow } from "../transcript/TranscriptQueue.ts";
 import { TranscriptSource } from "../transcript/TranscriptSource.ts";
 import type { LiveJoin } from "../transcript/TranscriptSource.ts";
 import { recordCompactionFailure } from "./CompactionFailure.ts";

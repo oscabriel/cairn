@@ -1,3 +1,4 @@
+import type { SlashCommand } from "@cairn/domain/wire/ThreadRequests";
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 
@@ -9,7 +10,6 @@ import {
 } from "../src/features/thread/ComposerMenu.ts";
 import type { ComposerMenu } from "../src/features/thread/ComposerMenu.ts";
 import { composerTriggerOf } from "../src/features/thread/ComposerTrigger.ts";
-import type { SlashCommand } from "../src/queries/BrainWire.ts";
 
 const WATER: SlashCommand = {
   kind: "template",

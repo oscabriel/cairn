@@ -1,4 +1,9 @@
 import { LinkExecutor, Settings } from "@cairn/domain/aggregates/Settings";
+import {
+  ExecutorLinkRequest,
+  ExecutorLinked,
+  ExecutorStatus,
+} from "@cairn/domain/wire/Executor";
 import { ExecutorMcp } from "@cairn/harness/mcp/ExecutorMcp";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
 import { DateTime, Effect, Option, Redacted, Result, Schema } from "effect";
@@ -9,27 +14,15 @@ import { actorOf } from "./Guard.ts";
 import { firstRoute, json, readBody, refuse, route } from "./Http.ts";
 import type { Route } from "./Http.ts";
 
-export const ExecutorLinkRequest = Schema.Struct({
-  baseUrl: Schema.String.check(Schema.isMaxLength(2048)),
-  accessToken: Schema.String.check(
-    Schema.isMinLength(1),
-    Schema.isMaxLength(8192)
-  ),
-  refreshToken: Schema.optionalKey(
-    Schema.String.check(Schema.isMaxLength(8192))
-  ),
-  expiresAt: Schema.optionalKey(Schema.Int),
-  clientId: Schema.String.check(Schema.isMaxLength(512)),
-  connection: Schema.optionalKey(
-    Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
-  ),
-});
-
 const isHttpBase = (url: string): boolean =>
   Option.exists(
     Option.liftThrowable(() => new URL(url))(),
     (parsed) => parsed.protocol === "http:" || parsed.protocol === "https:"
   );
+
+const encodeLinked = Schema.encodeSync(ExecutorLinked);
+
+const encodeStatus = Schema.encodeSync(ExecutorStatus);
 
 export const makeExecutorRoutes = Effect.gen(function* () {
   const gate = yield* AuthGate;
@@ -86,10 +79,9 @@ export const makeExecutorRoutes = Effect.gen(function* () {
         })
       );
 
-      return json({
-        status: health.status,
-        toolCount: Option.getOrNull(health.toolCount),
-      });
+      return json(
+        encodeLinked({ status: health.status, toolCount: health.toolCount })
+      );
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("linking Executor failed", cause).pipe(
@@ -110,16 +102,24 @@ export const makeExecutorRoutes = Effect.gen(function* () {
       const grant = yield* vault.executorGrant;
 
       if (Option.isNone(grant)) {
-        return json({ status: "disabled", toolCount: null });
+        return json(
+          encodeStatus({
+            status: "disabled",
+            toolCount: Option.none(),
+            baseUrl: Option.none(),
+          })
+        );
       }
 
       const health = yield* executor.healthCheck;
 
-      return json({
-        status: health.status,
-        toolCount: Option.getOrNull(health.toolCount),
-        baseUrl: grant.value.baseUrl,
-      });
+      return json(
+        encodeStatus({
+          status: health.status,
+          toolCount: health.toolCount,
+          baseUrl: Option.some(grant.value.baseUrl),
+        })
+      );
     })
   );
 

@@ -2,11 +2,22 @@ import { Thread } from "@cairn/domain/aggregates/Thread";
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import type { Actor } from "@cairn/domain/Auth";
 import { mayCommandThreadFrom } from "@cairn/domain/CommandAccess";
-import { BRAIN_KEY, ProjectId, ThreadId } from "@cairn/domain/Ids";
-import { NonNegativeInt, Title } from "@cairn/domain/Types";
+import type { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import { BRAIN_KEY } from "@cairn/domain/Ids";
+import type { Title } from "@cairn/domain/Types";
 import { EarlierThreadsView } from "@cairn/domain/views/EarlierThreadsQuery";
 import { ShellSidebarView } from "@cairn/domain/views/ShellSidebarView";
 import { ThreadIndexView } from "@cairn/domain/views/ThreadIndexView";
+import type {
+  MessageHit,
+  MessageSource,
+  ThreadSearchHit,
+  ThreadSearchResult,
+} from "@cairn/domain/wire/ThreadSearch";
+import {
+  THREAD_SEARCH_MAX_LENGTH,
+  THREAD_SEARCH_MIN_LENGTH,
+} from "@cairn/domain/wire/ThreadSearch";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import { projectEntry } from "@cairn/harness/transcript/TranscriptProjection";
 import {
@@ -28,10 +39,6 @@ import {
 
 import { DomainAccess } from "../model/DomainAccess.ts";
 
-export const THREAD_SEARCH_QUERY_MIN = 2;
-
-export const THREAD_SEARCH_QUERY_MAX = 200;
-
 export const THREAD_SEARCH_DEFAULT_LIMIT = 20;
 
 export const THREAD_SEARCH_MAX_LIMIT = 50;
@@ -41,41 +48,9 @@ export const SNIPPET_LENGTH = 200;
 export const SNIPPET_LEAD = 24;
 
 export const ThreadSearchQuery = Schema.Trim.check(
-  Schema.isMinLength(THREAD_SEARCH_QUERY_MIN),
-  Schema.isMaxLength(THREAD_SEARCH_QUERY_MAX)
+  Schema.isMinLength(THREAD_SEARCH_MIN_LENGTH),
+  Schema.isMaxLength(THREAD_SEARCH_MAX_LENGTH)
 );
-
-export const MessageSource = Schema.Literals(["user", "assistant", "notice"]);
-
-export type MessageSource = typeof MessageSource.Type;
-
-export const MessageHit = Schema.Struct({
-  entryId: NonNegativeInt,
-  offset: NonNegativeInt,
-  source: MessageSource,
-  snippet: Schema.String,
-  matchingMessages: NonNegativeInt,
-});
-
-export type MessageHit = typeof MessageHit.Type;
-
-export const ThreadSearchHit = Schema.Struct({
-  threadId: ThreadId,
-  projectId: ProjectId,
-  title: Schema.OptionFromNullOr(Title),
-  projectTitle: Schema.OptionFromNullOr(Title),
-  titleMatch: Schema.Boolean,
-  message: Schema.OptionFromNullOr(MessageHit),
-});
-
-export type ThreadSearchHit = typeof ThreadSearchHit.Type;
-
-export const ThreadSearchResult = Schema.Struct({
-  hits: Schema.Array(ThreadSearchHit),
-  partial: Schema.Boolean,
-});
-
-export type ThreadSearchResult = typeof ThreadSearchResult.Type;
 
 export interface ThreadSearchRequest {
   readonly query: string;

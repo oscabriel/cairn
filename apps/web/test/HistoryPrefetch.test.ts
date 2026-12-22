@@ -1,3 +1,4 @@
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
@@ -11,7 +12,6 @@ import {
 import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { LoadEarlierTranscript } from "../src/queries/BrainCommands.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { Message } from "../src/timeline/list/Message.ts";
 import { Place } from "../src/timeline/list/Model.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";

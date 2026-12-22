@@ -1,4 +1,10 @@
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
+import {
+  ContentSearchResult,
+  DirectoryListing,
+  FileRead,
+  PathSearchResult,
+} from "@cairn/domain/wire/Files";
 import { Effect, Option, Result, Schema } from "effect";
 
 import { AuthGate } from "../auth/AuthGate.ts";
@@ -7,23 +13,14 @@ import { ProjectRoots } from "../ports/ProjectRoots.ts";
 import {
   clampContentLimit,
   ContentSearch,
-  ContentSearchResult,
 } from "../workspace/ContentSearch.ts";
 import type { ContentSearchRefused } from "../workspace/ContentSearch.ts";
-import {
-  DirectoryListing,
-  FileRead,
-  FolderFiles,
-} from "../workspace/FolderFiles.ts";
+import { FolderFiles } from "../workspace/FolderFiles.ts";
 import type {
   FileRefusal,
   FolderFileRefused,
 } from "../workspace/FolderFiles.ts";
-import {
-  clampLimit,
-  PathSearch,
-  PathSearchResult,
-} from "../workspace/PathSearch.ts";
+import { clampLimit, PathSearch } from "../workspace/PathSearch.ts";
 import { ThreadFolders } from "../workspace/ThreadFolders.ts";
 import { actorOf } from "./Guard.ts";
 import { json, notFound, queryOf, refuse } from "./Http.ts";

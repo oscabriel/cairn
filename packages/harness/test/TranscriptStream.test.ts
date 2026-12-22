@@ -1,3 +1,4 @@
+import type { TranscriptEvent } from "@cairn/domain/wire/Transcript";
 import type { ConversationId, EntryDraft } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Queue, Stream } from "effect";
@@ -19,7 +20,6 @@ import {
   TRUNCATION_MARKER,
   windowOf,
 } from "../src/transcript/TranscriptProjection.ts";
-import type { TranscriptEvent } from "../src/transcript/TranscriptStream.ts";
 import { runTurn, specOf, startKit, textTurn, thread } from "./PiTestKit.ts";
 
 const appendRaw = (

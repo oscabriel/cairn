@@ -1,6 +1,8 @@
 import type { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import type { SidebarFacts } from "@cairn/domain/views/ShellSidebarView";
 import { lastActivityOf } from "@cairn/domain/views/ShellSidebarView";
+import type { PathEntry } from "@cairn/domain/wire/Files";
+import type { SlashCommand } from "@cairn/domain/wire/ThreadRequests";
 import { Cause, DateTime, Match, Option } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import type { Renderer } from "effect/ui";
@@ -9,7 +11,6 @@ import type { Html } from "effect/ui/html";
 import { classNames, FEEDBACK_MOTION, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { BrainCallFailed } from "../../queries/BrainCommands.ts";
-import type { PathEntry, SlashCommand } from "../../queries/BrainWire.ts";
 import type { PathSearch } from "../../queries/FileQueries.ts";
 import { callFailureText } from "../Describe.ts";
 import { scoreSearchTokens, searchTokensOf } from "../TokenSearch.ts";

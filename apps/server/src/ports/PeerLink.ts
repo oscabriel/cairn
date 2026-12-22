@@ -1,6 +1,7 @@
 import { BRAIN_KEY } from "@cairn/domain/Ids";
 import type { BrainId } from "@cairn/domain/Ids";
 import { SettingsView } from "@cairn/domain/views/SettingsView";
+import { AuthDescriptor } from "@cairn/domain/wire/Access";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
 import { Context, Effect, Layer, Option, Redacted, Schema } from "effect";
 import {
@@ -10,7 +11,6 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
-import { AuthDescriptor } from "../auth/AuthGate.ts";
 import { peerToken } from "../auth/Tokens.ts";
 import { BrainConfig } from "../config/BrainConfig.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";

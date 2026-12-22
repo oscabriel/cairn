@@ -2,6 +2,10 @@ import { BRAIN_KEY, BrainId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { threadPath } from "@cairn/domain/ThreadAddress";
 import type { EarlierThread } from "@cairn/domain/views/EarlierThreadsQuery";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
+import type {
+  ContentMatch,
+  ContentSearchResult,
+} from "@cairn/domain/wire/Files";
 import { Duration, Effect, Function, Match, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -26,11 +30,7 @@ import { CopyText, SaveClientSettings } from "../../queries/ClientCommands.ts";
 import {
   CONTENT_SEARCH_LIMIT,
   ContentSearchOptions,
-} from "../../queries/ContentSearchWire.ts";
-import type {
-  ContentMatch,
-  ContentSearchResult,
-} from "../../queries/ContentSearchWire.ts";
+} from "../../queries/ContentSearchRequest.ts";
 import {
   ContentSearchQuery,
   PathSearchQuery,
@@ -40,8 +40,8 @@ import {
   isThreadSearchable,
   searchableThreadQuery,
   THREAD_SEARCH_LIMIT,
-} from "../../queries/ThreadSearchWire.ts";
-import type { SearchedThreads } from "../../queries/ThreadSearchWire.ts";
+} from "../../queries/SearchedThreads.ts";
+import type { SearchedThreads } from "../../queries/SearchedThreads.ts";
 import { BrainLine } from "../brains/BrainSwitcher.ts";
 import { isApplePlatform, threadKeys } from "../shell/ThreadKeys.ts";
 import { OpenFindAt } from "../thread/FindRequests.ts";

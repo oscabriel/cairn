@@ -1,4 +1,5 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import type { FilePatch } from "@cairn/domain/wire/Changes";
 import { Effect, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Mount, UiSchema } from "effect/ui";
@@ -17,10 +18,9 @@ import {
 } from "../../../kit/Classes.ts";
 import { Icon } from "../../../kit/Icons.ts";
 import { FilePatchQuery } from "../../../queries/ChangesQueries.ts";
-import { ChangesRange } from "../../../queries/ChangesWire.ts";
-import type { FilePatch } from "../../../queries/ChangesWire.ts";
+import { ChangesRange } from "../../../queries/ChangesRange.ts";
 import { ReviewPatchQuery } from "../../../queries/ReviewQueries.ts";
-import { ReviewRange } from "../../../queries/ReviewWire.ts";
+import { ReviewRange } from "../../../queries/ReviewRange.ts";
 import { callFailureText } from "../../Describe.ts";
 import type { CallFailure } from "../../Describe.ts";
 import { highlightedLines } from "../ChatMarkdown.ts";

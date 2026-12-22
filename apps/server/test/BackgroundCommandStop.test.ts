@@ -5,8 +5,8 @@ import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { ThreadId } from "@cairn/domain/Ids";
 import { HarnessNote } from "@cairn/domain/Ports";
 import { NO_LIMIT_BUDGET } from "@cairn/domain/Types";
+import { BackgroundCommandLine } from "@cairn/domain/wire/Transcript";
 import { BASH } from "@cairn/harness/tools/CodingTools";
-import { BackgroundCommandLine } from "@cairn/harness/transcript/TranscriptHub";
 import { NOTE_ENTRY_KIND } from "@cairn/harness/transcript/TranscriptProjection";
 import type { FauxResponseStep, Message } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
@@ -322,7 +322,11 @@ describe("the background command stop route", () => {
           again: again.status,
           unknown: unknown.status,
         }).toStrictEqual({
-          started: { command: COMMAND, ended: null, exitCode: null },
+          started: {
+            command: COMMAND,
+            ended: Option.none(),
+            exitCode: Option.none(),
+          },
           stop: [200, { outcome: "stopped" }],
           ended: [[started.commandId, "stopped"]],
           notes: ["stopped"],

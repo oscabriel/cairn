@@ -1,5 +1,6 @@
 import { ThreadId } from "@cairn/domain/Ids";
 import { shellSidebarOf } from "@cairn/domain/views/ShellSidebarView";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { afterEach, assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Layer, Option, Stream } from "effect";
 import { KeyValueStore } from "effect/persistence";
@@ -46,7 +47,6 @@ import {
   emptyTranscript,
   NO_LIVE_TEXT,
 } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { Message } from "../src/timeline/list/Message.ts";
 import { init as listInit, Place } from "../src/timeline/list/Model.ts";
 import { bindList, ROW_KEY, ObserveList } from "../src/timeline/list/Place.ts";

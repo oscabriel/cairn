@@ -1,3 +1,4 @@
+import type { ThreadFindMatch } from "@cairn/domain/wire/Transcript";
 import { Effect, Option, Schema, Stream } from "effect";
 import { Component, Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
@@ -11,7 +12,6 @@ import {
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
-import type { ThreadFindMatch } from "../../queries/BrainHttp.ts";
 import { PROBE } from "../../timeline/list/Place.ts";
 
 export const FIND_HIGHLIGHT = "thread-find";

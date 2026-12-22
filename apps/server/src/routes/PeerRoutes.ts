@@ -1,7 +1,8 @@
 import { LinkPeerBrain, PeerBrain } from "@cairn/domain/aggregates/PeerBrain";
 import { RecordRunState, Thread } from "@cairn/domain/aggregates/Thread";
 import { PeerSettlement } from "@cairn/domain/Ports";
-import { HttpUrl, ModelSpec, Title } from "@cairn/domain/Types";
+import { ModelSpec, Title } from "@cairn/domain/Types";
+import { LinkedPeerAnswer, PeerLinkRequest } from "@cairn/domain/wire/Peers";
 import { UNPRICED_RECEIPT } from "@cairn/harness/pi/RunSettlement";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
 import { DateTime, Effect, Option, Redacted, Result, Schema } from "effect";
@@ -34,13 +35,7 @@ import {
 } from "./Http.ts";
 import type { Route } from "./Http.ts";
 
-export const PeerLinkRequest = Schema.Struct({
-  baseUrl: HttpUrl,
-  pairingCode: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(32))),
-  token: Schema.optionalKey(
-    Schema.String.check(Schema.isMinLength(32), Schema.isMaxLength(256))
-  ),
-});
+const encodeLinked = Schema.encodeSync(LinkedPeerAnswer);
 
 const decodeTitle = Schema.decodeUnknownOption(Title);
 
@@ -156,7 +151,9 @@ export const makePeerRoutes = Effect.gen(function* () {
         bearerToken: Redacted.make(secret),
       });
 
-      return json({ brainId: descriptor.brainId, name: descriptor.name });
+      return json(
+        encodeLinked({ brainId: descriptor.brainId, name: descriptor.name })
+      );
     }).pipe(
       Effect.provide(FetchHttpClient.layer),
       Effect.catchTag("PeerLinkError", (failure) =>

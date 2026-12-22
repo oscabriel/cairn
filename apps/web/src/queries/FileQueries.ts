@@ -1,6 +1,14 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { AttachmentRef } from "@cairn/domain/Types";
 import type { AttachmentKind } from "@cairn/domain/Types";
+import type { AttachmentVariant } from "@cairn/domain/wire/Attachments";
+import {
+  ContentSearchResult,
+  DirectoryListing,
+  MediaFileKind,
+  PathEntry,
+  TextFileKind,
+} from "@cairn/domain/wire/Files";
 import { Effect, Option, Schema } from "effect";
 import { Query, UiSchema } from "effect/ui";
 
@@ -8,18 +16,8 @@ import { BrainAccess } from "./BrainAccess.ts";
 import { BrainCallFailed } from "./BrainCommands.ts";
 import { BrainHttp } from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
-import {
-  CommandScope,
-  DirectoryListing,
-  MediaFileKind,
-  PathEntry,
-  TextFileKind,
-} from "./BrainWire.ts";
-import type { AttachmentVariant } from "./BrainWire.ts";
-import {
-  ContentSearchOptions,
-  ContentSearchResult,
-} from "./ContentSearchWire.ts";
+import { CommandScope } from "./CommandScope.ts";
+import { ContentSearchOptions } from "./ContentSearchRequest.ts";
 
 export const FilePreview = UiSchema.TaggedEnum({
   Text: {

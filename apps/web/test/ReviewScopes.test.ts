@@ -1,4 +1,6 @@
+import { CommitId } from "@cairn/domain/aggregates/Checkpoint";
 import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
+import type { ReviewUnavailable } from "@cairn/domain/wire/Changes";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Queue, Redacted, Stream } from "effect";
 import { Query } from "effect/ui";
@@ -37,16 +39,15 @@ import {
   ReviewPatchQuery,
   ReviewQuery,
 } from "../src/queries/ReviewQueries.ts";
-import { commitsPath, reviewPath } from "../src/queries/ReviewWire.ts";
-import type { ReviewUnavailable } from "../src/queries/ReviewWire.ts";
+import { commitsPath, reviewPath } from "../src/queries/ReviewRange.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
 import { AT, BRAIN_A, THREAD } from "./Fixtures.ts";
 
 const CHANGES_PATH = `/api/threads/${THREAD}/changes`;
 
-const BASE = "a".repeat(40);
-const HEAD = "b".repeat(40);
+const BASE = CommitId.make("a".repeat(40));
+const HEAD = CommitId.make("b".repeat(40));
 const OLDER = "c".repeat(40);
 
 const wireFile = (path: string, added: number, removed: number) => ({

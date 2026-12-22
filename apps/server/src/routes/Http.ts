@@ -1,4 +1,5 @@
-import { Actor } from "@cairn/domain/Auth";
+import type { Actor } from "@cairn/domain/Auth";
+import type { Refusal } from "@cairn/domain/wire/Refusal";
 import { Effect, Option, Schema } from "effect";
 import type { Scope } from "effect";
 import { Headers, HttpServerResponse } from "effect/http";
@@ -30,7 +31,10 @@ export const refuse = (
   code: string,
   message?: string
 ): Response =>
-  json(message === undefined ? { code } : { code, message }, status);
+  json(
+    (message === undefined ? { code } : { code, message }) satisfies Refusal,
+    status
+  );
 
 export const notFound = (): Response => refuse(404, "not_found");
 
@@ -138,8 +142,6 @@ export const firstRoute =
 
     return Option.none();
   };
-
-export const encodeActor = Schema.encodeSync(Actor);
 
 export const isDeviceActor = (actor: Actor): boolean =>
   actor._tag !== "PeerBrain";

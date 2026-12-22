@@ -6,9 +6,8 @@ import {
   SubagentQueueOutcome,
 } from "@cairn/domain/SubagentTools";
 import { BriefText, NonNegativeInt, Title } from "@cairn/domain/Types";
+import { QueuedMode } from "@cairn/domain/wire/Transcript";
 import { Option, Result, Schema, SchemaTransformation } from "effect";
-
-import { QueuedMode } from "../transcript/TranscriptQueue.ts";
 
 export const QUEUE_KEY_MEMO = "cairn.subagent.queue.key";
 

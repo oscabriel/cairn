@@ -1,3 +1,4 @@
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, Option, Queue, Redacted, Schema } from "effect";
 import { Command, UiSchema } from "effect/ui";
@@ -29,7 +30,6 @@ import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { CopyText } from "../src/queries/ClientCommands.ts";
 import { FilePreview } from "../src/queries/FileQueries.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import { fakeBrainsLayer, jsonRoute, serverOf, urlOf } from "./FakeBrain.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";

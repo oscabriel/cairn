@@ -1,3 +1,4 @@
+import type { LiveDelta, TranscriptEvent } from "@cairn/domain/wire/Transcript";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import type { ConversationId, EntryRecord } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
@@ -5,11 +6,7 @@ import { Effect, Option, Queue, Stream } from "effect";
 
 import { autoCompactionAt, contextUsedOf } from "../src/pi/ContextUsage.ts";
 import { durable } from "../src/pi/Durable.ts";
-import type { LiveDelta } from "../src/transcript/TranscriptHub.ts";
-import type {
-  TranscriptEvent,
-  TranscriptStream,
-} from "../src/transcript/TranscriptStream.ts";
+import type { TranscriptStream } from "../src/transcript/TranscriptStream.ts";
 import { runTurn, specOf, startKit, textTurn, thread } from "./PiTestKit.ts";
 import { testLimit } from "./TestKit.ts";
 

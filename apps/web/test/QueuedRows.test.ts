@@ -1,4 +1,5 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
+import type { QueuedRow, TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate, Schema } from "effect";
 import { HtmlScene } from "effect/ui/html/testing";
@@ -19,10 +20,6 @@ import {
 } from "../src/features/thread/ThreadView.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
-import type {
-  QueuedRow,
-  TranscriptItem,
-} from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,

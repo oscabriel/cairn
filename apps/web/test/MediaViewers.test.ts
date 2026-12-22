@@ -1,5 +1,6 @@
 import { AttachmentId } from "@cairn/domain/Ids";
 import type { AttachmentRef } from "@cairn/domain/Types";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Predicate, Redacted, Stream } from "effect";
 import { HttpClient } from "effect/http";
@@ -45,7 +46,6 @@ import {
   FilePreview,
 } from "../src/queries/FileQueries.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import { fakeHttpClient, jsonRoute, serverOf, urlOf } from "./FakeBrain.ts";
 import type { FakeServer, SeenRequest } from "./FakeBrain.ts";

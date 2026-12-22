@@ -1,4 +1,5 @@
 import { ThreadId } from "@cairn/domain/Ids";
+import type { ContentMatch } from "@cairn/domain/wire/Files";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { Component } from "effect/ui";
@@ -29,7 +30,6 @@ import {
   BrainRequestFailed,
   contentSearchPath,
 } from "../src/queries/BrainHttp.ts";
-import type { ContentMatch } from "../src/queries/ContentSearchWire.ts";
 import { BRAIN_A, THREAD } from "./Fixtures.ts";
 
 const paletteProps = {

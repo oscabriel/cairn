@@ -1,3 +1,5 @@
+import { TranscriptEvent } from "@cairn/domain/wire/Transcript";
+import type { BackgroundCommandLine } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Queue, Redacted, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
@@ -19,8 +21,6 @@ import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { TranscriptQuery } from "../src/queries/TranscriptQuery.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
-import { TranscriptEvent } from "../src/queries/TranscriptWire.ts";
-import type { BackgroundCommandLine } from "../src/queries/TranscriptWire.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, jsonRoute, serverOf, urlOf } from "./FakeBrain.ts";
 import {

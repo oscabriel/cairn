@@ -1,5 +1,6 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { AttachmentRef } from "@cairn/domain/Types";
+import type { DirectoryListing } from "@cairn/domain/wire/Files";
 import { Effect, Match, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
@@ -9,7 +10,6 @@ import { classNames, FOCUS_RING, TYPE } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
 import { DownloadAttachment } from "../../queries/BrainCommands.ts";
-import type { DirectoryListing } from "../../queries/BrainWire.ts";
 import { CopyText } from "../../queries/ClientCommands.ts";
 import type { FilePreview } from "../../queries/FileQueries.ts";
 import {

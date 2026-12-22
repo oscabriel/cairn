@@ -1,3 +1,4 @@
+import type { LiveDelta } from "@cairn/domain/wire/Transcript";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import type { Models } from "@earendil-works/pi-ai";
 import {
@@ -16,7 +17,6 @@ import type {
 } from "@earendil-works/pi-durable";
 import { Effect, Function, Option } from "effect";
 
-import type { LiveDelta } from "../transcript/TranscriptHub.ts";
 import { durable } from "./Durable.ts";
 import type { PiDurableError } from "./Durable.ts";
 

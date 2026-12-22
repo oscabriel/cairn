@@ -1,4 +1,5 @@
 import { RequestId } from "@cairn/domain/Ports";
+import { SlashCommandList } from "@cairn/domain/wire/ThreadRequests";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Schema } from "effect";
 import { Component } from "effect/ui";
@@ -15,7 +16,6 @@ import {
 import { asksCompaction } from "../src/features/thread/ComposerMenu.ts";
 import { WriteField } from "../src/features/thread/FieldWrite.ts";
 import { SubmitTurn } from "../src/queries/BrainCommands.ts";
-import { SlashCommandList } from "../src/queries/BrainWire.ts";
 import { ClearDraft, MintId } from "../src/queries/ClientCommands.ts";
 import { BRAIN_A, brainSettings, SONNET, THREAD, viewOf } from "./Fixtures.ts";
 

@@ -5,19 +5,21 @@ import {
 } from "@cairn/domain/aggregates/ProviderAccount";
 import type { ConnectedProvider } from "@cairn/domain/aggregates/ProviderAccount";
 import { AccountId, BRAIN_KEY } from "@cairn/domain/Ids";
-import {
-  HttpUrl,
-  isEndpointProvider,
-  ProviderKind,
-  Title,
-} from "@cairn/domain/Types";
+import { isEndpointProvider, ProviderKind, Title } from "@cairn/domain/Types";
 import type {
   CredentialSource,
   ModelSpec,
   ProviderAuthKind,
   ProviderHealth,
+  HttpUrl,
 } from "@cairn/domain/Types";
 import { SettingsView } from "@cairn/domain/views/SettingsView";
+import {
+  ConnectProviderRequest,
+  ConnectedProviderAnswer,
+  ProviderMethods,
+  RefreshProviderRequest,
+} from "@cairn/domain/wire/Providers";
 import {
   endpointProblemText,
   listEndpointModels,
@@ -26,7 +28,6 @@ import type { EndpointProblem } from "@cairn/harness/providers/EndpointModels";
 import {
   descriptorOf,
   PROVIDER_DESCRIPTORS,
-  ProviderDescriptor,
   refuseApiKey,
   refuseOAuth,
 } from "@cairn/harness/providers/ProviderAuthMethod";
@@ -55,16 +56,6 @@ import { DomainAccess } from "../model/DomainAccess.ts";
 import { actorOf } from "./Guard.ts";
 import { firstRoute, json, readBody, refuse, route } from "./Http.ts";
 import type { Route } from "./Http.ts";
-
-export const ConnectRequest = Schema.Struct({
-  provider: ProviderKind,
-  apiKey: Schema.String.check(Schema.isMaxLength(8192)),
-  label: Schema.optionalKey(Title),
-  baseUrl: Schema.optionalKey(HttpUrl),
-  probe: Schema.optionalKey(Schema.Boolean),
-});
-
-export const RefreshRequest = Schema.Struct({ accountId: AccountId });
 
 export const OAuthStartRequest = Schema.Struct({ provider: ProviderKind });
 
@@ -126,20 +117,22 @@ const baseUrlOf = (endpoint: Endpoint): Option.Option<string> =>
     () => descriptorOf(endpoint.provider).defaultBaseUrl
   );
 
+const encodeConnected = Schema.encodeSync(ConnectedProviderAnswer);
+
 const probed = (accountId: AccountId, endpoint: Endpoint, probe: Probe) =>
-  json({
-    accountId,
-    health: probe.health,
-    models: probe.models,
-    problem: Option.getOrNull(probe.problem),
-    message: Option.getOrNull(
-      Option.flatMap(probe.problem, (problem) =>
+  json(
+    encodeConnected({
+      accountId,
+      health: probe.health,
+      models: probe.models,
+      problem: probe.problem,
+      message: Option.flatMap(probe.problem, (problem) =>
         Option.map(baseUrlOf(endpoint), (baseUrl) =>
           endpointProblemText(baseUrl, problem)
         )
-      )
-    ),
-  });
+      ),
+    })
+  );
 
 export const makeProviderRoutes = Effect.gen(function* () {
   const gate = yield* AuthGate;
@@ -310,9 +303,7 @@ export const makeProviderRoutes = Effect.gen(function* () {
       )
     );
 
-  const encodeDescriptors = Schema.encodeEffect(
-    Schema.Array(ProviderDescriptor)
-  );
+  const encodeMethods = Schema.encodeEffect(ProviderMethods);
 
   const methods = route("GET", "/api/providers/methods", (request) =>
     Effect.gen(function* () {
@@ -322,8 +313,8 @@ export const makeProviderRoutes = Effect.gen(function* () {
         return actor.failure;
       }
 
-      return yield* encodeDescriptors(PROVIDER_DESCRIPTORS).pipe(
-        Effect.map((descriptors) => json({ providers: descriptors })),
+      return yield* encodeMethods({ providers: PROVIDER_DESCRIPTORS }).pipe(
+        Effect.map((encoded) => json(encoded)),
         Effect.orElseSucceed(() => refuse(500, "descriptors_unavailable"))
       );
     })
@@ -337,7 +328,7 @@ export const makeProviderRoutes = Effect.gen(function* () {
         return actor.failure;
       }
 
-      const body = yield* readBody(request, ConnectRequest);
+      const body = yield* readBody(request, ConnectProviderRequest);
 
       if (Option.isNone(body)) {
         return refuse(
@@ -393,7 +384,7 @@ export const makeProviderRoutes = Effect.gen(function* () {
         return actor.failure;
       }
 
-      const body = yield* readBody(request, RefreshRequest);
+      const body = yield* readBody(request, RefreshProviderRequest);
 
       if (Option.isNone(body)) {
         return refuse(400, "bad_request", "Send { accountId }.");

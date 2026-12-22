@@ -1,5 +1,7 @@
 import type { ToolSwitches } from "@cairn/domain/aggregates/Thread";
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { ThreadToolsListing } from "@cairn/domain/wire/ThreadRequests";
+import type { ThreadSkillListing } from "@cairn/domain/wire/ThreadRequests";
 import { Effect, Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Query, UiSchema } from "effect/ui";
@@ -17,8 +19,6 @@ import { BrainAccess } from "../../queries/BrainAccess.ts";
 import { BrainCallFailed } from "../../queries/BrainCommands.ts";
 import { BrainHttp } from "../../queries/BrainHttp.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
-import { ThreadToolsListing } from "../../queries/ThreadToolsWire.ts";
-import type { ThreadSkillListing } from "../../queries/ThreadToolsWire.ts";
 import { callFailureText, commandFailureText } from "../Describe.ts";
 import { threadOf } from "./ThreadDetailResult.ts";
 

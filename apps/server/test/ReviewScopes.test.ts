@@ -5,21 +5,23 @@ import path from "node:path";
 import { CommitId } from "@cairn/domain/aggregates/Checkpoint";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
+import {
+  CommitList,
+  FilePatch,
+  ReviewSummary,
+} from "@cairn/domain/wire/Changes";
+import type { ReviewSummary as Summary } from "@cairn/domain/wire/Changes";
 import { NodeServices } from "@effect/platform-node";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Predicate, Schema } from "effect";
 
-import { FilePatch } from "../src/workspace/CheckpointDiff.ts";
 import {
   branchSummary,
   commitList,
-  CommitList,
   commitSummary,
   REVIEW_COMMIT_LIMIT,
   reviewPatch,
-  ReviewSummary,
 } from "../src/workspace/ReviewScopes.ts";
-import type { ReviewSummary as Summary } from "../src/workspace/ReviewScopes.ts";
 import {
   bearer,
   bootBrain,

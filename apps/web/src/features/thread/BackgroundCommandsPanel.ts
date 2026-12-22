@@ -1,5 +1,9 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { NonNegativeInt } from "@cairn/domain/Types";
+import type {
+  BackgroundCommandLine,
+  BackgroundCommandStatus,
+} from "@cairn/domain/wire/Transcript";
 import { Duration, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Subscription, UiSchema } from "effect/ui";
@@ -20,10 +24,6 @@ import { brainClockTicks } from "../../queries/BrainClock.ts";
 import type { BrainCallFailed } from "../../queries/BrainCommands.ts";
 import { TranscriptQuery } from "../../queries/TranscriptQuery.ts";
 import type { TranscriptState } from "../../queries/TranscriptState.ts";
-import type {
-  BackgroundCommandLine,
-  BackgroundCommandStatus,
-} from "../../queries/TranscriptWire.ts";
 import { callFailureText } from "../Describe.ts";
 import { formatElapsed } from "./TimeFormat.ts";
 

@@ -1,6 +1,7 @@
 import { RunId } from "@cairn/domain/Ids";
 import type { ThreadId } from "@cairn/domain/Ids";
 import type { HarnessNote, TurnInputKind } from "@cairn/domain/Ports";
+import type { QueuedRow } from "@cairn/domain/wire/Transcript";
 import type {
   AssistantMessage,
   FauxResponseStep,
@@ -13,7 +14,6 @@ import { Effect, Option, Predicate, Stream } from "effect";
 import { WITHDRAWN_WAKE_TEXT } from "../src/pi/InboxQueue.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import { piSubmissionId } from "../src/pi/PiIds.ts";
-import type { QueuedRow } from "../src/transcript/TranscriptQueue.ts";
 import {
   request,
   specOf,

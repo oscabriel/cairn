@@ -1,6 +1,6 @@
 import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { AttachmentName, MimeType, PositiveInt } from "@cairn/domain/Types";
-import { AttachmentVariant } from "@cairn/harness/attachments/AttachmentStore";
+import { AssetResource } from "@cairn/domain/wire/Attachments";
 import {
   Clock,
   Context,
@@ -18,27 +18,6 @@ import { Base64Url } from "effect/encoding";
 import { sameText, signatureOf } from "./Tokens.ts";
 
 export const SIGNING_KEY_BYTES = 32;
-
-export const AttachmentResource = Schema.TaggedStruct("Attachment", {
-  attachmentId: AttachmentId,
-  variant: AttachmentVariant,
-});
-
-export type AttachmentResource = typeof AttachmentResource.Type;
-
-export const ThreadFileResource = Schema.TaggedStruct("ThreadFile", {
-  threadId: ThreadId,
-  path: Schema.String.check(Schema.isMaxLength(4096)),
-});
-
-export type ThreadFileResource = typeof ThreadFileResource.Type;
-
-export const AssetResource = Schema.Union([
-  AttachmentResource,
-  ThreadFileResource,
-]);
-
-export type AssetResource = typeof AssetResource.Type;
 
 export const UploadClaims = Schema.TaggedStruct("Upload", {
   attachmentId: AttachmentId,

@@ -1,3 +1,7 @@
+import type {
+  LiveToolSlot,
+  TranscriptItem,
+} from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
@@ -17,10 +21,6 @@ import type {
 import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
-import type {
-  LiveToolSlot,
-  TranscriptItem,
-} from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   approvalLine,

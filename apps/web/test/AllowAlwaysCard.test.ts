@@ -1,3 +1,4 @@
+import type { ExecutorStatus } from "@cairn/domain/wire/Executor";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
@@ -9,7 +10,6 @@ import {
   ApprovalCardNoDeps,
 } from "../src/features/thread/ApprovalCard.ts";
 import { SettingsPageNoDeps } from "../src/pages/SettingsPage.ts";
-import type { ExecutorStatus } from "../src/queries/BrainWire.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import {
   approvalLine,

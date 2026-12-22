@@ -1,11 +1,12 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { ChangesSummary, FilePatch } from "@cairn/domain/wire/Changes";
 import { Effect, Schema } from "effect";
 import { Query } from "effect/ui";
 
 import { BrainAccess } from "./BrainAccess.ts";
 import { BrainCallFailed } from "./BrainCommands.ts";
 import { BrainHttp } from "./BrainHttp.ts";
-import { ChangesRange, ChangesSummary, FilePatch } from "./ChangesWire.ts";
+import { ChangesRange } from "./ChangesRange.ts";
 
 export class ChangesQuery extends Query.Service<ChangesQuery>()(
   "cairn/web/ChangesQuery",

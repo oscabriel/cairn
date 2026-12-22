@@ -1,51 +1,12 @@
-import { ProviderAuthKind, ProviderKind } from "@cairn/domain/Types";
+import type { ProviderAuthKind, ProviderKind } from "@cairn/domain/Types";
+import type {
+  AuthPrompt,
+  ProviderAuthMethod,
+  ProviderDescriptor,
+} from "@cairn/domain/wire/Providers";
 import { Option, Redacted, Schema } from "effect";
 
 import { isMeteredAnthropicKey, isOAuthToken } from "./AnthropicGuard.ts";
-
-export const AuthFlow = Schema.Literals(["paste", "auto", "code", "none"]);
-
-export type AuthFlow = typeof AuthFlow.Type;
-
-export const AuthPromptKind = Schema.Literals(["text", "secret", "url"]);
-
-export const AuthPrompt = Schema.Struct({
-  key: Schema.String,
-  label: Schema.String,
-  kind: AuthPromptKind,
-  optional: Schema.Boolean,
-  placeholder: Schema.OptionFromNullOr(Schema.String),
-});
-
-export type AuthPrompt = typeof AuthPrompt.Type;
-
-export const ProviderAuthMethod = Schema.Struct({
-  id: Schema.String,
-  kind: ProviderAuthKind,
-  label: Schema.String,
-  flow: AuthFlow,
-  piProviderId: Schema.String,
-  prompts: Schema.Array(AuthPrompt),
-});
-
-export type ProviderAuthMethod = typeof ProviderAuthMethod.Type;
-
-export const CredentialNeed = Schema.Literals(["required", "optional", "none"]);
-
-export type CredentialNeed = typeof CredentialNeed.Type;
-
-export const ProviderDescriptor = Schema.Struct({
-  kind: ProviderKind,
-  label: Schema.String,
-  piProviderId: Schema.String,
-  credential: CredentialNeed,
-  envVars: Schema.Array(Schema.String),
-  defaultBaseUrl: Schema.OptionFromNullOr(Schema.String),
-  servesTitles: Schema.Boolean,
-  methods: Schema.Array(ProviderAuthMethod),
-});
-
-export type ProviderDescriptor = typeof ProviderDescriptor.Type;
 
 const apiKeyPrompt = (label: string, placeholder: string): AuthPrompt => ({
   key: "apiKey",

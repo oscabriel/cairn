@@ -1,10 +1,9 @@
+import type { LiveDelta, QueueState } from "@cairn/domain/wire/Transcript";
 import type { ConversationId, EntryRecord } from "@earendil-works/pi-durable";
 import { Context } from "effect";
 import type { Effect, Scope, Stream } from "effect";
 
 import type { PiDurableError } from "../pi/Durable.ts";
-import type { QueueState } from "./QueueState.ts";
-import type { LiveDelta } from "./TranscriptHub.ts";
 
 export interface LiveJoin {
   readonly caughtUp: ReadonlyArray<LiveDelta>;

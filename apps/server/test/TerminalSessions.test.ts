@@ -12,6 +12,7 @@ import { BrainId, DeviceId, ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { Workspace } from "@cairn/domain/Types";
 import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
+import { PairRequest } from "@cairn/domain/wire/Access";
 import {
   TERMINAL_SNAPSHOT_FORMAT,
   TerminalServerFrame,
@@ -30,7 +31,6 @@ import {
 } from "effect";
 import type { Scope } from "effect";
 
-import { PairRequest } from "../src/auth/AuthGate.ts";
 import { peerToken } from "../src/auth/Tokens.ts";
 import { HeartbeatInterval } from "../src/routes/TranscriptRoutes.ts";
 import {

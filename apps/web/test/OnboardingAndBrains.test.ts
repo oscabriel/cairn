@@ -5,6 +5,7 @@ import type {
   ShellSidebar,
   SidebarProject,
 } from "@cairn/domain/views/ShellSidebarView";
+import type { FolderListing } from "@cairn/domain/wire/Files";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, Layer, Option, Queue } from "effect";
 import { Component } from "effect/ui";
@@ -65,7 +66,6 @@ import {
 } from "../src/queries/BrainCommands.ts";
 import type { BrainProbe } from "../src/queries/BrainCommands.ts";
 import { BrainRequestFailed } from "../src/queries/BrainHttp.ts";
-import type { FolderListing } from "../src/queries/BrainWire.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import {
   LoadClient,

@@ -1,4 +1,10 @@
 import { AccountId, BrainId } from "@cairn/domain/Ids";
+import { ConnectProviderRequest } from "@cairn/domain/wire/Providers";
+import type {
+  ProviderAuthMethod,
+  ProviderDescriptor,
+  ProviderMethods,
+} from "@cairn/domain/wire/Providers";
 import { Option, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, UiSchema } from "effect/ui";
@@ -16,12 +22,6 @@ import {
   ConnectProvider,
   ProviderMethodsQuery,
 } from "../../queries/BrainCommands.ts";
-import { ConnectProviderRequest } from "../../queries/BrainWire.ts";
-import type {
-  ProviderAuthMethod,
-  ProviderDescriptor,
-  ProviderMethods,
-} from "../../queries/BrainWire.ts";
 import { callFailureText } from "../Describe.ts";
 
 export const ProviderConnectMessage = UiSchema.TaggedEnum({

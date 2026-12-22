@@ -2,22 +2,15 @@ import { AnswerApproval, Approval } from "@cairn/domain/aggregates/Approval";
 import { asSystem } from "@cairn/domain/AsSystem";
 import type { Actor } from "@cairn/domain/Auth";
 import { ApprovalId, ThreadId } from "@cairn/domain/Ids";
-import {
-  SECRET_VALUE_MAX_LENGTH,
-  TrimmedNonEmptyString,
-} from "@cairn/domain/Types";
+import { SECRET_VALUE_MAX_LENGTH } from "@cairn/domain/Types";
 import type { Decider } from "@cairn/domain/Types";
-import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
 import {
-  DateTime,
-  Effect,
-  Option,
-  Redacted,
-  Result,
-  Schema,
-  SchemaTransformation,
-  Semaphore,
-} from "effect";
+  ProvideSecretRequest,
+  SecretProvided,
+} from "@cairn/domain/wire/ThreadRequests";
+import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
+import type { Redacted } from "effect";
+import { DateTime, Effect, Option, Result, Schema, Semaphore } from "effect";
 
 import { AuthGate } from "../auth/AuthGate.ts";
 import { DomainAccess } from "../model/DomainAccess.ts";
@@ -32,14 +25,7 @@ export const SECRET_ROUTE =
 
 export const SECRET_ACTOR = "secret-request";
 
-export const SecretBody = Schema.Struct({
-  value: Schema.String.pipe(
-    Schema.decodeTo(
-      TrimmedNonEmptyString.check(Schema.isMaxLength(SECRET_VALUE_MAX_LENGTH)),
-      SchemaTransformation.trim()
-    )
-  ),
-});
+const encodeProvided = Schema.encodeSync(SecretProvided);
 
 const decodeThreadId = Schema.decodeOption(ThreadId);
 
@@ -180,7 +166,7 @@ export const makeSecretRoutes = Effect.gen(function* () {
               })
             )
           ),
-          Effect.as(json({ provided: true })),
+          Effect.as(json(encodeProvided({ provided: true }))),
           Effect.catchTags({
             AlreadySettled: () => withdrawn(alreadyAnswered()),
             ApprovalNotFound: () => withdrawn(unknownRequest()),
@@ -235,7 +221,7 @@ export const makeSecretRoutes = Effect.gen(function* () {
 
       return yield* guardThread(actor.success, threadId, () =>
         Effect.gen(function* () {
-          const body = yield* readBody(request, SecretBody);
+          const body = yield* readBody(request, ProvideSecretRequest);
 
           if (Option.isNone(body)) {
             return yield* refused(threadId, approvalId, unreadableBody());
@@ -245,7 +231,7 @@ export const makeSecretRoutes = Effect.gen(function* () {
             actor.success,
             threadId,
             approvalId,
-            Redacted.make(body.value.value)
+            body.value.value
           );
         })
       );

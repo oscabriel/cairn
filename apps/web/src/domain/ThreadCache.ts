@@ -1,5 +1,6 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { NonNegativeInt } from "@cairn/domain/Types";
+import { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import {
   Clock,
   Context,
@@ -17,7 +18,6 @@ import type {
   TranscriptKey,
   TranscriptState,
 } from "../queries/TranscriptState.ts";
-import { TranscriptItem } from "../queries/TranscriptWire.ts";
 import { BrainCatalog } from "./BrainCatalog.ts";
 import { DeviceCacheStorage } from "./ClientStorage.ts";
 import {

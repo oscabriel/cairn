@@ -11,14 +11,30 @@ import {
   Unauthenticated,
 } from "@cairn/domain/Auth";
 import { BRAIN_KEY, BrainId, DeviceId } from "@cairn/domain/Ids";
-import { DevicePlatform, HttpUrl, Origin, Title } from "@cairn/domain/Types";
+import { Origin } from "@cairn/domain/Types";
 import type { PeerCapabilities } from "@cairn/domain/Types";
 import { SettingsView } from "@cairn/domain/views/SettingsView";
 import type { BrainSettings } from "@cairn/domain/views/SettingsView";
+import type {
+  AuthDescriptor,
+  IssuedCode,
+  IssuedSession,
+  IssuedTicket,
+  PairRequest,
+  PairedDevice,
+  PairedPeer,
+  PeerHandshake,
+} from "@cairn/domain/wire/Access";
+import {
+  BRAIN_PROTOCOL_VERSION,
+  PAIRED_ACCESS,
+  PROOF_HEADER,
+} from "@cairn/domain/wire/Access";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
 import {
   Clock,
   Context,
+  DateTime,
   Deferred,
   Effect,
   Layer,
@@ -34,7 +50,7 @@ import { Base64Url } from "effect/encoding";
 import { Headers } from "effect/http";
 import type { HttpServerRequest } from "effect/http";
 
-import { BrainConfig, PROTOCOL_VERSION } from "../config/BrainConfig.ts";
+import { BrainConfig } from "../config/BrainConfig.ts";
 import {
   isLoopbackAddress,
   isLoopbackOrigin,
@@ -46,7 +62,6 @@ import {
   checkProof,
   markProof,
   NO_PROOF_MARKS,
-  PROOF_HEADER,
   proofUrlMatches,
 } from "./DeviceProof.ts";
 import type { CheckedProof, ProofFailure, ProofMarks } from "./DeviceProof.ts";
@@ -76,8 +91,6 @@ export const MAX_WS_TICKETS = 1024;
 
 export const ACCESS_TTL_MILLIS = 10 * 60 * 1000;
 
-export const PAIRED_ACCESS = "full" as const;
-
 export const ADMISSION_HEADER = "x-cairn-admitted";
 
 export const TAILSCALE_LOGIN_HEADER = "tailscale-user-login";
@@ -93,70 +106,10 @@ export const LOCAL_DEVICE = DeviceId.make("local");
 export const OWNER_DEVICE = DeviceId.make("owner");
 
 export const PEER_CAPABILITIES: PeerCapabilities = {
-  protocolVersion: PROTOCOL_VERSION,
+  protocolVersion: BRAIN_PROTOCOL_VERSION,
   delegation: true,
   handoff: false,
 };
-
-export const AuthDescriptor = Schema.Struct({
-  brainId: BrainId,
-  name: Schema.String,
-  protocolVersion: Schema.Int,
-  authMode: Schema.String,
-  authModes: Schema.Array(Schema.String),
-  pairingEnabled: Schema.Boolean,
-  version: Schema.String,
-  publicUrl: Schema.optionalKey(Schema.String),
-});
-
-export type AuthDescriptor = typeof AuthDescriptor.Type;
-
-export const PeerHandshake = Schema.Struct({
-  brainId: BrainId,
-  name: Title,
-  baseUrl: HttpUrl,
-  secret: Schema.String.check(
-    Schema.isMinLength(32),
-    Schema.isMaxLength(256),
-    Schema.isPattern(/^[A-Za-z0-9_-]+$/u)
-  ),
-});
-
-export type PeerHandshake = typeof PeerHandshake.Type;
-
-export const PairRequest = Schema.Struct({
-  code: Schema.String.check(Schema.isMaxLength(32)),
-  label: Title,
-  platform: Schema.optionalKey(DevicePlatform),
-  peer: Schema.optionalKey(PeerHandshake),
-});
-
-export type PairRequest = typeof PairRequest.Type;
-
-export const DeviceBinding = Schema.Literals(["key", "token"]);
-
-export type DeviceBinding = typeof DeviceBinding.Type;
-
-export const PairedAccess = Schema.Literal(PAIRED_ACCESS);
-
-export const PairedDevice = Schema.Struct({
-  deviceId: DeviceId,
-  token: Schema.String,
-  brainId: BrainId,
-  name: Schema.String,
-  binding: DeviceBinding,
-  access: PairedAccess,
-});
-
-export type PairedDevice = typeof PairedDevice.Type;
-
-export const PairedPeer = Schema.Struct({
-  brainId: BrainId,
-  name: Schema.String,
-  peer: Schema.Literal(true),
-});
-
-export type PairedPeer = typeof PairedPeer.Type;
 
 export const PairingRefusal = Schema.Literals([
   "invalid_code",
@@ -190,17 +143,6 @@ export class SessionRefused extends Schema.TaggedError<SessionRefused>()(
   }
 ) {}
 
-export const IssuedSession = Schema.Struct({
-  accessToken: Schema.String,
-  tokenType: Schema.Literal("DPoP"),
-  expiresIn: Schema.Int,
-  expiresAt: Schema.Int,
-  deviceId: DeviceId,
-  access: PairedAccess,
-});
-
-export type IssuedSession = typeof IssuedSession.Type;
-
 const AccessClaims = Schema.Struct({
   deviceId: DeviceId,
   thumbprint: Schema.String,
@@ -218,17 +160,6 @@ const decodeAccessClaims = Schema.decodeUnknownOption(AccessClaimsJson);
 export interface PairingCodeOptions {
   readonly ttlMillis?: number;
   readonly label?: string;
-}
-
-export interface IssuedCode {
-  readonly code: string;
-  readonly expiresAt: number;
-  readonly access: typeof PAIRED_ACCESS;
-}
-
-export interface IssuedTicket {
-  readonly ticket: string;
-  readonly expiresAt: number;
 }
 
 interface PendingCode {
@@ -396,7 +327,7 @@ export class AuthGate extends Context.Service<
       const descriptor: AuthDescriptor = {
         brainId: config.brainId,
         name: config.name,
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: BRAIN_PROTOCOL_VERSION,
         authMode: config.authMode,
         authModes: [
           "pairing-code",
@@ -525,7 +456,11 @@ export class AuthGate extends Context.Service<
             failures: book.failures,
           }));
 
-          return { code, expiresAt, access: PAIRED_ACCESS };
+          return {
+            code,
+            expiresAt: DateTime.makeUnsafe(expiresAt),
+            access: PAIRED_ACCESS,
+          };
         }
       );
 
@@ -1143,7 +1078,7 @@ export class AuthGate extends Context.Service<
           return new Map([...kept, [ticket, { actor, expiresAt }]]);
         });
 
-        return { ticket, expiresAt };
+        return { ticket, expiresAt: DateTime.makeUnsafe(expiresAt) };
       });
 
       const redeemWsTicket = Effect.fn("AuthGate.redeemWsTicket")(function* (

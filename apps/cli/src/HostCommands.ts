@@ -1,4 +1,4 @@
-import { AuthDescriptor, PairedDevice } from "@cairn/server/auth/AuthGate";
+import { AuthDescriptor, PairedDevice } from "@cairn/domain/wire/Access";
 import { Effect, Option, Redacted, Schema } from "effect";
 
 import {

@@ -1,4 +1,9 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import type {
+  ThreadFindResult,
+  TranscriptItem,
+  TranscriptWindow,
+} from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Queue, Redacted, Stream } from "effect";
 import { Query } from "effect/ui";
@@ -17,10 +22,7 @@ import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import { LoadTranscriptThrough } from "../src/queries/BrainCommands.ts";
 import { BrainHttp } from "../src/queries/BrainHttp.ts";
-import type {
-  BrainTarget,
-  ThreadFindResult,
-} from "../src/queries/BrainHttp.ts";
+import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { TranscriptPaging } from "../src/queries/TranscriptPaging.ts";
 import { TranscriptQuery } from "../src/queries/TranscriptQuery.ts";
 import {
@@ -32,10 +34,6 @@ import type {
   TranscriptKey,
   TranscriptState,
 } from "../src/queries/TranscriptState.ts";
-import type {
-  TranscriptItem,
-  TranscriptWindow,
-} from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, jsonRoute, serverOf, urlOf } from "./FakeBrain.ts";

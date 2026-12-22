@@ -1,5 +1,14 @@
 import { CommitId } from "@cairn/domain/aggregates/Checkpoint";
-import { NonNegativeInt } from "@cairn/domain/Types";
+import type {
+  ChangeKind,
+  FilePatch,
+  CommitList,
+  ReviewCommit,
+  ReviewSource,
+  ReviewSummary,
+  ReviewUnavailable,
+  ReviewUnavailableReason,
+} from "@cairn/domain/wire/Changes";
 import { DateTime, Duration, Effect, Option, Schema } from "effect";
 
 import {
@@ -9,7 +18,6 @@ import {
 import { failureLine, firstLine, runGitCapped } from "../ports/Git.ts";
 import {
   CHANGES_TIMEOUT,
-  ChangedEntry,
   ChangesRefused,
   changeKindOf,
   DIFF_FLAGS,
@@ -19,76 +27,12 @@ import {
   requireRepository,
   trimToLine,
 } from "./CheckpointDiff.ts";
-import type { ChangeKind, FilePatch } from "./CheckpointDiff.ts";
 
 export const REVIEW_COMMIT_LIMIT = 100;
 
 export const SUBJECT_LIMIT = 200;
 
 export const COMMIT_LIST_BYTE_LIMIT = 256 * 1024;
-
-export const ReviewUnavailableReason = Schema.Literals([
-  "no_commit",
-  "detached",
-  "no_base",
-  "on_base",
-  "unrelated",
-]);
-
-export type ReviewUnavailableReason = typeof ReviewUnavailableReason.Type;
-
-export const ReviewUnavailable = Schema.TaggedStruct("Unavailable", {
-  reason: ReviewUnavailableReason,
-  branch: Schema.OptionFromNullOr(Schema.String),
-  base: Schema.OptionFromNullOr(Schema.String),
-});
-
-export type ReviewUnavailable = typeof ReviewUnavailable.Type;
-
-export const ReviewSource = Schema.Union([
-  Schema.TaggedStruct("Branch", {
-    branch: Schema.String,
-    base: Schema.String,
-    from: CommitId,
-    to: CommitId,
-  }),
-  Schema.TaggedStruct("Commit", {
-    sha: CommitId,
-    subject: Schema.String,
-    parent: Schema.OptionFromNullOr(CommitId),
-  }),
-]);
-
-export type ReviewSource = typeof ReviewSource.Type;
-
-export const ReviewSummary = Schema.Union([
-  Schema.TaggedStruct("Shown", {
-    source: ReviewSource,
-    files: Schema.Array(ChangedEntry),
-    omittedFiles: NonNegativeInt,
-  }),
-  ReviewUnavailable,
-]);
-
-export type ReviewSummary = typeof ReviewSummary.Type;
-
-export const ReviewCommit = Schema.Struct({
-  sha: CommitId,
-  subject: Schema.String,
-  at: Schema.DateTimeUtcFromString,
-});
-
-export type ReviewCommit = typeof ReviewCommit.Type;
-
-export const CommitList = Schema.Union([
-  Schema.TaggedStruct("Listed", {
-    commits: Schema.Array(ReviewCommit),
-    truncated: Schema.Boolean,
-  }),
-  ReviewUnavailable,
-]);
-
-export type CommitList = typeof CommitList.Type;
 
 export interface BranchPins {
   readonly from: CommitId;

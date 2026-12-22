@@ -1,11 +1,12 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { NonNegativeInt } from "@cairn/domain/Types";
+import { BackgroundCommandStopped } from "@cairn/domain/wire/ThreadRequests";
 import { Effect } from "effect";
 import { Command } from "effect/ui";
 
 import { BrainAccess } from "./BrainAccess.ts";
 import { BrainCallFailed } from "./BrainCommands.ts";
-import { BackgroundCommandStopped, BrainHttp } from "./BrainHttp.ts";
+import { BrainHttp } from "./BrainHttp.ts";
 
 export class StopBackgroundCommand extends Command.Service<StopBackgroundCommand>()(
   "cairn/web/StopBackgroundCommand",

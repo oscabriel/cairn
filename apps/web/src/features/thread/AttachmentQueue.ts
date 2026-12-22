@@ -1,5 +1,6 @@
 import { BrainId } from "@cairn/domain/Ids";
 import { MimeType, PreparedAttachment } from "@cairn/domain/Types";
+import { Refusal } from "@cairn/domain/wire/Refusal";
 import {
   Context,
   Duration,
@@ -16,7 +17,6 @@ import { Command } from "effect/ui";
 import { BrainAccess } from "../../queries/BrainAccess.ts";
 import { BrainHttp } from "../../queries/BrainHttp.ts";
 import type { BrainRequestFailed } from "../../queries/BrainHttp.ts";
-import { Refusal } from "../../queries/BrainWire.ts";
 import {
   ConnectionSupervisor,
   isLive,

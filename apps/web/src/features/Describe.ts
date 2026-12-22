@@ -97,6 +97,9 @@ export const SEND_TIMEOUT_TEXT = `The brain did not confirm this message within 
 
 export const REQUEST_TIMEOUT_TEXT = `The brain did not answer within ${secondsOf(REQUEST_DEADLINE)} seconds. Try again; if it keeps happening, the brain may be overloaded.`;
 
+export const UNSENDABLE_REQUEST_TEXT =
+  "Nothing was sent, because something you entered is too long or not in the right form. Check it and try again.";
+
 export const HAND_REMOVED_SEND_TEXT = `This thread's machine was removed from Cairn, so nothing was sent. ${ADD_IT_AGAIN_TEXT}`;
 
 export const callFailureText = (failure: CallFailure): string => {
@@ -107,6 +110,10 @@ export const callFailureText = (failure: CallFailure): string => {
   }
 
   const code = Option.getOrElse(failure.code ?? Option.none(), () => "");
+
+  if (failure.reason === "invalid_input" && code === "") {
+    return UNSENDABLE_REQUEST_TEXT;
+  }
 
   if (code === "no_model_configured") {
     return NO_MODEL_CONFIGURED_TEXT;

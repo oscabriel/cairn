@@ -1,8 +1,6 @@
 import { ProjectId } from "@cairn/domain/Ids";
-import {
-  SlashCommandList,
-  SlashCommands,
-} from "@cairn/harness/context/SlashCommands";
+import { SlashCommandList } from "@cairn/domain/wire/ThreadRequests";
+import { SlashCommands } from "@cairn/harness/context/SlashCommands";
 import { Effect, Option, Result, Schema } from "effect";
 
 import { AuthGate } from "../auth/AuthGate.ts";

@@ -1,6 +1,7 @@
 import type { ThreadRecord } from "@cairn/domain/aggregates/Thread";
 import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import type { AttachmentRef } from "@cairn/domain/Types";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
 import { Component } from "effect/ui";
@@ -15,7 +16,6 @@ import { CairnUi } from "../src/queries/CairnUi.ts";
 import { CarryDraft, MintId } from "../src/queries/ClientCommands.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,

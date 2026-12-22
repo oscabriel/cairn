@@ -1,4 +1,5 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import { TranscriptFrame } from "@cairn/domain/wire/Transcript";
 import {
   Cause,
   Clock,
@@ -19,7 +20,7 @@ import { Query } from "effect/ui";
 
 import { ThreadCache } from "../domain/ThreadCache.ts";
 import { BrainAccess } from "./BrainAccess.ts";
-import { BrainHttp } from "./BrainHttp.ts";
+import { BrainHttp, HISTORY_PAGE_LIMIT } from "./BrainHttp.ts";
 import type { BrainRequestFailed, BrainTarget } from "./BrainHttp.ts";
 import { ConnectionWake } from "./ConnectionSupervisor.ts";
 import { reloadIfStale } from "./PageBuild.ts";
@@ -40,7 +41,6 @@ import {
   TranscriptState,
 } from "./TranscriptState.ts";
 import type { ResumePoint, TranscriptKey } from "./TranscriptState.ts";
-import { HISTORY_PAGE_LIMIT, TranscriptFrame } from "./TranscriptWire.ts";
 
 export const REDIAL_BASE = Duration.seconds(1);
 

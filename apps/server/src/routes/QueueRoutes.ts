@@ -1,5 +1,11 @@
 import { ThreadId } from "@cairn/domain/Ids";
-import { MESSAGE_TEXT_MAX_LENGTH, NonNegativeInt } from "@cairn/domain/Types";
+import { MESSAGE_TEXT_MAX_LENGTH } from "@cairn/domain/Types";
+import {
+  ClearQueueRequest,
+  QueueChanged,
+  QueueCleared,
+  QueueItemChange,
+} from "@cairn/domain/wire/ThreadRequests";
 import type { PiDurableError } from "@cairn/harness/pi/Durable";
 import type { QueueItemGone } from "@cairn/harness/pi/InboxQueue";
 import { PiHarness } from "@cairn/harness/pi/PiHarness";
@@ -17,23 +23,11 @@ import { guardThreadWith } from "./ThreadAccess.ts";
 export const QUEUE_ROUTE =
   /^\/api\/threads\/(?<threadId>[^/]+)\/queue(?:\/(?<item>\d+))?$/u;
 
-export const QueueItemChange = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("steer") }),
-  Schema.Struct({ action: Schema.Literal("remove") }),
-  Schema.Struct({ action: Schema.Literal("edit"), text: Schema.String }),
-  Schema.Struct({
-    action: Schema.Literal("move"),
-    before: Schema.OptionFromNullOr(NonNegativeInt),
-  }),
-]);
-
-export type QueueItemChange = typeof QueueItemChange.Type;
-
-export const QueueChange = Schema.Struct({
-  action: Schema.Literal("remove_all"),
-});
-
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
+
+const encodeChanged = Schema.encodeSync(QueueChanged);
+
+const encodeCleared = Schema.encodeSync(QueueCleared);
 
 const decodedSegment = (raw: string): Option.Option<string> =>
   Option.liftThrowable(() => decodeURIComponent(raw))();
@@ -75,7 +69,7 @@ const editTooLong = (length: number): Response =>
     `This edit has ${characterCount(length)} characters, over the ${characterCount(MESSAGE_TEXT_MAX_LENGTH)} a message may hold, so the queued message was not changed. Shorten it.`
   );
 
-const changed = (outcome: string): Response => json({ outcome });
+const changed = (outcome: string): Response => json(encodeChanged({ outcome }));
 
 export const makeQueueRoutes = Effect.gen(function* () {
   const gate = yield* AuthGate;
@@ -180,9 +174,11 @@ export const makeQueueRoutes = Effect.gen(function* () {
       })
     );
 
-    return json({
-      removed: outcomes.filter((outcome) => outcome === "aborted").length,
-    });
+    return json(
+      encodeCleared({
+        removed: outcomes.filter((outcome) => outcome === "aborted").length,
+      })
+    );
   });
 
   const guarded = <S extends Schema.Top & { readonly DecodingServices: never }>(
@@ -241,7 +237,7 @@ export const makeQueueRoutes = Effect.gen(function* () {
     return Option.some(
       Option.match(Option.fromNullishOr(groups.item), {
         onNone: () =>
-          guarded(request, threadId.value, QueueChange, () =>
+          guarded(request, threadId.value, ClearQueueRequest, () =>
             removeAll(threadId.value)
           ),
         onSome: (item) =>

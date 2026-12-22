@@ -42,9 +42,8 @@ import {
   HAND_EDIT_TOOL,
   ThinkingLevel,
 } from "@cairn/domain/Types";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { Option, Predicate, Schema } from "effect";
-
-import type { TranscriptItem } from "../../queries/TranscriptWire.ts";
 
 export interface ImageRef {
   readonly entryId: number;

@@ -2,6 +2,11 @@ import { Device, UpdatePush } from "@cairn/domain/aggregates/Device";
 import { CurrentActor } from "@cairn/domain/Auth";
 import type { DeviceId } from "@cairn/domain/Ids";
 import { EndpointHost } from "@cairn/domain/Types";
+import {
+  PushSubscribed,
+  PushSubscription,
+  VapidKey,
+} from "@cairn/domain/wire/Push";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
 import type { PushSubscriptionSecret } from "@cairn/harness/vault/CredentialVault";
 import { Effect, Option, Redacted, Result, Schema } from "effect";
@@ -20,13 +25,9 @@ import {
 } from "./Http.ts";
 import type { Request, RouteEffect } from "./Http.ts";
 
-export const PushSubscribeRequest = Schema.Struct({
-  endpoint: Schema.String.check(Schema.isMaxLength(2048)),
-  keys: Schema.Struct({
-    auth: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-    p256dh: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256)),
-  }),
-});
+const encodeSubscribed = Schema.encodeSync(PushSubscribed);
+
+const encodeVapidKey = Schema.encodeSync(VapidKey);
 
 const decodeEndpointHost = Schema.decodeUnknownOption(EndpointHost);
 
@@ -110,7 +111,9 @@ export const makePushRoutes = Effect.gen(function* () {
         })
       );
 
-      return json({ subscribed: Option.isSome(subscription) });
+      return json(
+        encodeSubscribed({ subscribed: Option.isSome(subscription) })
+      );
     }).pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("could not store a push subscription", cause).pipe(
@@ -128,7 +131,9 @@ export const makePushRoutes = Effect.gen(function* () {
       }
 
       return yield* keys.vapid.pipe(
-        Effect.map((pair) => json({ publicKey: pair.publicKey })),
+        Effect.map((pair) =>
+          json(encodeVapidKey({ publicKey: pair.publicKey }))
+        ),
         Effect.catch((error) =>
           Effect.logWarning("could not read the VAPID keys", error).pipe(
             Effect.as(refuse(500, "vapid_unavailable"))
@@ -145,7 +150,7 @@ export const makePushRoutes = Effect.gen(function* () {
         return yield* device.failure;
       }
 
-      const body = yield* readBody(request, PushSubscribeRequest);
+      const body = yield* readBody(request, PushSubscription);
 
       if (Option.isNone(body)) {
         return refuse(

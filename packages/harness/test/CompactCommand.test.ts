@@ -2,6 +2,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { ModelSpec } from "@cairn/domain/Types";
+import type { SlashCommand } from "@cairn/domain/wire/ThreadRequests";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { fauxProvider } from "@earendil-works/pi-ai";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
@@ -15,7 +16,6 @@ import {
   compactRequestOf,
   withBuiltins,
 } from "../src/context/SlashCommands.ts";
-import type { SlashCommand } from "../src/context/SlashCommands.ts";
 import {
   IDLE_COMPACTION_LEAD,
   IDLE_COMPACTION_MIN_TOKENS,

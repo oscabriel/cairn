@@ -3,6 +3,7 @@ import {
   ShellSidebar,
   shellSidebarOf,
 } from "@cairn/domain/views/ShellSidebarView";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import {
   Array as Arr,
@@ -39,7 +40,6 @@ import {
 } from "../src/queries/ConnectionSupervisor.ts";
 import { HeldWebSocket } from "../src/queries/HeldWebSocket.ts";
 import { REDIAL_CAP, TranscriptQuery } from "../src/queries/TranscriptQuery.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import type { Dial, FakeServer, SeenRequest } from "./FakeBrain.ts";
 import { FakeSocket, fakeBrainsLayer, pairAll, serverOf } from "./FakeBrain.ts";
 

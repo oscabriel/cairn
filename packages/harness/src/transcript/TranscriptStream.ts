@@ -1,35 +1,25 @@
-import { NonNegativeInt } from "@cairn/domain/Types";
+import type {
+  LiveDelta,
+  QueueState,
+  TranscriptEvent,
+  TranscriptItem,
+  TranscriptWindow,
+} from "@cairn/domain/wire/Transcript";
+import { EMPTY_QUEUE } from "@cairn/domain/wire/Transcript";
 import type { ConversationId, EntryRecord } from "@earendil-works/pi-durable";
-import { Context, Effect, Layer, Option, Schema, Sink, Stream } from "effect";
+import { Context, Effect, Layer, Option, Sink, Stream } from "effect";
 
 import type { PiDurableError } from "../pi/Durable.ts";
-import { EMPTY_QUEUE, QueueState } from "./QueueState.ts";
-import { LiveDelta, TranscriptHub } from "./TranscriptHub.ts";
+import { TranscriptHub } from "./TranscriptHub.ts";
 import {
   historyOf,
   itemBytes,
   projectEntry,
-  TranscriptItem,
-  TranscriptWindow,
   windowOf,
   WINDOW_POLICY,
 } from "./TranscriptProjection.ts";
 import type { WindowPolicy } from "./TranscriptProjection.ts";
 import { TranscriptSource } from "./TranscriptSource.ts";
-
-export const TranscriptEvent = Schema.Union([
-  Schema.TaggedStruct("Snapshot", { window: TranscriptWindow }),
-  Schema.TaggedStruct("Batch", {
-    activeEntries: NonNegativeInt,
-    items: Schema.Array(TranscriptItem),
-  }),
-  Schema.TaggedStruct("Appended", { item: TranscriptItem }),
-  Schema.TaggedStruct("Live", { delta: LiveDelta }),
-  Schema.TaggedStruct("Queue", QueueState.fields),
-  Schema.TaggedStruct("Heartbeat", {}),
-]);
-
-export type TranscriptEvent = typeof TranscriptEvent.Type;
 
 export interface HistoryRequest {
   readonly beforeOffset: number;

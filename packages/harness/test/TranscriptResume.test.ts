@@ -1,3 +1,7 @@
+import type {
+  TranscriptEvent,
+  TranscriptItem,
+} from "@cairn/domain/wire/Transcript";
 import type { ConversationId, EntryDraft } from "@earendil-works/pi-durable";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Queue, Stream } from "effect";
@@ -5,11 +9,9 @@ import { Effect, Option, Queue, Stream } from "effect";
 import { durable } from "../src/pi/Durable.ts";
 import type { PiHarness } from "../src/pi/PiHarness.ts";
 import { WINDOW_POLICY } from "../src/transcript/TranscriptProjection.ts";
-import type { TranscriptItem } from "../src/transcript/TranscriptProjection.ts";
 import { missedSince } from "../src/transcript/TranscriptStream.ts";
 import type {
   ResumePoint,
-  TranscriptEvent,
   TranscriptStream,
 } from "../src/transcript/TranscriptStream.ts";
 import { runTurn, specOf, startKit, textTurn, thread } from "./PiTestKit.ts";

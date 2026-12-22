@@ -2,6 +2,11 @@ import { ThreadId } from "@cairn/domain/Ids";
 import { HarnessNote } from "@cairn/domain/Ports";
 import type { CommandEnding } from "@cairn/domain/Ports";
 import type { ThreadRole } from "@cairn/domain/Types";
+import { BackgroundCommandStatus } from "@cairn/domain/wire/Transcript";
+import type {
+  BackgroundCommandLine,
+  LiveDelta,
+} from "@cairn/domain/wire/Transcript";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import { withAbortSignal } from "@earendil-works/chord/context";
 import { defineDoc, defineTask } from "@earendil-works/pi-durable";
@@ -37,11 +42,6 @@ import { durable, durableRunner } from "../pi/Durable.ts";
 import type { DurableRunner } from "../pi/Durable.ts";
 import { admitNote } from "../pi/WakeBatching.ts";
 import type { NotePlacement } from "../pi/WakeBatching.ts";
-import { BackgroundCommandStatus } from "../transcript/TranscriptHub.ts";
-import type {
-  BackgroundCommandLine,
-  LiveDelta,
-} from "../transcript/TranscriptHub.ts";
 import { toJsonValue, toolArgumentsDecoder } from "./SchemaParams.ts";
 import { bashEnvironment, toolScopeOf } from "./ToolScope.ts";
 
@@ -482,9 +482,9 @@ export const backgroundLinesOf = (
                   command: record.command,
                   status: record.status,
                   startedAt: record.startedAt,
-                  endedAt: record.endedAt,
-                  exitCode: record.exitCode,
-                  signal: record.signal,
+                  endedAt: Option.fromNullOr(record.endedAt),
+                  exitCode: Option.fromNullOr(record.exitCode),
+                  signal: Option.fromNullOr(record.signal),
                 },
               ]
             : [];

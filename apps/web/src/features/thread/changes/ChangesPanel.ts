@@ -1,6 +1,16 @@
-import { CheckpointTurn } from "@cairn/domain/aggregates/Checkpoint";
+import { CommitId, CheckpointTurn } from "@cairn/domain/aggregates/Checkpoint";
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
+import type {
+  ChangedEntry,
+  ChangesSummary,
+  CheckpointMark,
+  CommitList,
+  DiffRange,
+  ReviewShown,
+  ReviewSummary,
+  ReviewUnavailable,
+} from "@cairn/domain/wire/Changes";
 import { Effect, Option, Schema, Stream } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, Subscription, UiSchema } from "effect/ui";
@@ -20,25 +30,9 @@ import { Icon } from "../../../kit/Icons.ts";
 import type { BrainCallFailed } from "../../../queries/BrainCommands.ts";
 import { CairnUi } from "../../../queries/CairnUi.ts";
 import { ChangesQuery } from "../../../queries/ChangesQueries.ts";
-import { ChangesRange, exactRange } from "../../../queries/ChangesWire.ts";
-import type {
-  ChangedEntry,
-  ChangesSummary,
-  CheckpointMark,
-  DiffRange,
-} from "../../../queries/ChangesWire.ts";
+import { ChangesRange, exactRange } from "../../../queries/ChangesRange.ts";
 import { CommitsQuery, ReviewQuery } from "../../../queries/ReviewQueries.ts";
-import {
-  CommitSha,
-  pinnedRange,
-  ReviewRange,
-} from "../../../queries/ReviewWire.ts";
-import type {
-  CommitList,
-  ReviewShown,
-  ReviewSummary,
-  ReviewUnavailable,
-} from "../../../queries/ReviewWire.ts";
+import { pinnedRange, ReviewRange } from "../../../queries/ReviewRange.ts";
 import { timeText } from "../../Describe.ts";
 import { toolbarButton } from "../ChatMarkdown.ts";
 import { ChangesFocus } from "../PanelRequests.ts";
@@ -65,7 +59,7 @@ export const ChangesScope = UiSchema.TaggedEnum({
   Uncommitted: {},
   Branch: {},
   Commits: {},
-  Commit: { sha: CommitSha },
+  Commit: { sha: CommitId },
 });
 
 export type ChangesScope = typeof ChangesScope.Type;
@@ -139,7 +133,7 @@ const decodeTurn = Schema.decodeUnknownOption(
   Schema.FiniteFromString.pipe(Schema.decodeTo(CheckpointTurn))
 );
 
-const decodeSha = Schema.decodeOption(CommitSha);
+const decodeSha = Schema.decodeOption(CommitId);
 
 const COMMIT_PREFIX = "commit:";
 

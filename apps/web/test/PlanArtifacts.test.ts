@@ -1,4 +1,5 @@
 import { RequestId } from "@cairn/domain/Ports";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
@@ -25,7 +26,6 @@ import {
   emptyTranscript,
   NO_LIVE_TEXT,
 } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,

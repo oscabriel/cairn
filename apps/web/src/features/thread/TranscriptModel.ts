@@ -10,15 +10,15 @@ import type { RunFailureClass, RunOutcome } from "@cairn/domain/Types";
 import { AttachmentRef, handFolderOf } from "@cairn/domain/Types";
 import type { CheckpointLine } from "@cairn/domain/views/ChangedFilesView";
 import type { ApprovalLine } from "@cairn/domain/views/ThreadDetailView";
+import type {
+  LiveToolSlot,
+  TranscriptItem,
+} from "@cairn/domain/wire/Transcript";
 import { DateTime, Option, Schema } from "effect";
 
 import type { ToolVisibility } from "../../domain/ClientSettings.ts";
 import type { Tone } from "../../kit/Tone.ts";
 import type { LiveRetry, LiveText } from "../../queries/TranscriptState.ts";
-import type {
-  LiveToolSlot,
-  TranscriptItem,
-} from "../../queries/TranscriptWire.ts";
 import { countedWord, withoutOutcomeLead } from "../Describe.ts";
 import {
   earlierOutcomeWord,

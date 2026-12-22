@@ -1,15 +1,21 @@
 import path from "node:path";
 
 import {
-  ChangedFilePath,
   checkpointRefOf,
   CheckpointTurn,
   CommitId,
 } from "@cairn/domain/aggregates/Checkpoint";
 import type { ChangedFile } from "@cairn/domain/aggregates/Checkpoint";
 import type { ThreadId } from "@cairn/domain/Ids";
-import { NonNegativeInt } from "@cairn/domain/Types";
 import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
+import type {
+  ChangeKind,
+  ChangesSummary,
+  CheckpointMark,
+  DiffRange,
+  FilePatch,
+} from "@cairn/domain/wire/Changes";
+import { TreeId } from "@cairn/domain/wire/Changes";
 import { Duration, Effect, Option, Schema } from "effect";
 
 import {
@@ -24,63 +30,6 @@ export const PATCH_BYTE_LIMIT = 256 * 1024;
 export const CHANGES_TIMEOUT = Duration.seconds(30);
 
 export const PATH_LIMIT = 4096;
-
-export const TreeId = Schema.String.check(
-  Schema.isPattern(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u)
-).pipe(Schema.brand("TreeId"));
-
-export type TreeId = typeof TreeId.Type;
-
-export const DiffEnd = Schema.Union([
-  Schema.TaggedStruct("Checkpoint", { turn: CheckpointTurn }),
-  Schema.TaggedStruct("WorkingTree", { tree: TreeId }),
-]);
-
-export type DiffEnd = typeof DiffEnd.Type;
-
-export const DiffRange = Schema.Struct({ from: CheckpointTurn, to: DiffEnd });
-
-export type DiffRange = typeof DiffRange.Type;
-
-export const ChangeKind = Schema.Literals(["text", "binary", "generated"]);
-
-export type ChangeKind = typeof ChangeKind.Type;
-
-export const ChangedEntry = Schema.Struct({
-  path: ChangedFilePath,
-  kind: ChangeKind,
-  added: Schema.OptionFromNullOr(NonNegativeInt),
-  removed: Schema.OptionFromNullOr(NonNegativeInt),
-});
-
-export type ChangedEntry = typeof ChangedEntry.Type;
-
-export const CheckpointMark = Schema.Struct({
-  turn: CheckpointTurn,
-  at: Schema.DateTimeUtcFromString,
-  captured: Schema.Boolean,
-  files: NonNegativeInt,
-});
-
-export type CheckpointMark = typeof CheckpointMark.Type;
-
-export const ChangesSummary = Schema.Struct({
-  checkpoints: Schema.Array(CheckpointMark),
-  range: Schema.OptionFromNullOr(DiffRange),
-  files: Schema.Array(ChangedEntry),
-  omittedFiles: NonNegativeInt,
-});
-
-export type ChangesSummary = typeof ChangesSummary.Type;
-
-export const FilePatch = Schema.Struct({
-  path: ChangedFilePath,
-  kind: ChangeKind,
-  patch: Schema.String,
-  truncated: Schema.Boolean,
-});
-
-export type FilePatch = typeof FilePatch.Type;
 
 export const ChangesRefusal = Schema.Literals([
   "bad_request",

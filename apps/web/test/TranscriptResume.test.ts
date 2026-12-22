@@ -1,4 +1,11 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
+import type {
+  QueuedRow,
+  TranscriptEvent,
+  TranscriptItem,
+  TranscriptRole,
+  TranscriptWindow,
+} from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Queue, Redacted, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -24,13 +31,6 @@ import type {
   TranscriptKey,
   TranscriptState,
 } from "../src/queries/TranscriptState.ts";
-import type {
-  QueuedRow,
-  TranscriptEvent,
-  TranscriptItem,
-  TranscriptRole,
-  TranscriptWindow,
-} from "../src/queries/TranscriptWire.ts";
 import type { Dial, FakeServer, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";
 

@@ -1,76 +1,7 @@
+import type { LiveDelta } from "@cairn/domain/wire/Transcript";
 import type { ConversationId } from "@earendil-works/pi-durable";
-import { Context, Effect, Layer, PubSub, Schema, Stream } from "effect";
+import { Context, Effect, Layer, PubSub, Stream } from "effect";
 import type { Scope } from "effect";
-
-export const LiveToolStatus = Schema.Literals([
-  "pending",
-  "running",
-  "sleeping",
-  "waiting",
-  "done",
-]);
-
-export type LiveToolStatus = typeof LiveToolStatus.Type;
-
-export const LiveToolSlot = Schema.Struct({
-  callId: Schema.String,
-  name: Schema.String,
-  status: LiveToolStatus,
-  argsPreview: Schema.String,
-});
-
-export type LiveToolSlot = typeof LiveToolSlot.Type;
-
-export const BackgroundCommandStatus = Schema.Literals([
-  "running",
-  "exited",
-  "killed",
-  "timed_out",
-  "stopped",
-  "cut_off",
-  "not_started",
-]);
-
-export type BackgroundCommandStatus = typeof BackgroundCommandStatus.Type;
-
-export const BackgroundCommandLine = Schema.Struct({
-  commandId: Schema.Int,
-  command: Schema.String,
-  status: BackgroundCommandStatus,
-  startedAt: Schema.Finite,
-  endedAt: Schema.NullOr(Schema.Finite),
-  exitCode: Schema.NullOr(Schema.Int),
-  signal: Schema.NullOr(Schema.String),
-});
-
-export type BackgroundCommandLine = typeof BackgroundCommandLine.Type;
-
-export const LiveDelta = Schema.Union([
-  Schema.TaggedStruct("TextDelta", { text: Schema.String }),
-  Schema.TaggedStruct("ThinkingDelta", { text: Schema.String }),
-  Schema.TaggedStruct("ToolOutput", {
-    callId: Schema.String,
-    chunk: Schema.String,
-  }),
-  Schema.TaggedStruct("ToolSlots", { tools: Schema.Array(LiveToolSlot) }),
-  Schema.TaggedStruct("Compaction", { active: Schema.Boolean }),
-  Schema.TaggedStruct("Retry", {
-    attempt: Schema.Int,
-    maxAttempts: Schema.Int,
-    delayMs: Schema.Int,
-  }),
-  Schema.TaggedStruct("RetryEnded", {}),
-  Schema.TaggedStruct("Context", {
-    usedTokens: Schema.Int,
-    windowTokens: Schema.NullOr(Schema.Int),
-    compactAt: Schema.NullOr(Schema.Int),
-  }),
-  Schema.TaggedStruct("Background", {
-    commands: Schema.Array(BackgroundCommandLine),
-  }),
-]);
-
-export type LiveDelta = typeof LiveDelta.Type;
 
 export const LIVE_DELTA_CAPACITY = 4096;
 

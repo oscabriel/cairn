@@ -2,6 +2,8 @@ import { folderNameOf, joinFolder } from "@cairn/domain/FolderName";
 import { parseGitHubRepo } from "@cairn/domain/GitHubRepo";
 import { BrainId, ProjectId } from "@cairn/domain/Ids";
 import { Title, WorkspacePath } from "@cairn/domain/Types";
+import { FolderListing } from "@cairn/domain/wire/Files";
+import type { NewFolder } from "@cairn/domain/wire/Files";
 import { Option, Schema } from "effect";
 import { Command, Component, UiSchema } from "effect/ui";
 import type { View } from "effect/ui";
@@ -25,8 +27,6 @@ import {
 } from "../../queries/BrainCommands.ts";
 import type { BrainCallFailed } from "../../queries/BrainCommands.ts";
 import { brainLayer } from "../../queries/BrainScope.ts";
-import { FolderListing } from "../../queries/BrainWire.ts";
-import type { NewFolder } from "../../queries/BrainWire.ts";
 import { CairnUi } from "../../queries/CairnUi.ts";
 import { MintId } from "../../queries/ClientCommands.ts";
 import { callFailureText, commandFailureText } from "../Describe.ts";

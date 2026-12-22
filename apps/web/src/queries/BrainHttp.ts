@@ -1,4 +1,7 @@
 import {
+  HandFolderCleared,
+  HandHeldRefusal,
+  HandRemoved,
   BrowseHandFoldersRequest,
   ClearHandFolderRequest,
   HandAnswer,
@@ -30,6 +33,78 @@ import type {
   ThreadId,
 } from "@cairn/domain/Ids";
 import {
+  AuthDescriptor,
+  BrainHealth,
+  IssuedCode,
+  IssuedTicket,
+  PROOF_HEADER,
+  PairRequest,
+  PairedDevice,
+  PairingCodeRequest,
+  WhoAmI,
+} from "@cairn/domain/wire/Access";
+import {
+  AssetUrl,
+  AssetUrlRequest,
+  AttachmentStatus,
+  UploadUrl,
+  UploadUrlRequest,
+} from "@cairn/domain/wire/Attachments";
+import {
+  ChangesSummary,
+  CommitList,
+  FilePatch,
+  ReviewSummary,
+} from "@cairn/domain/wire/Changes";
+import {
+  ExecutorLinkRequest,
+  ExecutorLinked,
+  ExecutorStatus,
+} from "@cairn/domain/wire/Executor";
+import {
+  CloneRepoRequest,
+  ContentSearchResult,
+  CreateRepoRequest,
+  DirectoryListing,
+  FileRead,
+  FolderListing,
+  NewFolder,
+  PathSearchResult,
+} from "@cairn/domain/wire/Files";
+import { LinkedPeerAnswer, PeerLinkRequest } from "@cairn/domain/wire/Peers";
+import {
+  ConnectProviderRequest,
+  ConnectedProviderAnswer,
+  ProviderMethods,
+  RefreshProviderRequest,
+} from "@cairn/domain/wire/Providers";
+import {
+  PushSubscribed,
+  PushSubscription,
+  VapidKey,
+} from "@cairn/domain/wire/Push";
+import { Refusal } from "@cairn/domain/wire/Refusal";
+import {
+  AcceptedTurn,
+  AttachmentsRefused,
+  BackgroundCommandStopped,
+  ClearQueueRequest,
+  MessageRequest,
+  ProvideSecretRequest,
+  QueueChanged,
+  QueueCleared,
+  QueueItemChange,
+  SecretProvided,
+  SlashCommandList,
+  ThreadToolsListing,
+  UnavailableAttachment,
+} from "@cairn/domain/wire/ThreadRequests";
+import { ThreadSearchResult } from "@cairn/domain/wire/ThreadSearch";
+import {
+  ThreadFindResult,
+  TranscriptWindow,
+} from "@cairn/domain/wire/Transcript";
+import {
   Context,
   DateTime,
   Duration,
@@ -50,72 +125,17 @@ import {
 } from "effect/http";
 
 import type { BrainUrl } from "../domain/BrainCatalog.ts";
-import {
-  AcceptedTurn,
-  AssetUrl,
-  AssetUrlRequest,
-  AttachmentsRefused,
-  AttachmentStatus,
-  AuthDescriptor,
-  BrainHealth,
-  CloneRepoRequest,
-  ConnectedProvider,
-  ConnectProviderRequest,
-  CreateRepoRequest,
-  DirectoryListing,
-  ExecutorLinked,
-  ExecutorLinkRequest,
-  ExecutorStatus,
-  FileRead,
-  FolderListing,
-  IssuedCode,
-  IssuedTicket,
-  LinkedPeer,
-  NewFolder,
-  PairedDevice,
-  PairingCodeRequest,
-  PairRequest,
-  PathSearchResult,
-  PeerLinkRequest,
-  ProviderMethods,
-  RefreshProviderRequest,
-  PushSubscribed,
-  PushSubscription,
-  Refusal,
-  SlashCommandList,
-  TurnRequest,
-  UnavailableAttachment,
-  UploadUrl,
-  UploadUrlRequest,
-  VapidKey,
-  WhoAmI,
-} from "./BrainWire.ts";
-import type { CommandScope } from "./BrainWire.ts";
-import { ChangesSummary, changesPath, FilePatch } from "./ChangesWire.ts";
-import type { ChangesRange } from "./ChangesWire.ts";
-import {
-  contentSearchQuery,
-  ContentSearchResult,
-} from "./ContentSearchWire.ts";
-import type { ContentSearchRequest } from "./ContentSearchWire.ts";
+import { changesPath } from "./ChangesRange.ts";
+import type { ChangesRange } from "./ChangesRange.ts";
+import type { CommandScope } from "./CommandScope.ts";
+import { contentSearchQuery } from "./ContentSearchRequest.ts";
+import type { ContentSearchRequest } from "./ContentSearchRequest.ts";
 import { DeviceKeyFailed } from "./DeviceKeys.ts";
-import { DeviceSessions, PROOF_HEADER } from "./DeviceSessions.ts";
-import {
-  HandHeldRefusal,
-  HandFolderCleared,
-  HandIsHeld,
-  HandRemoved,
-} from "./HandWire.ts";
-import {
-  CommitList,
-  commitsPath,
-  ReviewSummary,
-  reviewPath,
-} from "./ReviewWire.ts";
-import type { ReviewRange } from "./ReviewWire.ts";
-import { ThreadSearchResult, threadSearchPath } from "./ThreadSearchWire.ts";
-import { ThreadToolsListing, threadToolsPath } from "./ThreadToolsWire.ts";
-import { HISTORY_PAGE_LIMIT, TranscriptWindow } from "./TranscriptWire.ts";
+import { DeviceSessions } from "./DeviceSessions.ts";
+import { HandIsHeld } from "./HandIsHeld.ts";
+import { commitsPath, reviewPath } from "./ReviewRange.ts";
+import type { ReviewRange } from "./ReviewRange.ts";
+import { threadSearchPath } from "./SearchedThreads.ts";
 
 export interface BrainTarget {
   readonly baseUrl: BrainUrl;
@@ -245,43 +265,7 @@ export class AttachmentsUnavailable extends Schema.TaggedError<AttachmentsUnavai
   { attachments: Schema.Array(UnavailableAttachment) }
 ) {}
 
-export const ProvideSecretRequest = Schema.Struct({
-  value: Schema.RedactedFromValue(Schema.String),
-});
-
-export const SecretProvided = Schema.Struct({ provided: Schema.Literal(true) });
-
-export type SecretProvided = typeof SecretProvided.Type;
-
-export const QueueItemChange = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("steer") }),
-  Schema.Struct({ action: Schema.Literal("remove") }),
-  Schema.Struct({ action: Schema.Literal("edit"), text: Schema.String }),
-  Schema.Struct({
-    action: Schema.Literal("move"),
-    before: Schema.OptionFromNullOr(Schema.Int),
-  }),
-]);
-
-export type QueueItemChange = typeof QueueItemChange.Type;
-
-export const QueueChanged = Schema.Struct({ outcome: Schema.String });
-
-export type QueueChanged = typeof QueueChanged.Type;
-
-const ClearQueueRequest = Schema.Struct({
-  action: Schema.Literal("remove_all"),
-});
-
-export const QueueCleared = Schema.Struct({ removed: Schema.Int });
-
-export const BackgroundCommandStopped = Schema.Struct({
-  outcome: Schema.Literal("stopped"),
-});
-
-export type BackgroundCommandStopped = typeof BackgroundCommandStopped.Type;
-
-export type QueueCleared = typeof QueueCleared.Type;
+export const HISTORY_PAGE_LIMIT = 50;
 
 export interface HistoryPage {
   readonly beforeOffset: Option.Option<number>;
@@ -416,22 +400,6 @@ export const filePath = (
 ): string =>
   `${threadPath(threadId, `files/${action}`)}?path=${encodeURIComponent(path)}`;
 
-export const ThreadFindMatch = Schema.Struct({
-  offset: Schema.Int,
-  entryId: Schema.Int,
-  count: Schema.Int,
-});
-
-export type ThreadFindMatch = typeof ThreadFindMatch.Type;
-
-export const ThreadFindResult = Schema.Struct({
-  total: Schema.Int,
-  matches: Schema.Array(ThreadFindMatch),
-  truncated: Schema.Boolean,
-});
-
-export type ThreadFindResult = typeof ThreadFindResult.Type;
-
 export const threadFindPath = (threadId: ThreadId, query: string): string =>
   `${threadPath(threadId, "find")}?q=${encodeURIComponent(query)}`;
 
@@ -535,11 +503,11 @@ export class BrainHttp extends Context.Service<
     connectProvider(
       target: BrainTarget,
       request: ConnectProviderRequest
-    ): Effect.Effect<ConnectedProvider, BrainRequestFailed>;
+    ): Effect.Effect<ConnectedProviderAnswer, BrainRequestFailed>;
     refreshProvider(
       target: BrainTarget,
       request: RefreshProviderRequest
-    ): Effect.Effect<ConnectedProvider, BrainRequestFailed>;
+    ): Effect.Effect<ConnectedProviderAnswer, BrainRequestFailed>;
     linkExecutor(
       target: BrainTarget,
       request: ExecutorLinkRequest
@@ -566,7 +534,7 @@ export class BrainHttp extends Context.Service<
     linkPeer(
       target: BrainTarget,
       request: PeerLinkRequest
-    ): Effect.Effect<LinkedPeer, BrainRequestFailed>;
+    ): Effect.Effect<LinkedPeerAnswer, BrainRequestFailed>;
     discoverHand(
       target: BrainTarget,
       request: typeof DiscoverHandRequest.Type
@@ -616,7 +584,7 @@ export class BrainHttp extends Context.Service<
     submitTurn(
       target: BrainTarget,
       threadId: ThreadId,
-      request: TurnRequest
+      request: MessageRequest
     ): Effect.Effect<AcceptedTurn, BrainRequestFailed | AttachmentsUnavailable>;
     createUploadUrl(
       target: BrainTarget,
@@ -1131,7 +1099,7 @@ export class BrainHttp extends Context.Service<
               target,
               "/api/providers/connect",
               { schema: ConnectProviderRequest, value: request },
-              ConnectedProvider
+              ConnectedProviderAnswer
             )
         ),
         refreshProvider: Effect.fn("BrainHttp.refreshProvider")(
@@ -1141,7 +1109,7 @@ export class BrainHttp extends Context.Service<
               target,
               "/api/providers/refresh",
               { schema: RefreshProviderRequest, value: request },
-              ConnectedProvider
+              ConnectedProviderAnswer
             )
         ),
         linkExecutor: Effect.fn("BrainHttp.linkExecutor")((target, request) =>
@@ -1191,7 +1159,7 @@ export class BrainHttp extends Context.Service<
             target,
             "/api/peers/link",
             { schema: PeerLinkRequest, value: request },
-            LinkedPeer
+            LinkedPeerAnswer
           )
         ),
         discoverHand: Effect.fn("BrainHttp.discoverHand")((target, request) =>
@@ -1307,7 +1275,7 @@ export class BrainHttp extends Context.Service<
                   urlOf(target, threadPath(threadId, "messages"))
                 )
               ),
-              TurnRequest,
+              MessageRequest,
               request
             );
             const response = yield* execute("submitTurn", target, sent);
@@ -1530,7 +1498,7 @@ export class BrainHttp extends Context.Service<
             get(
               "listThreadTools",
               target,
-              threadToolsPath(threadId),
+              threadPath(threadId, "tools"),
               ThreadToolsListing
             )
         ),

@@ -18,29 +18,6 @@ export const ContentSearchRequest = Schema.Struct({
 
 export type ContentSearchRequest = typeof ContentSearchRequest.Type;
 
-export const ContentRange = Schema.Struct({
-  start: Schema.Int,
-  end: Schema.Int,
-});
-
-export type ContentRange = typeof ContentRange.Type;
-
-export const ContentMatch = Schema.Struct({
-  path: Schema.String,
-  line: Schema.Int,
-  text: Schema.String,
-  ranges: Schema.Array(ContentRange),
-});
-
-export type ContentMatch = typeof ContentMatch.Type;
-
-export const ContentSearchResult = Schema.Struct({
-  matches: Schema.Array(ContentMatch),
-  truncated: Schema.Boolean,
-});
-
-export type ContentSearchResult = typeof ContentSearchResult.Type;
-
 const flag = (on: boolean): string => (on ? "1" : "0");
 
 export const contentSearchQuery = (request: ContentSearchRequest): string =>

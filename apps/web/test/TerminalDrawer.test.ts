@@ -1,4 +1,5 @@
 import { ThreadId } from "@cairn/domain/Ids";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import {
   Duration,
@@ -62,7 +63,6 @@ import { ConnectionWake } from "../src/queries/ConnectionSupervisor.ts";
 import { TICKET_PARAM } from "../src/queries/TicketWebSocket.ts";
 import { REDIAL_BASE } from "../src/queries/TranscriptQuery.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import type { Dial, FakeSocket } from "./FakeBrain.ts";
 import { fakeBrainsLayer, serverOf, urlOf } from "./FakeBrain.ts";

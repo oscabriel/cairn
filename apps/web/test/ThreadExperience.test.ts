@@ -1,6 +1,7 @@
 import { ThreadId } from "@cairn/domain/Ids";
 import { Title } from "@cairn/domain/Types";
 import type { ShellSidebar } from "@cairn/domain/views/ShellSidebarView";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { describe, expect, it } from "@effect/vitest";
 import { DateTime, Effect, Option } from "effect";
 import { Component } from "effect/ui";
@@ -43,7 +44,6 @@ import type {
 } from "../src/features/thread/ThreadView.ts";
 import { CopyText } from "../src/queries/ClientCommands.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { init as listInit } from "../src/timeline/list/Model.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {

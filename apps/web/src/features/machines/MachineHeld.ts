@@ -1,9 +1,9 @@
+import { HandHeldCode } from "@cairn/domain/HandRequests";
 import { ThreadId } from "@cairn/domain/Ids";
 import type { HandMachine } from "@cairn/domain/views/MachinesView";
 import { Schema } from "effect";
 
 import type { Status } from "../../kit/Badge.ts";
-import { HandHeldCode } from "../../queries/HandWire.ts";
 
 export const HandHold = Schema.Struct({
   code: HandHeldCode,

@@ -1,25 +1,13 @@
-import { NonNegativeInt } from "@cairn/domain/Types";
+import type {
+  ThreadFindMatch,
+  ThreadFindResult,
+  TranscriptItem,
+} from "@cairn/domain/wire/Transcript";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { Array as Arr, Option, Predicate, Schema } from "effect";
+import type { Schema } from "effect";
+import { Array as Arr, Option, Predicate } from "effect";
 
 import { projectEntry } from "./TranscriptProjection.ts";
-import type { TranscriptItem } from "./TranscriptProjection.ts";
-
-export const ThreadFindMatch = Schema.Struct({
-  offset: NonNegativeInt,
-  entryId: NonNegativeInt,
-  count: NonNegativeInt,
-});
-
-export type ThreadFindMatch = typeof ThreadFindMatch.Type;
-
-export const ThreadFindResult = Schema.Struct({
-  total: NonNegativeInt,
-  matches: Schema.Array(ThreadFindMatch),
-  truncated: Schema.Boolean,
-});
-
-export type ThreadFindResult = typeof ThreadFindResult.Type;
 
 export const FIND_MATCH_LIMIT = 2000;
 

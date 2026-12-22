@@ -1,4 +1,5 @@
 import { ThreadId } from "@cairn/domain/Ids";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { afterEach, assert, describe, it, vi } from "@effect/vitest";
 import { Effect, Fiber, Layer, Option, Queue, Stream } from "effect";
 import type { Scope } from "effect";
@@ -24,7 +25,6 @@ import type { Reading, SpokenWord } from "../src/features/thread/ReadAloud.ts";
 import { visibleTextOf } from "../src/features/thread/SelectionMarkdown.ts";
 import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,

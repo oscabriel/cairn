@@ -2,6 +2,7 @@ import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { BranchName, WorkspacePath } from "@cairn/domain/Types";
 import type { Workspace } from "@cairn/domain/Types";
 import { shellSidebarOf } from "@cairn/domain/views/ShellSidebarView";
+import type { TranscriptWindow } from "@cairn/domain/wire/Transcript";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
 import { Component } from "effect/ui";
@@ -54,7 +55,6 @@ import type {
 import { WorkPanelNoDeps } from "../src/features/thread/WorkPanel.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
 import type { TranscriptState } from "../src/queries/TranscriptState.ts";
-import type { TranscriptWindow } from "../src/queries/TranscriptWire.ts";
 import { init as listInit } from "../src/timeline/list/Model.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {

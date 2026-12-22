@@ -3,10 +3,10 @@ import path from "node:path";
 
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
+import { AssetUrl } from "@cairn/domain/wire/Attachments";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Predicate, Schema } from "effect";
 
-import { AssetUrlResponse } from "../src/routes/AttachmentRoutes.ts";
 import {
   bearer,
   bootBrain,
@@ -120,9 +120,7 @@ const minted = (
   download = false
 ) =>
   mint(brain, token, threadId, file, download).pipe(
-    Effect.flatMap((reply) =>
-      Schema.decodeUnknownEffect(AssetUrlResponse)(reply.body)
-    )
+    Effect.flatMap((reply) => Schema.decodeUnknownEffect(AssetUrl)(reply.body))
   );
 
 describe("thread files end to end", () => {

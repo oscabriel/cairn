@@ -1,4 +1,9 @@
 import { NonNegativeInt } from "@cairn/domain/Types";
+import type {
+  TranscriptItem,
+  TranscriptRole,
+  TranscriptWindow,
+} from "@cairn/domain/wire/Transcript";
 import { isJsonValue } from "@earendil-works/chord/json";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { EntryRecord } from "@earendil-works/pi-durable";
@@ -38,20 +43,6 @@ export const WINDOW_POLICY: WindowPolicy = {
   maxBytes: 1_048_576,
 };
 
-export const TranscriptRole = Schema.Literals([
-  "user",
-  "brain_input",
-  "notice",
-  "note",
-  "assistant",
-  "tool_result",
-  "compaction",
-  "reset",
-  "other",
-]);
-
-export type TranscriptRole = typeof TranscriptRole.Type;
-
 export const ImageRef = Schema.TaggedStruct("ImageRef", {
   entryId: NonNegativeInt,
   index: NonNegativeInt,
@@ -60,27 +51,6 @@ export const ImageRef = Schema.TaggedStruct("ImageRef", {
 });
 
 export type ImageRef = typeof ImageRef.Type;
-
-export const TranscriptItem = Schema.Struct({
-  offset: NonNegativeInt,
-  entryId: NonNegativeInt,
-  kind: Schema.String,
-  role: TranscriptRole,
-  from: Schema.NullOr(Schema.String),
-  content: Schema.Json,
-  data: Schema.Json,
-  truncated: Schema.Boolean,
-});
-
-export type TranscriptItem = typeof TranscriptItem.Type;
-
-export const TranscriptWindow = Schema.Struct({
-  entriesOffset: NonNegativeInt,
-  activeEntries: NonNegativeInt,
-  items: Schema.Array(TranscriptItem),
-});
-
-export type TranscriptWindow = typeof TranscriptWindow.Type;
 
 const ROLES: Readonly<Record<string, TranscriptRole>> = {
   [USER_ENTRY_KIND]: "user",

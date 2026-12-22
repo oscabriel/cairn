@@ -1,7 +1,7 @@
 import { ThreadId } from "@cairn/domain/Ids";
+import { PushSubscription } from "@cairn/domain/wire/Push";
 import { Context, Effect, Layer, Option, Queue, Schema, Stream } from "effect";
 
-import { PushSubscription } from "../queries/BrainWire.ts";
 import { Navigation } from "./Navigation.ts";
 import type { Route } from "./Route.ts";
 

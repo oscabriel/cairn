@@ -64,7 +64,7 @@ import {
   SetHandFolder,
   UpdateHand,
 } from "../src/queries/HandCalls.ts";
-import { HandIsHeld } from "../src/queries/HandWire.ts";
+import { HandIsHeld } from "../src/queries/HandIsHeld.ts";
 import {
   AT,
   BRAIN_A,

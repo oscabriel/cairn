@@ -1,18 +1,27 @@
-import { BrainId } from "@cairn/domain/Ids";
+import {
+  AuthDescriptor,
+  IssuedCode,
+  IssuedSession,
+  IssuedTicket,
+  PairRequest,
+  PairedDevice,
+  PairedPeer,
+  PairingCodeRequest,
+  SESSION_PATH,
+  WhoAmI,
+} from "@cairn/domain/wire/Access";
 import { Effect, Option, Schema } from "effect";
 
 import {
   AuthGate,
   isDirectLoopback,
   PAIRING_CODE_TTL_MILLIS,
-  PairRequest,
 } from "../auth/AuthGate.ts";
 import type { PairResult } from "../auth/AuthGate.ts";
 import { BrainConfig } from "../config/BrainConfig.ts";
 import { hostAllowed, requestOriginAllowed } from "./Guard.ts";
 import type { HostPolicy } from "./Guard.ts";
 import {
-  encodeActor,
   firstRoute,
   forbidden,
   json,
@@ -23,39 +32,31 @@ import {
 } from "./Http.ts";
 import type { Request, Route } from "./Http.ts";
 
-export const PairingCodeRequest = Schema.Struct({
-  label: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
-  ttlSeconds: Schema.optionalKey(
-    Schema.Int.check(Schema.isBetween({ minimum: 30, maximum: 3600 }))
-  ),
-});
+const encodeDescriptor = Schema.encodeSync(AuthDescriptor);
 
-export const WhoAmI = Schema.Struct({
-  brainId: BrainId,
-  name: Schema.String,
-  actor: Schema.Unknown,
-});
+const encodePairedDevice = Schema.encodeSync(PairedDevice);
 
-export const SESSION_PATH = "/api/auth/session";
+const encodePairedPeer = Schema.encodeSync(PairedPeer);
+
+const encodeIssuedCode = Schema.encodeSync(IssuedCode);
+
+const encodeIssuedSession = Schema.encodeSync(IssuedSession);
+
+const encodeIssuedTicket = Schema.encodeSync(IssuedTicket);
+
+const encodeWhoAmI = Schema.encodeSync(WhoAmI);
 
 const pairedBody = (result: PairResult) =>
   result._tag === "Device"
-    ? {
-        deviceId: result.deviceId,
-        token: result.token,
-        brainId: result.brainId,
-        name: result.name,
-        binding: result.binding,
-        access: result.access,
-      }
-    : { brainId: result.brainId, name: result.name, peer: true };
+    ? encodePairedDevice(result)
+    : encodePairedPeer(result);
 
 export const makeAuthRoutes = Effect.fnUntraced(function* (hosts: HostPolicy) {
   const gate = yield* AuthGate;
   const config = yield* BrainConfig;
 
   const descriptor = route("GET", "/api/auth/descriptor", () =>
-    Effect.succeed(json(gate.descriptor))
+    Effect.succeed(json(encodeDescriptor(gate.descriptor)))
   );
 
   const pair = route("POST", "/api/auth/pair", (request: Request) =>
@@ -103,10 +104,7 @@ export const makeAuthRoutes = Effect.fnUntraced(function* (hosts: HostPolicy) {
       }
 
       const body = yield* readBody(request, PairingCodeRequest);
-      const options = Option.getOrElse(
-        body,
-        (): typeof PairingCodeRequest.Type => ({})
-      );
+      const options = Option.getOrElse(body, (): PairingCodeRequest => ({}));
       const issued = yield* gate.issuePairingCode({
         ttlMillis:
           options.ttlSeconds === undefined
@@ -115,13 +113,13 @@ export const makeAuthRoutes = Effect.fnUntraced(function* (hosts: HostPolicy) {
         ...(options.label === undefined ? {} : { label: options.label }),
       });
 
-      return json(issued);
+      return json(encodeIssuedCode(issued));
     })
   );
 
   const session = route("POST", SESSION_PATH, (request) =>
     gate.openSession(request).pipe(
-      Effect.map((issued) => json(issued)),
+      Effect.map((issued) => json(encodeIssuedSession(issued))),
       Effect.catchTag("SessionRefused", (refused) =>
         Effect.succeed(
           refuse(
@@ -140,7 +138,7 @@ export const makeAuthRoutes = Effect.fnUntraced(function* (hosts: HostPolicy) {
 
       return Option.isNone(actor)
         ? unauthenticated()
-        : json(yield* gate.issueWsTicket(actor.value));
+        : json(encodeIssuedTicket(yield* gate.issueWsTicket(actor.value)));
     })
   );
 
@@ -150,11 +148,13 @@ export const makeAuthRoutes = Effect.fnUntraced(function* (hosts: HostPolicy) {
 
       return Option.isNone(actor)
         ? unauthenticated()
-        : json({
-            brainId: config.brainId,
-            name: config.name,
-            actor: encodeActor(actor.value),
-          });
+        : json(
+            encodeWhoAmI({
+              brainId: config.brainId,
+              name: config.name,
+              actor: actor.value,
+            })
+          );
     })
   );
 

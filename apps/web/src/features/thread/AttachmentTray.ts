@@ -2,6 +2,7 @@ import { MAX_ATTACHMENTS_PER_MESSAGE } from "@cairn/domain/AttachmentLimits";
 import type { AttachmentId, BrainId } from "@cairn/domain/Ids";
 import { AttachmentRef } from "@cairn/domain/Types";
 import type { PreparedAttachment } from "@cairn/domain/Types";
+import type { UnavailableAttachment } from "@cairn/domain/wire/ThreadRequests";
 import { Option, Schema } from "effect";
 import { Mount } from "effect/ui";
 import type { Html } from "effect/ui/html";
@@ -17,7 +18,6 @@ import {
 } from "../../kit/Classes.ts";
 import { Icon } from "../../kit/Icons.ts";
 import type { IconName } from "../../kit/Icons.ts";
-import type { UnavailableAttachment } from "../../queries/BrainWire.ts";
 import { LoadAttachmentImage } from "./AttachmentImage.ts";
 import type { StagedFile } from "./AttachmentQueue.ts";
 import {

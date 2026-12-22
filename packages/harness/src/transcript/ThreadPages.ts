@@ -1,8 +1,8 @@
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { Array as Arr, Option, Predicate, Schema } from "effect";
 
 import { projectEntry } from "./TranscriptProjection.ts";
-import type { TranscriptItem } from "./TranscriptProjection.ts";
 
 export const ThreadReadView = Schema.Literals(["messages", "activity"]);
 

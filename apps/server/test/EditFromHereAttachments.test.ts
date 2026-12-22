@@ -8,12 +8,12 @@ import {
 import type { LaunchSpec } from "@cairn/domain/aggregates/Thread";
 import { ProjectId, ThreadId } from "@cairn/domain/Ids";
 import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
+import { UploadUrl } from "@cairn/domain/wire/Attachments";
 import type { FauxResponseFactory } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "@effect/vitest";
 import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
 
-import { UploadUrlResponse } from "../src/routes/AttachmentRoutes.ts";
 import {
   bearer,
   bootBrain,
@@ -143,7 +143,7 @@ describe("a message edited from here with its attachments", () => {
           },
           bearer(device.token)
         );
-        const granted = yield* Schema.decodeUnknownEffect(UploadUrlResponse)(
+        const granted = yield* Schema.decodeUnknownEffect(UploadUrl)(
           asked.body
         );
 

@@ -1,17 +1,13 @@
+import { EMPTY_QUEUE } from "@cairn/domain/wire/Transcript";
+import type { QueueState, QueuedRow } from "@cairn/domain/wire/Transcript";
 import type { Context as ChordContext } from "@earendil-works/chord/context";
 import { InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
 import { Effect, Queue, Stream } from "effect";
 import type { Cause } from "effect";
 
-import {
-  EMPTY_QUEUE,
-  queueStateOf,
-  sameQueueState,
-} from "../transcript/QueueState.ts";
-import type { QueueState } from "../transcript/QueueState.ts";
+import { queueStateOf, sameQueueState } from "../transcript/QueueState.ts";
 import { queuedRowsOf } from "../transcript/TranscriptQueue.ts";
-import type { QueuedRow } from "../transcript/TranscriptQueue.ts";
 import { durable } from "./Durable.ts";
 
 type QueueSignal =

@@ -18,8 +18,6 @@ import { SecureRandom } from "effect/crypto";
 
 import { isLoopbackHost, normalizePeerAddress } from "./Loopback.ts";
 
-export const PROTOCOL_VERSION = 1;
-
 export const BRAIN_FILE = "brain.json";
 
 export const DEFAULT_LISTEN_HOST = "127.0.0.1";

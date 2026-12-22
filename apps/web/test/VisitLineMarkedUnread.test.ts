@@ -1,5 +1,6 @@
 import { rewoundVisit } from "@cairn/domain/aggregates/ThreadVisit";
 import { RunId } from "@cairn/domain/Ids";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Option } from "effect";
 
@@ -17,7 +18,6 @@ import type {
   TimelineRow,
 } from "../src/features/thread/TranscriptModel.ts";
 import { NO_LIVE_TEXT } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { AT, PROJECT, THREAD } from "./Fixtures.ts";
 
 const STARTED = DateTime.toEpochMillis(AT);

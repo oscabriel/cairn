@@ -1,11 +1,11 @@
 import { BrainId } from "@cairn/domain/Ids";
+import { BRAIN_PROTOCOL_VERSION } from "@cairn/domain/wire/Access";
 import { Effect, Equal, Option, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 
 import { Banner } from "../../kit/Banner.ts";
 import { Button, buttonDefaults } from "../../kit/Button.ts";
-import { BRAIN_PROTOCOL_VERSION } from "../../queries/BrainWire.ts";
 import {
   ConnectionSupervisor,
   isLive,

@@ -1,4 +1,5 @@
 import type { PreparedAttachment } from "@cairn/domain/Types";
+import type { AttachmentVariant } from "@cairn/domain/wire/Attachments";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { Context, Effect, Layer, Option } from "effect";
 import { Base64 } from "effect/encoding";
@@ -10,7 +11,6 @@ import {
   sizeLabel,
 } from "./AttachmentFormat.ts";
 import { AttachmentStore } from "./AttachmentStore.ts";
-import type { AttachmentVariant } from "./AttachmentStore.ts";
 import {
   MAX_INLINE_CHARS_PER_ATTACHMENT,
   MAX_INLINE_CHARS_PER_TURN,

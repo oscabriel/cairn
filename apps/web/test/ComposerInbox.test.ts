@@ -1,6 +1,7 @@
 import { AttachmentId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import type { AttachmentRef } from "@cairn/domain/Types";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Fiber, Option, Predicate, Stream } from "effect";
 import { Component, Subscription } from "effect/ui";
@@ -43,7 +44,6 @@ import { ThreadViewNoDeps } from "../src/features/thread/ThreadView.ts";
 import { SubmitTurn } from "../src/queries/BrainCommands.ts";
 import { ClearDraft, MintId } from "../src/queries/ClientCommands.ts";
 import { applyEvent, emptyTranscript } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import {
   BRAIN_A,

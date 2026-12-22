@@ -1,4 +1,5 @@
 import { BrainId, DeviceId } from "@cairn/domain/Ids";
+import { BRAIN_PROTOCOL_VERSION } from "@cairn/domain/wire/Access";
 import {
   Array as Arr,
   Deferred,
@@ -15,7 +16,6 @@ import type { Socket } from "effect/socket";
 import { BrainCatalog, brainUrlOf } from "../src/domain/BrainCatalog.ts";
 import type { BrainDraft, BrainUrl } from "../src/domain/BrainCatalog.ts";
 import { BrainHttp } from "../src/queries/BrainHttp.ts";
-import { BRAIN_PROTOCOL_VERSION } from "../src/queries/BrainWire.ts";
 import { SocketDialer } from "../src/queries/TicketWebSocket.ts";
 
 export const TICKET_EXPIRES_AT = 1_900_000_000_000;

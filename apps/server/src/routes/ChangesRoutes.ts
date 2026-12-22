@@ -1,6 +1,12 @@
 import { Thread } from "@cairn/domain/aggregates/Thread";
 import { ThreadId } from "@cairn/domain/Ids";
 import { ChangedFilesView } from "@cairn/domain/views/ChangedFilesView";
+import {
+  ChangesSummary,
+  CommitList,
+  FilePatch,
+  ReviewSummary,
+} from "@cairn/domain/wire/Changes";
 import { Effect, Option, Result, Schema } from "effect";
 import type { FileSystem } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
@@ -10,8 +16,6 @@ import { DomainAccess } from "../model/DomainAccess.ts";
 import {
   ChangesRefused,
   changesSummary,
-  ChangesSummary,
-  FilePatch,
   filePatch,
   parseDiffFrom,
   parseDiffTo,
@@ -23,11 +27,9 @@ import type {
 import {
   branchSummary,
   commitList,
-  CommitList,
   commitSummary,
   parseReviewScope,
   reviewPatch,
-  ReviewSummary,
 } from "../workspace/ReviewScopes.ts";
 import type { ReviewScope } from "../workspace/ReviewScopes.ts";
 import { ThreadFolders } from "../workspace/ThreadFolders.ts";

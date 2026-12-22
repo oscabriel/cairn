@@ -1,15 +1,5 @@
-import { Equal, Schema } from "effect";
-
-import { QueuedRow } from "./TranscriptQueue.ts";
-
-export const QueueState = Schema.Struct({
-  items: Schema.Array(QueuedRow),
-  held: Schema.Boolean,
-});
-
-export type QueueState = typeof QueueState.Type;
-
-export const EMPTY_QUEUE: QueueState = { items: [], held: false };
+import type { QueueState, QueuedRow } from "@cairn/domain/wire/Transcript";
+import { Equal } from "effect";
 
 export const queueStateOf = (
   items: ReadonlyArray<QueuedRow>,

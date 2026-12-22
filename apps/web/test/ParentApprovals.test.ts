@@ -4,6 +4,7 @@ import {
   ApprovalLine,
   ThreadDetail,
 } from "@cairn/domain/views/ThreadDetailView";
+import type { TranscriptItem } from "@cairn/domain/wire/Transcript";
 import { assert, describe, it } from "@effect/vitest";
 import {
   DateTime,
@@ -49,7 +50,6 @@ import {
   emptyTranscript,
   NO_LIVE_TEXT,
 } from "../src/queries/TranscriptState.ts";
-import type { TranscriptItem } from "../src/queries/TranscriptWire.ts";
 import { ObserveList } from "../src/timeline/list/Place.ts";
 import type { Dial, SeenRequest } from "./FakeBrain.ts";
 import { fakeBrainsLayer, holdReply, serverOf, urlOf } from "./FakeBrain.ts";

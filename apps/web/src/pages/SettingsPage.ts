@@ -22,6 +22,8 @@ import type {
   PeerLine,
   ProviderLine,
 } from "@cairn/domain/views/SettingsView";
+import { ExecutorLinkRequest } from "@cairn/domain/wire/Executor";
+import { PeerLinkRequest } from "@cairn/domain/wire/Peers";
 import { Match, Option, Result, Schema } from "effect";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -106,7 +108,6 @@ import {
   RefreshProvider,
   SubscribePush,
 } from "../queries/BrainCommands.ts";
-import { ExecutorLinkRequest, PeerLinkRequest } from "../queries/BrainWire.ts";
 import { CairnUi } from "../queries/CairnUi.ts";
 import { CopyText, SaveClientSettings } from "../queries/ClientCommands.ts";
 

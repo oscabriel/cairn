@@ -2,6 +2,35 @@ import { AttachmentId, BrainId, ThreadId } from "@cairn/domain/Ids";
 import { RequestId } from "@cairn/domain/Ports";
 import { Title } from "@cairn/domain/Types";
 import type { DevicePlatform } from "@cairn/domain/Types";
+import { AuthDescriptor, IssuedCode } from "@cairn/domain/wire/Access";
+import {
+  ExecutorLinkRequest,
+  ExecutorLinked,
+  ExecutorStatus,
+} from "@cairn/domain/wire/Executor";
+import {
+  CloneRepoRequest,
+  CreateRepoRequest,
+  FolderListing,
+  NewFolder,
+} from "@cairn/domain/wire/Files";
+import { LinkedPeerAnswer, PeerLinkRequest } from "@cairn/domain/wire/Peers";
+import {
+  ConnectProviderRequest,
+  ConnectedProviderAnswer,
+  ProviderMethods,
+  RefreshProviderRequest,
+} from "@cairn/domain/wire/Providers";
+import { PushSubscribed } from "@cairn/domain/wire/Push";
+import {
+  AcceptedTurn,
+  QueueChanged,
+  QueueCleared,
+  QueueItemChange,
+  SlashCommandList,
+  TurnMode,
+} from "@cairn/domain/wire/ThreadRequests";
+import { ThreadFindResult } from "@cairn/domain/wire/Transcript";
 import {
   Duration,
   Effect,
@@ -26,34 +55,9 @@ import {
   AttachmentsUnavailable,
   BrainHttp,
   BrainRequestFailed,
-  QueueChanged,
-  QueueCleared,
-  QueueItemChange,
-  ThreadFindResult,
 } from "./BrainHttp.ts";
 import type { BrainTarget } from "./BrainHttp.ts";
-import {
-  TurnMode,
-  AcceptedTurn,
-  AuthDescriptor,
-  CloneRepoRequest,
-  CommandScope,
-  ConnectedProvider,
-  ConnectProviderRequest,
-  CreateRepoRequest,
-  ExecutorLinked,
-  ExecutorLinkRequest,
-  ExecutorStatus,
-  FolderListing,
-  IssuedCode,
-  LinkedPeer,
-  NewFolder,
-  PeerLinkRequest,
-  ProviderMethods,
-  PushSubscribed,
-  RefreshProviderRequest,
-  SlashCommandList,
-} from "./BrainWire.ts";
+import { CommandScope } from "./CommandScope.ts";
 import {
   ConnectionState,
   ConnectionSupervisor,
@@ -61,7 +65,7 @@ import {
 } from "./ConnectionSupervisor.ts";
 import type { BrainConnection } from "./ConnectionSupervisor.ts";
 import { DeviceSessions } from "./DeviceSessions.ts";
-import { SearchedThreads } from "./ThreadSearchWire.ts";
+import { SearchedThreads } from "./SearchedThreads.ts";
 import { PageOutcome, TranscriptPaging } from "./TranscriptPaging.ts";
 
 export const LinkProblem = Schema.Literals([
@@ -395,7 +399,7 @@ export class ConnectProvider extends Command.Service<ConnectProvider>()(
   "cairn/web/ConnectProvider",
   {
     args: { brainId: BrainId, request: ConnectProviderRequest },
-    success: ConnectedProvider,
+    success: ConnectedProviderAnswer,
     error: BrainCallFailed,
   }
 ) {
@@ -416,7 +420,7 @@ export class RefreshProvider extends Command.Service<RefreshProvider>()(
   "cairn/web/RefreshProvider",
   {
     args: { brainId: BrainId, request: RefreshProviderRequest },
-    success: ConnectedProvider,
+    success: ConnectedProviderAnswer,
     error: BrainCallFailed,
   }
 ) {
@@ -458,7 +462,7 @@ export class LinkPeer extends Command.Service<LinkPeer>()(
   "cairn/web/LinkPeer",
   {
     args: { brainId: BrainId, request: PeerLinkRequest },
-    success: LinkedPeer,
+    success: LinkedPeerAnswer,
     error: BrainCallFailed,
   }
 ) {

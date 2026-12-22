@@ -1,4 +1,5 @@
 import type { ChangedFiles } from "@cairn/domain/views/ChangedFilesView";
+import type { ChangedEntry } from "@cairn/domain/wire/Changes";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer, Option, Queue, Redacted, Stream } from "effect";
 import { Query } from "effect/ui";
@@ -36,7 +37,6 @@ import { BrainAccess } from "../src/queries/BrainAccess.ts";
 import type { BrainTarget } from "../src/queries/BrainHttp.ts";
 import { CairnUi } from "../src/queries/CairnUi.ts";
 import { ChangesQuery, FilePatchQuery } from "../src/queries/ChangesQueries.ts";
-import type { ChangedEntry } from "../src/queries/ChangesWire.ts";
 import {
   CommitsQuery,
   ReviewPatchQuery,

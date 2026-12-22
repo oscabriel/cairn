@@ -1,19 +1,18 @@
 import { BrainId, ThreadId } from "@cairn/domain/Ids";
 import { NonNegativeInt } from "@cairn/domain/Types";
-import { Match, Option, Schema } from "effect";
-
 import {
   BackgroundCommandLine,
   EMPTY_QUEUE,
   LiveToolSlot,
   QueueState,
   TranscriptItem,
-} from "./TranscriptWire.ts";
+} from "@cairn/domain/wire/Transcript";
 import type {
   LiveDelta,
   TranscriptEvent,
   TranscriptWindow,
-} from "./TranscriptWire.ts";
+} from "@cairn/domain/wire/Transcript";
+import { Match, Option, Schema } from "effect";
 
 export const TranscriptKey = Schema.Struct({
   brainId: BrainId,

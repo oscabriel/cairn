@@ -1,10 +1,10 @@
-import { Option, Schema } from "effect";
-
-import type { PathEntry } from "../../queries/BrainWire.ts";
 import type {
   ContentMatch,
   ContentRange,
-} from "../../queries/ContentSearchWire.ts";
+  PathEntry,
+} from "@cairn/domain/wire/Files";
+import { Option, Schema } from "effect";
+
 import type { CallFailure } from "../Describe.ts";
 import { callFailureText } from "../Describe.ts";
 import { PaletteTarget } from "./PaletteItems.ts";

@@ -42,7 +42,7 @@ import {
 import { ROLE_SECTION } from "@cairn/harness/context/RolePrompt";
 import { durable, PiDurableError } from "@cairn/harness/pi/Durable";
 import { HarnessModels } from "@cairn/harness/pi/HarnessModels";
-import { PiHarness, ThreadNotOpen } from "@cairn/harness/pi/PiHarness";
+import { PiHarness } from "@cairn/harness/pi/PiHarness";
 import { SubagentOperations } from "@cairn/harness/tools/SubagentTools";
 import type { SendToSubagentRequest } from "@cairn/harness/tools/SubagentTools";
 import {
@@ -525,13 +525,21 @@ const stopChild = Effect.fnUntraced(function* (world: World) {
 });
 
 const losingRunRecords = (world: World) =>
-  intercept(world.pi, (original) => ({
-    conversationOf: (threadId: ThreadId) =>
-      threadId === CHILD
-        ? Effect.fail(
-            new ThreadNotOpen({ threadId, message: "hidden by this test" })
-          )
-        : original.conversationOf(threadId),
+  intercept(world.access, (original) => ({
+    run: (effect) =>
+      original.run(
+        Effect.gen(function* () {
+          const threads = yield* Thread;
+
+          return yield* Effect.provideService(effect, Thread, {
+            ...threads,
+            send: (command, options) =>
+              command._tag === "RecordRunState" && command.threadId === CHILD
+                ? Effect.die("lost by this test")
+                : threads.send(command, options),
+          });
+        })
+      ),
   }));
 
 const briefMeets = (
@@ -1709,7 +1717,7 @@ describe("a subagent_send to a child whose first run was never recorded", () => 
     ["a restart", { mode: "restart" }],
     ["a typed message", { outputSchema: Option.some(COUNT_SCHEMA) }],
   ] as const)(
-    "reaches it with %s after the brain that lost its run records restarted",
+    "reaches it with %s after a restarted brain recorded the run the last one could not",
     ([, overrides]) =>
       Effect.gen(function* () {
         const home = yield* tempDir("cairn-subagent-order-home-");
@@ -1730,17 +1738,21 @@ describe("a subagent_send to a child whose first run was never recorded", () => 
         );
 
         const { world } = yield* boot(Option.some(home));
-        const runBefore = yield* runOf(world);
+
+        yield* recorded(
+          world,
+          "the restarted brain to record the brief's run",
+          ({ run }) => run.activity === "idle" && Option.isSome(run.runId)
+        );
+
         const delivered = yield* answer(world, sendRequest("after", overrides));
 
         yield* world.pi.waitForIdle(CHILD);
 
         expect({
-          runBefore,
           delivered,
           read: world.childRead[0],
         }).toStrictEqual({
-          runBefore: Option.none(),
           delivered: "started",
           read: [BRIEF, "Message after."],
         });

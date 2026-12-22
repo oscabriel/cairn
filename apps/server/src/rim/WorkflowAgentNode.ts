@@ -39,6 +39,12 @@ import type { NodeCall, NodeOutcome } from "@cairn/harness/codemode/Codemode";
 import { NODE_TIMEOUT_MAX_MINUTES } from "@cairn/harness/codemode/Prelude";
 import type { PiHarness } from "@cairn/harness/pi/PiHarness";
 import {
+  conversationUsageOf,
+  failureClassOf,
+  lastAssistantText,
+  receiptOfUsage,
+} from "@cairn/harness/pi/RunSettlement";
+import {
   acceptedResultOf,
   resultSchemaProblem,
 } from "@cairn/harness/tools/TypedResult";
@@ -53,12 +59,6 @@ import {
 } from "effect";
 
 import { DomainAccess } from "../model/DomainAccess.ts";
-import {
-  conversationUsageOf,
-  failureClassOf,
-  lastAssistantText,
-  receiptOfUsage,
-} from "./CommitFeedRim.ts";
 import { HarnessAccess } from "./HarnessAccess.ts";
 import { NodeTurn, superviseNode } from "./WorkflowNodeTurns.ts";
 import type { NodeTurns } from "./WorkflowNodeTurns.ts";

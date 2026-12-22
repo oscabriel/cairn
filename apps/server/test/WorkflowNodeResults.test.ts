@@ -13,6 +13,10 @@ import { NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import { WorkflowStepsView } from "@cairn/domain/views/WorkflowStepsView";
 import type { WorkflowStep } from "@cairn/domain/views/WorkflowStepsView";
 import { ROLE_SECTION } from "@cairn/harness/context/RolePrompt";
+import {
+  conversationUsageOf,
+  receiptOfUsage,
+} from "@cairn/harness/pi/RunSettlement";
 import type {
   AssistantMessage,
   FauxResponseStep,
@@ -22,10 +26,6 @@ import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Predicate, Schema } from "effect";
 
-import {
-  conversationUsageOf,
-  receiptOfUsage,
-} from "../src/rim/CommitFeedRim.ts";
 import {
   bearer,
   bootBrain,

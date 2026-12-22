@@ -2,6 +2,7 @@ import { LinkPeerBrain, PeerBrain } from "@cairn/domain/aggregates/PeerBrain";
 import { RecordRunState, Thread } from "@cairn/domain/aggregates/Thread";
 import { PeerSettlement } from "@cairn/domain/Ports";
 import { HttpUrl, ModelSpec, Title } from "@cairn/domain/Types";
+import { UNPRICED_RECEIPT } from "@cairn/harness/pi/RunSettlement";
 import { CredentialVault } from "@cairn/harness/vault/CredentialVault";
 import { DateTime, Effect, Option, Redacted, Result, Schema } from "effect";
 import { SecureRandom } from "effect/crypto";
@@ -21,7 +22,6 @@ import {
   PEER_MODEL_CHECK_PATH,
 } from "../ports/PeerModelCatalog.ts";
 import type { PeerModelCheck } from "../ports/PeerModelCatalog.ts";
-import { UNPRICED_RECEIPT } from "../rim/CommitFeedRim.ts";
 import { actorOf } from "./Guard.ts";
 import {
   firstRoute,

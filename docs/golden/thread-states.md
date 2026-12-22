@@ -35,7 +35,7 @@ The first column names the schema. `RunActivity` is the `activity` of the thread
 | `RunFailureClass` | `usage_limit` | Failed | The provider refused the request for a spent usage limit, rate limit or quota. |
 | `RunFailureClass` | `provider_error` | Failed | The model provider refused the request for another reason. |
 | `RunFailureClass` | `transport_error` | Failed | The model provider could not be reached. |
-| `RunFailureClass` | `brain_restart` | Failed | The brain restarted while the run was live and the boot reconcile found the run lost. |
+| `RunFailureClass` | `brain_restart` | Failed | At boot the thread shows a run as working that pi-durable has no record of. A run that ended while the brain was down keeps its own outcome. |
 | `RunFailureClass` | `unknown` | Failed | The run or launch failed with no message to classify. |
 | `ApprovalStatus` | `pending` | Waiting on you | The request waits for an answer: from the user when its route is `user`, from the parent's model when it is `parent`. |
 | `ApprovalStatus` | `answered` | Ended | Answered once; `answer` and `decider` say how and by whom. |
@@ -113,7 +113,7 @@ stateDiagram-v2
 | From | To | Trigger | Handler | Source |
 | --- | --- | --- | --- | --- |
 | none | `preparing` | Launch | `RequestLaunch` emits `LaunchRequested`, which creates the record `preparing` | `packages/domain/src/aggregates/Thread.ts` (`RequestLaunch`, `LaunchRequested`) |
-| `idle`, `failed`, `stopped` | `working` | A send | `POST /api/threads/:id/messages` calls `PiHarness.submitTurn`; the commit feed records `RunStarted` from the run pi-durable starts | `apps/server/src/routes/TranscriptRoutes.ts`, `packages/harness/src/pi/PiHarness.ts` (`submitTurn`), `apps/server/src/rim/CommitFeedRim.ts` (`CommitFeed`) |
+| `idle`, `failed`, `stopped` | `working` | A send | `POST /api/threads/:id/messages` calls `PiHarness.submitTurn`; the run settler records `RunStarted` from the run pi-durable starts | `apps/server/src/routes/TranscriptRoutes.ts`, `packages/harness/src/pi/PiHarness.ts` (`submitTurn`), `packages/harness/src/pi/RunSettler.ts` (`RunSettler`) |
 | queue empty | queued | A send while the run works | `PiHarness.submitTurn` admits it as a follow-up, `steer` as a steer, each with its request id in the `cairn.user` entry data | `packages/harness/src/pi/PiHarness.ts` (`submitTurn`, `steer`) |
 | `working` | `stopped` | Stop | `RequestStop` emits `StopRequested`; `ExecuteStop` aborts the conversation keeping its queue, cancels the thread's pending requests and, for Stop all, stops the live children | `packages/domain/src/policies/ExecuteStop.ts` (`ExecuteStopLive`, `keepsQueue`), `packages/harness/src/pi/PiHarness.ts` (`abortConversation`) |
 | queued | held | Stop | `settleStoppedQueue` keeps the user's inputs and a scheduled task's, withdraws the brain's other inputs, lands a queued wake as a note | `packages/harness/src/pi/InboxQueue.ts` (`settleStoppedQueue`) |
@@ -127,8 +127,8 @@ stateDiagram-v2
 | --- | --- | --- | --- | --- |
 | `preparing` | `idle` | The workspace is ready and the conversation exists | `MarkLaunched` emits `ThreadLaunched` | `packages/domain/src/aggregates/Thread.ts` (`MarkLaunched`) |
 | `preparing` | `failed`, `stopped` | The launch fails, or a stop reaches it first | `LaunchFailure` records a settled report on the launch's run id | `packages/domain/src/sagas/LaunchFailure.ts` (`launchFailedReport`, `launchSettledReport`) |
-| `working` | `idle`, `failed`, `stopped` | The run's generation task settles | The commit feed reads its outcome (`completed`, `aborted` as `stopped`, anything else `failed`, classified by `failureClassOf`) and sends `RecordRunState` | `apps/server/src/rim/CommitFeedRim.ts` (`settlementOf`, `failureClassOf`) |
-| `working` | `failed` | Boot finds a run it lost | The reconcile records it failed with `brain_restart` | `apps/server/src/rim/CommitFeedRim.ts` (`CommitFeed`) |
+| `working` | `idle`, `failed`, `stopped` | The run's generation task settles | The run settler reads its outcome (`completed`, `aborted` as `stopped`, anything else `failed`, classified by `failureClassOf`) and sends `RecordRunState`, again until the domain takes it | `packages/harness/src/pi/RunSettler.ts` (`RunSettler`), `packages/harness/src/pi/RunSettlement.ts` (`settlementOf`, `failureClassOf`), `apps/server/src/rim/RunRecorderLive.ts` |
+| `working` | `failed` | Boot finds a run it lost | The reconcile records it failed with `brain_restart` | `apps/server/src/rim/CommitFeedRim.ts` (`bootReconcile`), `packages/harness/src/pi/RunSettler.ts` (`repair`) |
 | `working` | `stopped` | A parent's `subagent_stop` | `RequestSubagentStop` emits `StopRequested` naming the parent; `ExecuteStop` carries it out | `packages/domain/src/aggregates/Thread.ts` (`RequestSubagentStop`) |
 | queued, held | empty | The run reaches a boundary | pi-durable places the queued inputs; the inbox observer sends the new queue | `packages/harness/src/pi/QueueObservation.ts` (`observeQueueState`) |
 | `pending` | `cancelled`, `expired` | A stop, an archive or a timeout | `CancelApproval`, `ExpireApproval`, `TimeOutQuestion` | `packages/domain/src/aggregates/Approval.ts` |
@@ -171,6 +171,6 @@ What the web client shows for each state today. Two functions give a thread's wo
 - Requests: `packages/domain/src/aggregates/Approval.ts` (`ApprovalStatus`, `CancelReason`, `EscalationReason`).
 - Views: `packages/domain/src/views/ThreadDetailView.ts`, `packages/domain/src/views/ShellSidebarView.ts` (`ThreadRow`, `isLiveActivity`), `packages/domain/src/aggregates/ThreadVisit.ts` (`hasUnseenResult`).
 - Launch and stop: `packages/domain/src/sagas/LaunchFailure.ts`, `packages/domain/src/policies/ExecuteStop.ts`.
-- Runs from the harness: `apps/server/src/rim/CommitFeedRim.ts` (`CommitFeed`, `settlementOf`, `failureClassOf`).
+- Runs from the harness: `packages/harness/src/pi/RunLedger.ts` (`RunLedger`), `packages/harness/src/pi/RunSettler.ts` (`RunSettler`), `packages/harness/src/pi/RunSettlement.ts` (`settlementOf`, `failureClassOf`), `apps/server/src/rim/RunRecorderLive.ts`, `apps/server/src/rim/CommitFeedRim.ts` (`CommitFeed`).
 - Queue: `packages/harness/src/pi/InboxQueue.ts` (`holdsQueue`, `settleStoppedQueue`), `packages/harness/src/pi/QueueObservation.ts` (`observeQueueState`), `packages/harness/src/transcript/QueueState.ts` (`queueStateOf`), `packages/harness/src/transcript/TranscriptStream.ts` (`TranscriptEvent`), `apps/web/src/queries/TranscriptState.ts`.
 - Words: `apps/web/src/features/Describe.ts` (`describeThreadState`, `runFailureText`), `apps/web/src/features/thread/WorkPanel.ts` (`runStatus`), `apps/web/src/features/thread/RunBanner.ts`, `apps/web/src/features/thread/QueuePanel.ts`, `apps/web/src/features/thread/TranscriptModel.ts` (`outboxLabel`).

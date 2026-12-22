@@ -8,13 +8,13 @@ import { BriefText, NO_LIMIT_BUDGET, Title } from "@cairn/domain/Types";
 import type { Workspace } from "@cairn/domain/Types";
 import type { ThreadDetail } from "@cairn/domain/views/ThreadDetailView";
 import { runIdOfTask } from "@cairn/harness/pi/PiHarness";
+import type { RunTask } from "@cairn/harness/pi/RunLedger";
+import { successorIn } from "@cairn/harness/pi/RunSettlement";
 import { READ_FILE } from "@cairn/harness/tools/CodingTools";
 import { NOTE_ENTRY_KIND } from "@cairn/harness/transcript/TranscriptProjection";
 import { describe, expect, it } from "@effect/vitest";
 import { Effect, Option, Predicate } from "effect";
 
-import { successorIn } from "../src/rim/CommitFeedRim.ts";
-import type { GenerationTask } from "../src/rim/CommitFeedRim.ts";
 import {
   bootBrain,
   eventually,
@@ -233,8 +233,15 @@ describe("a subagent's settlement", () => {
 const generation = (
   id: number,
   conversationId: number,
-  status: string
-): GenerationTask => ({ id, conversationId, status, outcome: Option.none() });
+  status: RunTask["status"]
+): RunTask => ({
+  id,
+  conversationId,
+  status,
+  startedAt: Option.none(),
+  endedAt: Option.none(),
+  outcome: Option.none(),
+});
 
 describe("the commit feed", () => {
   it("names the run that took a conversation over in the commit that ended a run", () => {

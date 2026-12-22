@@ -344,9 +344,13 @@ _Avoid_: plugin
 
 **Turn content stage**: One step that turns a user turn into model content and its `cairn.user` entry, in a fixed order.
 
-**Commit feed**: The brain fiber (`CommitFeed`, `apps/server/src/rim/CommitFeedRim.ts`) that reads every pi-durable commit and records what the domain must know of it (a run started or settled, the run that took the thread over in the commit that ended it, its failure class and the provider's words, cut to 500 characters with key-shaped strings redacted, its spend receipt) as commands in the domain store, each under a command id derived from the commit, so a replayed commit lands once.
+**Commit feed**: The brain fiber (`CommitFeed`, `apps/server/src/rim/CommitFeedRim.ts`) that hears every pi-durable commit, wakes the run settler when a run started or ended, and notes the provider session a bridge thread runs in. A commit it misses costs time and no record, because the run settler reads the runs from pi-durable itself.
 
-**Boot reconcile**: The commit feed's pass at boot that compares every thread the domain shows as running with what pi-durable holds and settles the ones whose run ended while the brain was down, and records a run that a later live run took over as handed on rather than ended, so a crash cannot leave a row wrong. _Avoid_: replay.
+**Run settler**: The harness service (`RunSettler`, `packages/harness/src/pi/RunSettler.ts`) that records what the domain must know of each run: that it started, how it ended, the run that took the thread over, its failure class and the provider's words, cut to 500 characters with key-shaped strings redacted, and its spend receipt. It works through the run ledger when the commit feed wakes it, two seconds after the domain refused a record, and every minute. A refused record holds back the later runs of its own conversation only. Each record goes under a command id made from the thread and the run, so sending it again lands once.
+
+**Run ledger**: The pi-durable session document (`RunLedger`, `packages/harness/src/pi/RunLedger.ts`) that says how far the run settler has read and which runs it still owes the domain. Runs that ended before the document existed count as recorded.
+
+**Boot reconcile**: The commit feed's pass at boot that has the run settler catch up, then checks each run a thread still shows as working against pi-durable, and records as failed only a run pi-durable has no record of. _Avoid_: replay.
 
 **Close hook**: A step SIGTERM runs after every socket has closed and before the stores close, in a fixed order, the brain's own last, each with its own timeout.
 

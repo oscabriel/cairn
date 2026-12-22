@@ -1,12 +1,14 @@
+import type { RunTask } from "@cairn/harness/pi/RunLedger";
+import { settlementOf } from "@cairn/harness/pi/RunSettlement";
 import { assert, describe, it } from "@effect/vitest";
 import { Option } from "effect";
 
-import { settlementOf } from "../src/rim/CommitFeedRim.ts";
-
-const failedWith = (message: Option.Option<string>) => ({
+const failedWith = (message: Option.Option<string>): RunTask => ({
   id: 7,
   conversationId: 3,
   status: "terminal",
+  startedAt: Option.none(),
+  endedAt: Option.none(),
   outcome: Option.some({ status: "failed", message }),
 });
 

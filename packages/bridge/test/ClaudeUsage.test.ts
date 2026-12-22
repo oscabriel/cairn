@@ -1,4 +1,3 @@
-import { ProviderUsage } from "@cairn/protocol/Usage";
 import { normalizeContext } from "@earendil-works/pi-ai";
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -10,9 +9,9 @@ import {
   Layer,
   Option,
   Ref,
-  Schema,
   Stream,
 } from "effect";
+import type { Schema } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Claude } from "../src/Claude.ts";
@@ -44,7 +43,6 @@ import {
   resetsAtFromEpoch,
   resetsAtFromIso,
   slotsFor,
-  toProviderUsage,
   usedPercent,
 } from "../src/ClaudeUsage.ts";
 import { initEvent, SCRIPT_SESSION, textTurn } from "./ClaudeScriptKit.ts";
@@ -553,49 +551,8 @@ describe("the monthly spend window", () => {
   });
 });
 
-const wireReading = (state: ClaudeUsageReading) =>
-  toProviderUsage(state).reading;
-
-describe("the wire projection", () => {
-  it("sends fractions, resets and the check time, and encodes as the protocol's ProviderUsage", () => {
-    const reading: ClaudeUsageReading = {
-      ...INITIAL_READING,
-      state: "ok",
-      windows: readProbe(raw(account, probeUsage(fullLimits)), T).windows,
-      checkedAt: Option.some(T),
-    };
-
-    const wire = toProviderUsage(reading);
-    const encoded = Schema.encodeSync(ProviderUsage)(wire);
-
-    expect([
-      encoded.provider,
-      encoded.windows.map((window) => [
-        window.id,
-        window.used,
-        window.exhausted,
-      ]),
-      Option.map(
-        Option.flatMap(
-          Option.fromNullishOr(wire.windows[0]),
-          (window) => window.resetsAt
-        ),
-        DateTime.formatIso
-      ),
-      Option.map(wire.checkedAt, DateTime.formatIso),
-    ]).toStrictEqual([
-      "claude-bridge",
-      [
-        ["five_hour", 0.06, false],
-        ["seven_day", 0.59, false],
-        ["seven_day_fable", 0.125, false],
-      ],
-      Option.some("2026-10-18T20:30:00.000Z"),
-      Option.some(DateTime.formatIso(DateTime.makeUnsafe(T))),
-    ]);
-  });
-
-  it("marks a rejected window exhausted", () => {
+describe("a rejected window", () => {
+  it("limits the account and is marked exhausted", () => {
     const limited = applyEvent(
       { ...INITIAL_READING, state: "ok" },
       info({ status: "rejected", rateLimitType: "seven_day", utilization: 1 }),
@@ -605,68 +562,8 @@ describe("the wire projection", () => {
 
     expect([
       limited.state,
-      toProviderUsage(limited).windows.map((window) => window.exhausted),
+      limited.windows.map((window) => window.exhausted),
     ]).toStrictEqual(["limited", [true]]);
-  });
-
-  it("says whether the windows were read from the state, not from the check time", () => {
-    const failed = applyReading(
-      INITIAL_READING,
-      {
-        login: { kind: "unknown", reason: "spawn failed" },
-        apiKeySource: Option.none(),
-        state: "unknown",
-        reason: Option.some("probe failed: spawn failed"),
-        plan: Option.none(),
-        windows: [],
-        names: NO_SCOPED_NAMES,
-      },
-      T
-    );
-
-    expect([
-      wireReading(INITIAL_READING),
-      [Option.isSome(failed.checkedAt), wireReading(failed)],
-      wireReading(
-        applyReading(
-          INITIAL_READING,
-          readProbe(raw(account, probeUsage(fullLimits)), T),
-          T
-        )
-      ),
-      wireReading(
-        applyReading(
-          INITIAL_READING,
-          readProbe(
-            raw(
-              { apiProvider: "bedrock" },
-              probeUsage(null, { available: false })
-            ),
-            T
-          ),
-          T
-        )
-      ),
-      wireReading(
-        applyReading(
-          INITIAL_READING,
-          readProbe(
-            raw(
-              { tokenSource: "none", apiKeySource: "none" },
-              probeUsage(null, { available: false })
-            ),
-            T
-          ),
-          T
-        )
-      ),
-    ]).toStrictEqual([
-      "unreadable",
-      [true, "unreadable"],
-      "read",
-      "unsupported",
-      "unreadable",
-    ]);
   });
 });
 
@@ -944,7 +841,9 @@ describe("the usage service", () => {
 
         const idle = yield* probeCount;
 
-        const watching = yield* Effect.forkChild(Stream.runDrain(usage.watch));
+        const watching = yield* Effect.forkChild(
+          Stream.runDrain(usage.changes)
+        );
 
         yield* until(Effect.map(probeCount, (n) => n === 2));
         yield* TestClock.adjust("5 minutes");
@@ -971,22 +870,17 @@ describe("the usage service", () => {
       }).pipe(Effect.provide(usageLayer([answer()])))
   );
 
-  it.effect("streams the wire usage, current value first", () =>
+  it.effect("streams the usage, current value first", () =>
     Effect.gen(function* () {
       const usage = yield* ClaudeUsage;
 
       yield* booted;
 
-      const first = yield* Stream.runHead(usage.watch);
+      const first = yield* Stream.runHead(usage.changes);
 
       expect(
-        Option.map(first, (providers) =>
-          providers.map((provider) => [
-            provider.provider,
-            provider.windows.length,
-          ])
-        )
-      ).toStrictEqual(Option.some([["claude-bridge", 3]]));
+        Option.map(first, (reading) => [reading.state, reading.windows.length])
+      ).toStrictEqual(Option.some(["ok", 3]));
     }).pipe(Effect.provide(usageLayer([answer()])))
   );
 

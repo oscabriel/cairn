@@ -1,6 +1,6 @@
 # Thread states
 
-The one reference for every state a thread can be in: its run, its stop, the requests it waits on, its queue, its listing, and the words the web app shows for each. It is read against the live record: the Thread aggregate in `packages/domain`, the harness in `packages/harness`, and the web app in `apps/web`. `packages/protocol` and `packages/client-logic` are left over from before the 2026-12-07 re-architecture and nothing live imports them, so nothing here cites them.
+The one reference for every state a thread can be in: its run, its stop, the requests it waits on, its queue, its listing, and the words the web app shows for each. It is read against the live record: the Thread aggregate in `packages/domain`, the harness in `packages/harness`, and the web app in `apps/web`.
 
 The shape follows HumanLayer's `golden/session_state_machine.md` (humanlayer/humanlayer at `f16f286`, Apache-2.0): a status table with a category column, a transition diagram, transitions by actor with their handlers, numbered invariants and source references. The content is Cairn's own.
 

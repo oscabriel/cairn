@@ -196,24 +196,8 @@ const strata: ReadonlyArray<{
       {
         group: [
           ...appsGroup,
-          ...cairn(
-            "server",
-            "web",
-            "cli",
-            "harness",
-            "bridge",
-            "protocol",
-            "client-logic"
-          ),
-          ...escapes(
-            "server",
-            "web",
-            "cli",
-            "harness",
-            "bridge",
-            "protocol",
-            "client-logic"
-          ),
+          ...cairn("server", "web", "cli", "harness", "bridge"),
+          ...escapes("server", "web", "cli", "harness", "bridge"),
           "@earendil-works/**",
           "@anthropic-ai/**",
         ],
@@ -229,22 +213,8 @@ const strata: ReadonlyArray<{
       {
         group: [
           ...appsGroup,
-          ...cairn(
-            "server",
-            "web",
-            "cli",
-            "domain-sqlite",
-            "protocol",
-            "client-logic"
-          ),
-          ...escapes(
-            "server",
-            "web",
-            "cli",
-            "domain-sqlite",
-            "protocol",
-            "client-logic"
-          ),
+          ...cairn("server", "web", "cli", "domain-sqlite"),
+          ...escapes("server", "web", "cli", "domain-sqlite"),
         ],
         message:
           "packages/harness/src imports only @cairn/domain and @cairn/bridge among Cairn's packages (coding standard S42).",
@@ -271,12 +241,9 @@ const strata: ReadonlyArray<{
     nodeFree: false,
     patterns: [
       {
-        group: [
-          ...cairn("web", "cli", "protocol", "client-logic"),
-          ...escapes("web", "cli", "protocol", "client-logic"),
-        ],
+        group: [...cairn("web", "cli"), ...escapes("web", "cli")],
         message:
-          "apps/server/src never imports the web client, the CLI or the legacy wire packages, by name or by a relative path out of apps/server (coding standard S42).",
+          "apps/server/src never imports the web client or the CLI, by name or by a relative path out of apps/server (coding standard S42).",
       },
       {
         ...runtimeHostLibraries,
@@ -292,29 +259,13 @@ const strata: ReadonlyArray<{
       {
         group: [
           ...nodeBuiltins,
-          ...cairn(
-            "server",
-            "cli",
-            "domain-sqlite",
-            "harness",
-            "bridge",
-            "protocol",
-            "client-logic"
-          ),
-          ...escapes(
-            "server",
-            "cli",
-            "domain-sqlite",
-            "harness",
-            "bridge",
-            "protocol",
-            "client-logic"
-          ),
+          ...cairn("server", "cli", "domain-sqlite", "harness", "bridge"),
+          ...escapes("server", "cli", "domain-sqlite", "harness", "bridge"),
           "@earendil-works/**",
           "@anthropic-ai/**",
         ],
         message:
-          "apps/web/src runs in the browser and talks to the brain over HTTP: no Node builtins, server packages, legacy wire packages, relative paths out of apps/web, Pi or Agent SDK (coding standard S42).",
+          "apps/web/src runs in the browser and talks to the brain over HTTP: no Node builtins, server packages, relative paths out of apps/web, Pi or Agent SDK (coding standard S42).",
       },
     ],
   },
@@ -323,12 +274,9 @@ const strata: ReadonlyArray<{
     nodeFree: false,
     patterns: [
       {
-        group: [
-          ...cairn("web", "protocol", "client-logic"),
-          ...escapes("server", "web", "protocol", "client-logic"),
-        ],
+        group: [...cairn("web"), ...escapes("server", "web")],
         message:
-          "apps/cli/src never imports the web client or the legacy wire packages, and reaches the server only as @cairn/server (coding standard S42).",
+          "apps/cli/src never imports the web client, and reaches the server only as @cairn/server (coding standard S42).",
       },
       {
         ...runtimeHostLibraries,
@@ -346,83 +294,11 @@ const strata: ReadonlyArray<{
           ...nodeBuiltins,
           ...appsGroup,
           "@cairn/**",
-          ...escapes(
-            "domain",
-            "domain-sqlite",
-            "protocol",
-            "client-logic",
-            "harness",
-            "bridge"
-          ),
+          ...escapes("domain", "domain-sqlite", "harness", "bridge"),
           ...piPackages,
         ],
         message:
           "The terminal wire format and Ghostty engine are shared by the browser and brain. Keep host and app dependencies in the adapters (coding standard S44).",
-      },
-    ],
-  },
-  {
-    root: "packages/protocol/src/",
-    nodeFree: true,
-    patterns: [
-      {
-        group: [
-          ...nodeBuiltins,
-          ...appsGroup,
-          ...cairn(
-            "server",
-            "web",
-            "cli",
-            "harness",
-            "bridge",
-            "domain-sqlite",
-            "client-logic"
-          ),
-          ...escapes(
-            "server",
-            "web",
-            "cli",
-            "harness",
-            "bridge",
-            "domain-sqlite",
-            "client-logic"
-          ),
-          ...piPackages,
-        ],
-        message:
-          "packages/protocol/src is pure wire schema: no Node builtins, apps, the Cairn packages above it, Pi or Agent SDK (coding standard S44).",
-      },
-    ],
-  },
-  {
-    root: "packages/client-logic/src/",
-    nodeFree: true,
-    patterns: [
-      {
-        group: [
-          ...nodeBuiltins,
-          ...appsGroup,
-          ...cairn(
-            "server",
-            "web",
-            "cli",
-            "harness",
-            "bridge",
-            "domain-sqlite"
-          ),
-          ...escapes(
-            "server",
-            "web",
-            "cli",
-            "harness",
-            "bridge",
-            "domain-sqlite",
-            "protocol"
-          ),
-          ...piPackages,
-        ],
-        message:
-          "packages/client-logic/src is browser-only helpers over @cairn/protocol: no Node builtins, apps, server packages, Pi or Agent SDK (coding standard S44).",
       },
     ],
   },
@@ -471,8 +347,6 @@ const zones: ReadonlyArray<{
   },
   { files: ["apps/cli/src/**"], allowed: [] },
   { files: ["packages/terminal/src/**"], allowed: [] },
-  { files: ["packages/protocol/src/**"], allowed: [] },
-  { files: ["packages/client-logic/src/**"], allowed: [] },
 ];
 
 type Stratum = (typeof strata)[number];
@@ -635,15 +509,7 @@ export default defineConfig({
                   "@cairn/**",
                   "**/apps/**",
                   "**/domain-sqlite/**",
-                  ...escapes(
-                    "server",
-                    "web",
-                    "cli",
-                    "harness",
-                    "bridge",
-                    "protocol",
-                    "client-logic"
-                  ),
+                  ...escapes("server", "web", "cli", "harness", "bridge"),
                 ],
                 message:
                   "packages/domain/src must stay pure: zero Node, SQLite, host-adapter, or Pi imports.",

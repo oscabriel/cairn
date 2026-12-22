@@ -1,8 +1,3 @@
-import type {
-  PlanWindow,
-  ProviderUsage,
-  UsageReading,
-} from "@cairn/protocol/Usage";
 import {
   Clock,
   Context,
@@ -25,7 +20,6 @@ import type { ClaudeLogin } from "./ClaudeAccount.ts";
 import { ClaudeAccount } from "./ClaudeAccount.ts";
 import type { RateLimitInfo } from "./ClaudeEvents.ts";
 import { childEnv } from "./ClaudeGuards.ts";
-import { PROVIDER_ID } from "./ClaudeModels.ts";
 import type { RawProbe } from "./ClaudeSdk.ts";
 import { ClaudeSdk } from "./ClaudeSdk.ts";
 import { ClaudeSettings } from "./ClaudeSettings.ts";
@@ -667,31 +661,6 @@ export const applyEvent = (
   };
 };
 
-const readingOf = (reading: ClaudeUsageReading): UsageReading => {
-  if (reading.state === "ok" || reading.state === "limited") {
-    return "read";
-  }
-
-  return reading.state === "unavailable" && reading.login.kind !== "none"
-    ? "unsupported"
-    : "unreadable";
-};
-
-export const toProviderUsage = (
-  reading: ClaudeUsageReading
-): ProviderUsage => ({
-  provider: PROVIDER_ID,
-  reading: readingOf(reading),
-  windows: reading.windows.map((window): PlanWindow => ({
-    id: window.id,
-    label: window.label,
-    used: Option.some(window.usedPercent / 100),
-    resetsAt: Option.map(window.resetsAt, (at) => DateTime.makeUnsafe(at)),
-    exhausted: window.exhausted || window.usedPercent >= 100,
-  })),
-  checkedAt: Option.map(reading.checkedAt, (at) => DateTime.makeUnsafe(at)),
-});
-
 export const slotsFor = (reading: ClaudeUsageReading): Option.Option<number> =>
   Option.map(
     Option.fromNullishOr(
@@ -711,7 +680,6 @@ export class ClaudeUsage extends Context.Service<
   {
     readonly current: Effect.Effect<ClaudeUsageReading>;
     readonly changes: Stream.Stream<ClaudeUsageReading>;
-    readonly watch: Stream.Stream<ReadonlyArray<ProviderUsage>>;
     observe(info: RateLimitInfo): Effect.Effect<void>;
     readonly probe: Effect.Effect<void>;
   }
@@ -958,7 +926,6 @@ export class ClaudeUsage extends Context.Service<
       const usage = ClaudeUsage.of({
         current: SubscriptionRef.get(ref),
         changes,
-        watch: Stream.map(changes, (reading) => [toProviderUsage(reading)]),
         observe,
         probe,
       });

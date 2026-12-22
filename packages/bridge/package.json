@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "catalog:",
-    "@cairn/protocol": "workspace:*",
     "@earendil-works/pi-ai": "catalog:",
     "@modelcontextprotocol/sdk": "catalog:",
     "effect": "catalog:",

@@ -15,7 +15,6 @@ The brain runs on the Beelink as a user unit and serves the web app at `code.gne
 - `packages/harness`: pi-durable, the providers, the tools, the credential vault and the Executor client.
 - `packages/bridge`: the provider built on the Agent SDK.
 - `packages/terminal` holds the terminal frames and Ghostty engine shared by the brain and web app.
-- `packages/protocol` and `packages/client-logic`: what the brain and its clients share.
 - `packaging/`: how anyone runs a brain of their own.
 - `ops/`: how this brain runs on the Beelink.
 

@@ -15,11 +15,9 @@ COPY apps/cli/package.json apps/cli/
 COPY apps/server/package.json apps/server/
 COPY apps/web/package.json apps/web/
 COPY packages/bridge/package.json packages/bridge/
-COPY packages/client-logic/package.json packages/client-logic/
 COPY packages/domain/package.json packages/domain/
 COPY packages/domain-sqlite/package.json packages/domain-sqlite/
 COPY packages/harness/package.json packages/harness/
-COPY packages/protocol/package.json packages/protocol/
 COPY packages/terminal/package.json packages/terminal/
 
 FROM manifests AS web
@@ -64,7 +62,6 @@ COPY packages/bridge/src packages/bridge/src
 COPY packages/domain/src packages/domain/src
 COPY packages/domain-sqlite/src packages/domain-sqlite/src
 COPY packages/harness/src packages/harness/src
-COPY packages/protocol/src packages/protocol/src
 COPY packages/terminal/src packages/terminal/src
 COPY --from=web /app/apps/web/dist apps/web/dist
 RUN printf '#!/bin/sh\nexec node /app/apps/cli/src/main.ts "$@"\n' > /usr/local/bin/cairn \

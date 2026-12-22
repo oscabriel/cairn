@@ -190,15 +190,13 @@ export class TurnStarter extends Context.Service<
   | `src/` of | Never imports |
   | --- | --- |
   | `packages/domain` | Node builtins, SQLite, `@effect/platform-*`, `@effect/sql*`, host adapters from Alchemy (`InMemory` among them), Pi, the Agent SDK, any `@cairn/*` package or app |
-  | `packages/domain-sqlite` | apps, `@cairn/server`, `web`, `cli`, `harness`, `bridge`, `protocol`, `client-logic`, Pi, the Agent SDK |
-  | `packages/harness` | apps, `@cairn/server`, `web`, `cli`, `domain-sqlite`, `protocol`, `client-logic` |
+  | `packages/domain-sqlite` | apps, `@cairn/server`, `web`, `cli`, `harness`, `bridge`, Pi, the Agent SDK |
+  | `packages/harness` | apps, `@cairn/server`, `web`, `cli`, `domain-sqlite` |
   | `packages/bridge` | apps, `@cairn/server`, `web`, `cli`, `domain-sqlite`, `harness` |
-  | `apps/server` | `@cairn/web`, `cli`, `protocol`, `client-logic`; Pi and the Agent SDK at runtime (`import type` is fine) |
-  | `apps/cli` | `@cairn/web`, `protocol`, `client-logic`; Pi and the Agent SDK at runtime (`import type` is fine) |
-  | `apps/web` | Node builtins, `@cairn/server`, `cli`, `domain-sqlite`, `harness`, `bridge`, `protocol`, `client-logic`, Pi, the Agent SDK |
+  | `apps/server` | `@cairn/web`, `cli`; Pi and the Agent SDK at runtime (`import type` is fine) |
+  | `apps/cli` | `@cairn/web`; Pi and the Agent SDK at runtime (`import type` is fine) |
+  | `apps/web` | Node builtins, `@cairn/server`, `cli`, `domain-sqlite`, `harness`, `bridge`, Pi, the Agent SDK |
   | `packages/terminal` | Node builtins, apps, other `@cairn/*` packages, Pi, the Agent SDK |
-  | `packages/protocol` | Node builtins, apps, `@cairn/server`, `web`, `cli`, `harness`, `bridge`, `domain-sqlite`, `client-logic`, Pi, the Agent SDK |
-  | `packages/client-logic` | Node builtins, apps, `@cairn/server`, `web`, `cli`, `harness`, `bridge`, `domain-sqlite`, Pi, the Agent SDK |
 
 - **S45.** `packages/domain` is the pure domain: aggregates, decisions, policies, sagas and views declared with `@alchemy.run/domain`, plus the ports (`Ports.ts`) the brain fills. It runs the same in Node, in the browser and in a test, so it reads time, randomness and storage only through Effect services and ports. Storage lives in `packages/domain-sqlite`, the agent loop in `packages/harness`, and each port's live layer in `apps/server/src/ports/`.
 

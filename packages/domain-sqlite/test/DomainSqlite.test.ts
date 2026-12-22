@@ -19,6 +19,7 @@ import type { Namespace, ObjectImpl } from "alchemy/Workers/ObjectHost";
 import {
   Cause,
   Clock,
+  Context,
   Deferred,
   Effect,
   Exit,
@@ -49,6 +50,7 @@ import {
   prefixUpperBound,
 } from "../src/SqliteObjectStorage.ts";
 import type { Alarms } from "../src/SqliteObjectStorage.ts";
+import { unreadViewsOf } from "../src/ViewHistory.ts";
 import { testLimit } from "./kill-gate/KillGateProcess.ts";
 
 class AlreadyOpen extends Domain.Rejection("AlreadyOpen") {}
@@ -216,6 +218,11 @@ class AccountSummary extends Domain.View("AccountSummary", {
   },
 }) {}
 
+class RebuiltSummary extends Domain.View("AccountSummary", {
+  ...AccountSummary.definition,
+  version: 1,
+}) {}
+
 const WELCOME_BONUS = 10;
 
 class WelcomeOffer extends Domain.Policy("WelcomeOffer", {
@@ -310,6 +317,35 @@ class BankApi extends Domain.Api("BankApi", {
 
 class Ledger extends Domain.Model("Bank", {
   aggregates: [Account],
+}) {}
+
+class OwnerIndex extends Domain.View("OwnerIndex", {
+  from: [Account],
+  key: Account,
+  state: Schema.Struct({ owner: Schema.String }),
+  initial: { owner: "" },
+  evolve: { AccountOpened: (_, event) => ({ owner: event.owner }) },
+}) {}
+
+class OwnerPage extends Domain.View("OwnerPage", {
+  from: [OwnerIndex],
+  key: Account,
+  state: Schema.Struct({ opened: Schema.Int }),
+  initial: { opened: 0 },
+  evolve: { AccountOpened: ({ opened }) => ({ opened: opened + 1 }) },
+}) {}
+
+class RebuiltBank extends Domain.Model("Bank", {
+  aggregates: [Account],
+  decisions: [Transfer],
+  views: [RebuiltSummary],
+  policies: [WelcomeOffer],
+  sagas: [Payout],
+}) {}
+
+class ChainedBank extends Domain.Model("ChainedBank", {
+  aggregates: [Account],
+  views: [AccountSummary, OwnerIndex, OwnerPage],
 }) {}
 
 const BankHandlers = Layer.mergeAll(WelcomeOfferLive, PayoutLive);
@@ -1507,6 +1543,102 @@ describe("SQLite alarm pass", () => {
         yield* relayHostOn(sql, {});
         assert.isNull(yield* relayAlarm(sql));
       }).pipe(Effect.scoped, Effect.provide(Reactivity.layer))
+  );
+});
+
+const storedRows = (domainPath: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqliteClient.make({ filename: domainPath });
+    const rows = yield* sql<{ readonly row: string; readonly n: number }>`
+      SELECT substr(object, 1, instr(object, '/') - 1) || ' ' ||
+        substr(key, 1, instr(key, ':') - 1) AS row, count(*) AS n
+      FROM alchemy_domain_objects
+      WHERE object LIKE '%/v-1' AND (key LIKE 'entry:%' OR key LIKE 'in:%' OR key LIKE 'event:%')
+      GROUP BY row ORDER BY row`;
+    return Object.fromEntries(rows.map(({ row, n }) => [row, n]));
+  }).pipe(Effect.scoped, Effect.provide(Reactivity.layer));
+
+describe("view history", () => {
+  it("counts a view as unread only when nothing else in the model reads it", () => {
+    assert.deepStrictEqual(unreadViewsOf(Bank), ["Bank.AccountSummaryView"]);
+    assert.deepStrictEqual(unreadViewsOf(ChainedBank), [
+      "ChainedBank.AccountSummaryView",
+      "ChainedBank.OwnerPageView",
+    ]);
+  });
+
+  it.live(
+    "drops an unread view's history past its window, and the view still reads, follows and rebuilds",
+    () =>
+      Effect.gen(function* () {
+        const paths = yield* tempPaths;
+        yield* opened(paths, openWithBonus("v-1"));
+        const before = yield* storedRows(paths.domainPath);
+        const options = {
+          ...paths,
+          unreadViews: unreadViewsOf(Bank),
+          viewHistory: 0,
+        };
+        yield* opened(options, Effect.sleep("200 millis"));
+        const swept = yield* storedRows(paths.domainPath);
+        const balances = yield* opened(
+          options,
+          Effect.gen(function* () {
+            const accounts = yield* Account;
+            const summaries = yield* AccountSummary;
+            const read = yield* summaries.get(Account.ref("v-1"));
+            yield* accounts.send(
+              new DepositMoney({ accountId: "v-1", amount: 5 })
+            );
+            const followed = yield* balanceReaches("v-1", WELCOME_BONUS + 5);
+            return [
+              Option.getOrUndefined(read)?.balance,
+              followed.balance,
+              followed.owner,
+            ];
+          })
+        );
+        const rebuilt = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const context = yield* Layer.build(
+              RebuiltBank.layer(BankHandlers).pipe(
+                Layer.provide(DomainSqlite.layer(options))
+              )
+            );
+            const summaries = Context.get(context, RebuiltSummary);
+            return yield* summaries.waitFor(
+              Account.ref("v-1"),
+              { balance: { equals: WELCOME_BONUS + 5 } },
+              { timeout: "10 seconds" }
+            );
+          })
+        );
+        assert.deepStrictEqual(before, {
+          "Bank.AccountAggregate event": 2,
+          "Bank.AccountSummaryView entry": 2,
+          "Bank.AccountSummaryView in": 2,
+        });
+        assert.deepStrictEqual(swept, { "Bank.AccountAggregate event": 2 });
+        assert.deepStrictEqual(balances, [
+          WELCOME_BONUS,
+          WELCOME_BONUS + 5,
+          "v-1",
+        ]);
+        assert.strictEqual(rebuilt.owner, "v-1");
+      })
+  );
+
+  it.live("keeps view history inside its window", () =>
+    Effect.gen(function* () {
+      const paths = yield* tempPaths;
+      yield* opened(paths, openWithBonus("v-1"));
+      const before = yield* storedRows(paths.domainPath);
+      yield* opened(
+        { ...paths, unreadViews: unreadViewsOf(Bank) },
+        Effect.sleep("200 millis")
+      );
+      assert.deepStrictEqual(yield* storedRows(paths.domainPath), before);
+    })
   );
 });
 

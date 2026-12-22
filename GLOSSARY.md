@@ -308,6 +308,8 @@ _Avoid_: bridge (that is the Claude provider), MCP gateway
 
 _Avoid_: feature manifest (the server-side registry the domain model replaced), plugin, registry entry
 
+**View history**: The rows the domain store writes beside a view's current state for each event the view takes: the event with a full copy of the state after it, and the delivery as it arrived. The hourly sweep drops them after a day for every view nothing else in the model reads. The current state and the aggregates' own events stay, so a view can always be rebuilt.
+
 **Port**: What the domain needs from the outside world, declared as a service in `packages/domain/src/Ports.ts` and filled by a live layer in `apps/server/src/ports/` or `packages/harness`: the workspace, the harness, done-when checks, peer delegation, push, provider accounts.
 
 **Skill catalog**: The skills a thread can use, per working directory, as pi resolves them with the project trusted: the agent dir's `skills`, `~/.agents/skills`, the project's `.pi/skills`, each `.agents/skills` from the thread's folder up to the git root, and the skills of installed pi packages, with the `skills` entries of pi's `settings.json` (the agent dir's and the project's `.pi/settings.json`) switching skills on and off. The brain installs no package and runs no command to resolve them. A skill that only the user may invoke, or whose name, description or path the Claude bridge would refuse, is left out of the prompt. A project thread's prompt has no skills section, since loading a skill means reading its file with a tool the project thread lacks; it names a skill in a brief instead, and `/skill:` commands still work in it.

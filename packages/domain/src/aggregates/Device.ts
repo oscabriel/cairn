@@ -1,12 +1,10 @@
 import * as Domain from "@alchemy.run/domain";
-import { DateTime, Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 import { AuthMiddleware, Forbidden } from "../Auth.ts";
 import { commandBrainWide } from "../CommandAccess.ts";
 import { DeviceId } from "../Ids.ts";
 import { DevicePlatform, Origin, PushMetadata, Title } from "../Types.ts";
-
-export const TOUCH_INTERVAL_MILLIS = 60_000;
 
 export const PairedDevice = Schema.TaggedStruct("Paired", {
   label: Title,
@@ -14,7 +12,6 @@ export const PairedDevice = Schema.TaggedStruct("Paired", {
   allowedOrigin: Schema.OptionFromNullOr(Origin),
   push: Schema.OptionFromNullOr(PushMetadata),
   pairedAt: Schema.DateTimeUtc,
-  lastSeenAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
   keyBound: Schema.Boolean.pipe(
     Schema.withDecodingDefaultKey(Effect.succeed(false))
   ),
@@ -104,12 +101,6 @@ export class UpdatePush extends Domain.Command("UpdatePush", {
   rejects: [DeviceNotFound, DeviceAlreadyRevoked, Forbidden],
 }) {}
 
-export class TouchDevice extends Domain.Command("TouchDevice", {
-  input: { deviceId: DeviceId },
-  events: [DeviceTouched],
-  rejects: [DeviceNotFound, DeviceAlreadyRevoked],
-}) {}
-
 export class BindDeviceKey extends Domain.Command("BindDeviceKey", {
   input: { deviceId: DeviceId, thumbprint: Schema.String },
   events: [DeviceKeyBound],
@@ -136,12 +127,6 @@ export const pairedDevice = (
     : state;
 };
 
-const seenRecently = (device: PairedDevice, now: DateTime.Utc): boolean =>
-  Option.isSome(device.lastSeenAt) &&
-  DateTime.toEpochMillis(now) -
-    DateTime.toEpochMillis(device.lastSeenAt.value) <
-    TOUCH_INTERVAL_MILLIS;
-
 const samePush = (
   left: Option.Option<PushMetadata>,
   right: Option.Option<PushMetadata>
@@ -161,10 +146,10 @@ export class Device extends Domain.Aggregate(
       PairDevice,
       RenameDevice,
       UpdatePush,
-      TouchDevice,
       BindDeviceKey,
       RevokeDevice,
     ],
+    events: [DeviceTouched],
     keyOf: (command) => command.deviceId,
     decide: {
       PairDevice: (device, command) => {
@@ -210,17 +195,6 @@ export class Device extends Domain.Aggregate(
           ? []
           : [new PushUpdated({ push: command.push })];
       }),
-      TouchDevice: (device, command, context) => {
-        const paired = pairedDevice(device, command.deviceId);
-
-        if (paired._tag !== "Paired") {
-          return paired;
-        }
-
-        return seenRecently(paired, context.now)
-          ? []
-          : [new DeviceTouched({ at: context.now })];
-      },
       BindDeviceKey: (device, command) => {
         const paired = pairedDevice(device, command.deviceId);
 
@@ -254,7 +228,6 @@ export class Device extends Domain.Aggregate(
               allowedOrigin: event.allowedOrigin,
               push: Option.none(),
               pairedAt: envelope.at,
-              lastSeenAt: Option.none(),
               keyBound: false,
             }
           : device,
@@ -262,10 +235,7 @@ export class Device extends Domain.Aggregate(
         device._tag === "Paired" ? { ...device, label: event.label } : device,
       PushUpdated: (device, event) =>
         device._tag === "Paired" ? { ...device, push: event.push } : device,
-      DeviceTouched: (device, event) =>
-        device._tag === "Paired"
-          ? { ...device, lastSeenAt: Option.some(event.at) }
-          : device,
+      DeviceTouched: (device) => device,
       DeviceKeyBound: (device) =>
         device._tag === "Paired" ? { ...device, keyBound: true } : device,
       DeviceRevoked: (device, _, envelope) =>
@@ -281,6 +251,6 @@ export class Device extends Domain.Aggregate(
   },
   {
     description:
-      "A paired client: its label, platform, allowed origin, push registration host, last sighting, whether its credential is bound to a key it holds, and whether it was revoked.",
+      "A paired client: its label, platform, allowed origin, push registration host, whether its credential is bound to a key it holds, and whether it was revoked. DeviceTouched is retired: nothing writes it, and it stays declared so that logs that hold it still replay.",
   }
 ) {}

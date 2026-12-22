@@ -23,6 +23,7 @@ const LEASES = ["outbox-lease", "inbox-lease", "drain-lease", "bf:q-lease"];
 const FIRING = -1;
 const JOB_PREFIX = "cb:";
 const DRAINED_QUEUES = ["outbox", "inbox"];
+const VIEW_HISTORY = ["entry:", "in:"];
 
 export const InAlarmPass = Context.Reference<boolean>(
   "cairn/domain-sqlite/SqliteObjectStorage/InAlarmPass",
@@ -366,7 +367,16 @@ export const makeAlarms = (sql: Sql) => {
 
 export type Alarms = ReturnType<typeof makeAlarms>;
 
-export const sweep = (sql: Sql, retention: Retention) =>
+export interface ViewHistory {
+  readonly unreadViews: ReadonlyArray<string>;
+  readonly keptMillis: number;
+}
+
+export const sweep = (
+  sql: Sql,
+  retention: Retention,
+  { unreadViews, keptMillis }: ViewHistory
+) =>
   Effect.gen(function* () {
     const windows = retentionWindows(retention);
     const now = yield* Clock.currentTimeMillis;
@@ -379,6 +389,18 @@ export const sweep = (sql: Sql, retention: Retention) =>
         kept: windows.cancelled,
         only: sql`AND value = ${CANCELLED}`,
       },
+      ...(unreadViews.length === 0
+        ? []
+        : VIEW_HISTORY.map((prefix) => ({
+            prefix,
+            kept: keptMillis,
+            only: sql`AND ${sql.or(
+              unreadViews.flatMap((view) => [
+                sql`object GLOB ${`${view}/*`}`,
+                sql`object GLOB ${`${view}V[0-9]*/*`}`,
+              ])
+            )}`,
+          }))),
     ];
     for (const { prefix, kept, only } of kinds) {
       if (kept === undefined) {

@@ -31,7 +31,6 @@ export const DeviceSummary = Schema.Union([
     allowedOrigin: Schema.OptionFromNullOr(Origin),
     hasPush: Schema.Boolean,
     pairedAt: Schema.DateTimeUtc,
-    lastSeenAt: Schema.OptionFromNullOr(Schema.DateTimeUtc),
     keyBound: Schema.Boolean.pipe(
       Schema.withDecodingDefaultKey(Effect.succeed(false))
     ),
@@ -296,7 +295,6 @@ export class SettingsView extends Domain.View(
               allowedOrigin: event.allowedOrigin,
               hasPush: false,
               pairedAt,
-              lastSeenAt: Option.none(),
               keyBound: false,
             },
           }
@@ -311,11 +309,6 @@ export class SettingsView extends Domain.View(
         withPairedDevice(view, source.id, (device) => ({
           ...device,
           hasPush: Option.isSome(event.push),
-        })),
-      DeviceTouched: (view, event, { source }) =>
-        withPairedDevice(view, source.id, (device) => ({
-          ...device,
-          lastSeenAt: Option.some(event.at),
         })),
       DeviceKeyBound: (view, _event, { source }) =>
         withPairedDevice(view, source.id, (device) => ({

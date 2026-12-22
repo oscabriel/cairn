@@ -1,6 +1,6 @@
 import { Story } from "@alchemy.run/domain/Story";
 import { describe, expect, it } from "@effect/vitest";
-import { DateTime, Effect, Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 
 import {
   AlreadyEscalated,
@@ -48,8 +48,6 @@ import {
   PushUpdated,
   RenameDevice,
   RevokeDevice,
-  TOUCH_INTERVAL_MILLIS,
-  TouchDevice,
   UpdatePush,
 } from "../src/aggregates/Device.ts";
 import {
@@ -1196,9 +1194,6 @@ describe(Device, () => {
         expect(state._tag === "Paired" && state.pairedAt).toStrictEqual(
           STORY_START
         );
-        expect(state._tag === "Paired" && state.lastSeenAt).toStrictEqual(
-          Option.none()
-        );
       }),
       Story.when(pairDevice),
       Story.rejected(new DeviceExists({ deviceId: DEVICE }))
@@ -1233,25 +1228,24 @@ describe(Device, () => {
     ).pipe(withFrozenClock)
   );
 
-  it.effect("records a sighting at most once a minute", () =>
-    story(
-      Story.given(device, devicePaired),
-      Story.when(new TouchDevice({ deviceId: DEVICE })),
-      committed(device, new DeviceTouched({ at: STORY_START })),
-      Story.advance("59 seconds"),
-      Story.when(new TouchDevice({ deviceId: DEVICE })),
-      committed(device),
-      Story.advance("1 second"),
-      Story.when(new TouchDevice({ deviceId: DEVICE })),
-      committed(
-        device,
-        new DeviceTouched({
-          at: DateTime.makeUnsafe(
-            DateTime.toEpochMillis(STORY_START) + TOUCH_INTERVAL_MILLIS
-          ),
+  it.effect(
+    "replays the sightings an older log holds and changes nothing",
+    () =>
+      story(
+        asDevice,
+        Story.given(
+          device,
+          devicePaired,
+          new DeviceTouched({ at: STORY_START })
+        ),
+        Story.when(new RenameDevice({ deviceId: DEVICE, label: "Pocket" })),
+        committed(device, new DeviceRenamed({ label: "Pocket" })),
+        Story.state(device, {
+          _tag: "Paired",
+          label: "Pocket",
+          keyBound: false,
         })
-      )
-    ).pipe(withFrozenClock)
+      ).pipe(withFrozenClock)
   );
 
   it.effect("revokes a device for good", () =>
@@ -1267,8 +1261,6 @@ describe(Device, () => {
       Story.rejected(new DeviceAlreadyRevoked({ deviceId: DEVICE })),
       Story.when(new UpdatePush({ deviceId: DEVICE, push: Option.none() })),
       Story.rejected(new DeviceAlreadyRevoked({ deviceId: DEVICE })),
-      Story.when(new TouchDevice({ deviceId: DEVICE })),
-      Story.rejected(new DeviceAlreadyRevoked({ deviceId: DEVICE })),
       Story.when(pairDevice),
       Story.rejected(new DeviceAlreadyRevoked({ deviceId: DEVICE }))
     ).pipe(withFrozenClock)
@@ -1280,8 +1272,6 @@ describe(Device, () => {
       Story.when(new RenameDevice({ deviceId: DEVICE2, label: "Ghost" })),
       Story.rejected(new DeviceNotFound({ deviceId: DEVICE2 })),
       Story.when(new UpdatePush({ deviceId: DEVICE2, push: Option.none() })),
-      Story.rejected(new DeviceNotFound({ deviceId: DEVICE2 })),
-      Story.when(new TouchDevice({ deviceId: DEVICE2 })),
       Story.rejected(new DeviceNotFound({ deviceId: DEVICE2 })),
       Story.when(new RevokeDevice({ deviceId: DEVICE2 })),
       Story.rejected(new DeviceNotFound({ deviceId: DEVICE2 }))

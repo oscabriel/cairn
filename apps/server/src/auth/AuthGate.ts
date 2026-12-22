@@ -2,7 +2,6 @@ import {
   BindDeviceKey,
   Device,
   PairDevice,
-  TouchDevice,
 } from "@cairn/domain/aggregates/Device";
 import { LinkPeerBrain, PeerBrain } from "@cairn/domain/aggregates/PeerBrain";
 import {
@@ -74,8 +73,6 @@ export const WS_TICKET_TTL_MILLIS = 30 * 1000;
 export const MAX_PAIRING_FAILURES = 5;
 
 export const MAX_WS_TICKETS = 1024;
-
-export const TOUCH_THROTTLE_MILLIS = 60 * 1000;
 
 export const ACCESS_TTL_MILLIS = 10 * 60 * 1000;
 
@@ -391,7 +388,6 @@ export class AuthGate extends Context.Service<
         revoked: new Set(),
         waiters: new Map(),
       });
-      const touches = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
       const ownerLogin = Option.orElse(
         config.trustedProxyUser,
         () => config.owner
@@ -846,35 +842,6 @@ export class AuthGate extends Context.Service<
           : yield* linkPeer(request.peer);
       });
 
-      const touch = (deviceId: DeviceId) =>
-        Effect.gen(function* () {
-          const now = yield* Clock.currentTimeMillis;
-          const due = yield* Ref.modify(touches, (seen) => {
-            const last = seen.get(deviceId);
-
-            return last !== undefined && now - last < TOUCH_THROTTLE_MILLIS
-              ? [false, seen]
-              : [true, new Map([...seen, [deviceId, now]])];
-          });
-
-          if (due) {
-            yield* access
-              .run(
-                Effect.gen(function* () {
-                  const devices = yield* Device;
-
-                  yield* devices.send(new TouchDevice({ deviceId }));
-                })
-              )
-              .pipe(
-                Effect.catch((error) =>
-                  Effect.logDebug("could not touch a device", error)
-                ),
-                Effect.forkDetach
-              );
-          }
-        });
-
       const verifyDevice = Effect.fn("AuthGate.verifyDevice")(function* (
         id: string,
         secret: string
@@ -910,8 +877,6 @@ export class AuthGate extends Context.Service<
 
           return Option.none<Actor>();
         }
-
-        yield* touch(deviceId.value);
 
         return Option.some<Actor>({ _tag: "Device", deviceId: deviceId.value });
       });
@@ -970,8 +935,6 @@ export class AuthGate extends Context.Service<
 
           return Option.none<Actor>();
         }
-
-        yield* touch(deviceId);
 
         return Option.some<Actor>({ _tag: "Device", deviceId });
       });
@@ -1056,8 +1019,6 @@ export class AuthGate extends Context.Service<
             expiresAt,
           })
         );
-
-        yield* touch(deviceId.value);
 
         return {
           accessToken: accessToken(payload, signatureOf(accessKey, payload)),

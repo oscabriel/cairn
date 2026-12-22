@@ -973,10 +973,7 @@ describe(SettingsView, () => {
             line.deviceId,
             line.device._tag,
           ]),
-          phone:
-            phone?.device._tag === "Paired"
-              ? [phone.device.hasPush, phone.device.lastSeenAt]
-              : [],
+          phone: phone?.device._tag === "Paired" ? [phone.device.hasPush] : [],
           peers: view.peers.map((line) => [line.brainId, line.peer._tag]),
         }).toStrictEqual({
           executor: Option.some({
@@ -989,7 +986,7 @@ describe(SettingsView, () => {
             [DEVICE, "Paired"],
             [DEVICE2, "Revoked"],
           ],
-          phone: [true, Option.some(STORY_START)],
+          phone: [true],
           peers: [[PEER, "Linked"]],
         });
       }),

@@ -115,7 +115,8 @@ const commandReportOf = (report: Prove.Report): CommandReport => ({
 
 const aggregateReportOf = (report: Prove.Report): AggregateReport => ({
   ...commandReportOf(report),
-  proved: Prove.proved(report),
+  proved: Prove.proved({ ...report, outside: [] }),
+  outside: report.outside,
 });
 
 const reportOn = (name: AggregateName, aggregate: Aggregate) =>

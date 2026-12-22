@@ -74,9 +74,11 @@ describe("Prove.report on the aggregates", () => {
 
         expect({
           proved: report.proved,
+          outside: report.outside,
           verdicts: report.verdicts,
         }).toStrictEqual({
           proved: true,
+          outside: [],
           verdicts: {
             ScratchHoldsNoProjectThread: {
               AddProject: "Proved",
@@ -92,7 +94,7 @@ describe("Prove.report on the aggregates", () => {
   );
 
   it.live(
-    "proves Device and PeerBrain keep their state in its schema",
+    "proves Device and PeerBrain keep their state in its schema, with only the retired sighting left that no command writes",
     () =>
       Effect.gen(function* () {
         const [device, peer] = yield* Effect.all(
@@ -102,15 +104,16 @@ describe("Prove.report on the aggregates", () => {
 
         expect({
           proved: [device.proved, peer.proved],
+          outside: [device.outside, peer.outside],
           device: device.schemaVerdicts,
           peer: peer.schemaVerdicts,
         }).toStrictEqual({
           proved: [true, true],
+          outside: [["DeviceTouched"], []],
           device: {
             PairDevice: "Proved",
             RenameDevice: "Proved",
             UpdatePush: "Proved",
-            TouchDevice: "Proved",
             BindDeviceKey: "Proved",
             RevokeDevice: "Proved",
           },

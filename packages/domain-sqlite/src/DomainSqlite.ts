@@ -35,6 +35,8 @@ export interface DomainSqliteOptions {
   readonly workflowsPath: string;
   readonly retention?: Retention;
   readonly sweepInterval?: Duration.Input;
+  readonly unreadViews?: ReadonlyArray<string>;
+  readonly viewHistory?: Duration.Input;
 }
 
 export class DomainSqliteBackup extends Context.Service<
@@ -109,7 +111,10 @@ const layerPlatform = (options: DomainSqliteOptions) =>
         );
       }
       const { host, started } = yield* makeObjectHost(sql, makeAlarms(sql));
-      yield* sweep(sql, options.retention ?? {}).pipe(
+      yield* sweep(sql, options.retention ?? {}, {
+        unreadViews: options.unreadViews ?? [],
+        keptMillis: Duration.toMillis(options.viewHistory ?? Duration.days(1)),
+      }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning(
             "Domain SQLite retention sweep failed",

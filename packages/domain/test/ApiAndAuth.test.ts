@@ -324,7 +324,6 @@ describe("DomainEffectUI.make(CairnApi)", () => {
     expect(
       [
         "PairDevice",
-        "TouchDevice",
         "LinkPeerBrain",
         "SeedHand",
         "RegisterHand",

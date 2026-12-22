@@ -38,6 +38,7 @@ export type CommandReport = typeof CommandReport.Type;
 export const AggregateReport = Schema.Struct({
   ...CommandReport.fields,
   proved: Schema.Boolean,
+  outside: Schema.Array(Schema.String),
 });
 
 export type AggregateReport = typeof AggregateReport.Type;

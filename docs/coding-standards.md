@@ -198,7 +198,7 @@ export class TurnStarter extends Context.Service<
   | `apps/web` | Node builtins, `@cairn/server`, `cli`, `domain-sqlite`, `harness`, `bridge`, Pi, the Agent SDK |
   | `packages/terminal` | Node builtins, apps, other `@cairn/*` packages, Pi, the Agent SDK |
 
-- **S45.** `packages/domain` is the pure domain: aggregates, decisions, policies, sagas and views declared with `@alchemy.run/domain`, plus the ports (`Ports.ts`) the brain fills. It runs the same in Node, in the browser and in a test, so it reads time, randomness and storage only through Effect services and ports. Storage lives in `packages/domain-sqlite`, the agent loop in `packages/harness`, and each port's live layer in `apps/server/src/ports/`.
+- **S45.** `packages/domain` is the pure domain: aggregates, decisions, policies, sagas and views declared with `@alchemy.run/domain`, plus the ports (`Ports.ts`) the brain fills. It runs the same in Node, in the browser and in a test, so it reads time, randomness and storage only through Effect services and ports. Storage lives in `packages/domain-sqlite`, the agent loop in `packages/harness`, and each port's live layer in `apps/server/src/ports/`. The store drops a view's history a day after it was written, unless another view, policy or projection in the model reads that view (`unreadViewsOf` in `packages/domain-sqlite/src/ViewHistory.ts`). So a change that makes a view read another view bumps the `version` of the view it reads, and a change that adds the first `Domain.Rewrite` bumps the `version` of every view. Without the bump the library builds from a history with a hole in it and reports nothing. On an Alchemy upgrade, check that nothing new reads the `entry:` and `in:` rows of a view.
 
 ## Infrastructure and Alchemy
 

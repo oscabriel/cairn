@@ -220,7 +220,6 @@ const brainSettings = (fields: Partial<BrainSettings> = {}) =>
           allowedOrigin: Option.none(),
           hasPush: false,
           pairedAt: AT,
-          lastSeenAt: Option.none(),
           keyBound: true,
         },
       },

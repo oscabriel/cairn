@@ -4,6 +4,8 @@ import * as Domain from "@alchemy.run/domain";
 import { Claude } from "@cairn/bridge/Claude";
 import * as DomainSqlite from "@cairn/domain-sqlite/DomainSqlite";
 import { DomainSqliteBackup } from "@cairn/domain-sqlite/DomainSqlite";
+import { unreadViewsOf } from "@cairn/domain-sqlite/ViewHistory";
+import { Cairn } from "@cairn/domain/Cairn";
 import type { BrainId } from "@cairn/domain/Ids";
 import { AttachmentIntake } from "@cairn/harness/attachments/AttachmentIntake";
 import { AttachmentStage } from "@cairn/harness/attachments/AttachmentStage";
@@ -239,6 +241,7 @@ const domainPlatformLayer = (kind: StoreKind) =>
         DomainSqlite.layer({
           domainPath: config.paths.domain,
           workflowsPath: config.paths.workflows,
+          unreadViews: unreadViewsOf(Cairn),
         })
       );
 

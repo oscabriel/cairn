@@ -17,8 +17,15 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { callAnswer } from "@earendil-works/pi-roam/v1/testing";
+import type { HookApi } from "@earendil-works/pi-roam/v1/worker";
 
-import { TestPi, toolResultsIn } from "../../../tools/roam-kit.ts";
+import {
+  appears,
+  context,
+  TestPi,
+  toolResultsIn,
+} from "../../../tools/roam-kit.ts";
+import { waitForAnswer } from "../answer.ts";
 import { PermissionsKind, ToolApproval } from "../contract.ts";
 import type { PermissionMode } from "../modes.ts";
 
@@ -350,4 +357,45 @@ it("runs a waiting command once its session gets a mode of its own that allows i
   await pi.answered(session);
   assert.ok(made("a.txt"));
   assert.equal(await pi.waiting(), 0);
+});
+
+it("wakes a waiting command when its mode changes long after everyone left", async () => {
+  const session = await sessionWith("supervised", [
+    bash("touch a.txt"),
+    "Done.",
+  ]);
+
+  await pi.send(session, "go");
+  await pi.asked(ToolApproval.name);
+  await pi.restart();
+  await pi.idles();
+  await setMode(session, "full-access");
+  await appears("a.txt", () => made("a.txt"));
+});
+
+it("gives up on an answer that never reaches the waiting command", async () => {
+  const kept = new Map<string, unknown>();
+  let now = 1000;
+
+  const api = {
+    now: () => now,
+    memo: async (name: string, value: unknown) => {
+      kept.set(name, kept.get(name) ?? value);
+
+      return kept.get(name);
+    },
+  } as unknown as HookApi;
+
+  const wait = async (status: string) =>
+    await waitForAnswer(
+      { request: "asked" as RequestId, status },
+      api,
+      context
+    );
+
+  assert.ok("signals" in ((await wait("open")).sleep ?? {}));
+  assert.ok("until" in ((await wait("resolved")).sleep ?? {}));
+  now += 60_000;
+  assert.ok("until" in ((await wait("unknown")).sleep ?? {}));
+  assert.match((await wait("resolved")).block ?? "", /Make the call again/u);
 });

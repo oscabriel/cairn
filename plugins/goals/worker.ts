@@ -15,6 +15,7 @@ import {
   obj,
   oneOf,
   opt,
+  SessionRequestWrites,
   str,
   union,
   withTicks,
@@ -22,13 +23,13 @@ import {
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import type {
-  ConversationId,
   HookApi,
   ToolExecutionApi,
   ToolHookCall,
 } from "@earendil-works/pi-roam/v1/worker";
 import {
   chord,
+  defineExtension,
   hook,
   raiseAsAgents,
   RequestSettled,
@@ -42,11 +43,13 @@ import {
   againWhen,
   answered,
   defineTool,
+  HarnessPlugins,
   SessionSettings,
   thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 
-import type { Goal } from "./contract.ts";
+import { UNKNOWN, waitForAnswer } from "./answer.ts";
+import type { Goal, GoalAcceptInput } from "./contract.ts";
 import {
   CriterionId,
   GoalAccept,
@@ -55,19 +58,27 @@ import {
   Proposal,
   SessionGoal,
 } from "./contract.ts";
-import { judgeByCommand, judgeByModel, reachesPastJudging } from "./judging.ts";
+import {
+  isSteering,
+  judgeByCommand,
+  judgeByModel,
+  reachesPastJudging,
+} from "./judging.ts";
 import { goalsPlugin } from "./plugin.ts";
 import { goalText, problemWith } from "./proposal.ts";
 
 const PROPOSE_TOOL = agentTool(GoalsKind.name, "propose");
 
+const ASKING = goalsPlugin.id("asking");
+
 const ASKED = goalsPlugin.id("asked");
+
+const LOOK_AGAIN_MS = 500;
 
 interface Working {
   readonly session: SessionId;
   readonly goal: () => Goal | null;
   readonly judge: () => ModelChoice | null;
-  readonly nameOf: (conversation: ConversationId) => string | undefined;
 }
 
 const goalIdOf = (api: { readonly taskId: unknown }): string =>
@@ -83,21 +94,87 @@ const goalWork = async (session: SessionId, ctx: Ctx<PiRoamPrincipal>) => {
   return work;
 };
 
+const keepJudgesApart =
+  (settings: () => SessionSettings | null | undefined) =>
+  async (call: ToolHookCall, api: HookApi) => {
+    if (!isSteering(call.name)) {
+      return;
+    }
+
+    const now = settings();
+
+    if (now === undefined) {
+      return { sleep: { until: api.now() + LOOK_AGAIN_MS } };
+    }
+
+    const caller =
+      now?.known === true
+        ? now.conversations.get(conversationKey(api.conversationId))?.name
+        : undefined;
+
+    return reachesPastJudging(call.name, call.arguments, caller)
+      ? { block: "A judge decides on its own, from what it reads." }
+      : undefined;
+  };
+
+type Receipt = Awaited<ReturnType<typeof raiseAsAgents>>;
+
+const raise = async (
+  input: GoalAcceptInput,
+  call: ToolHookCall,
+  api: HookApi,
+  context: Context
+): Promise<Receipt> => {
+  const invocation = withRequestInvocation(
+    {
+      conversationId: api.conversationId,
+      callId: call.id,
+      taskId: api.taskId,
+    },
+    context
+  );
+
+  return await raiseAsAgents(
+    GoalAccept,
+    { input, why: "The agent proposes a goal for this session." },
+    invocation
+  );
+};
+
+const closeQuestion =
+  (session: SessionId) =>
+  async (
+    call: ToolHookCall,
+    _result: unknown,
+    api: HookApi,
+    context: Context
+  ): Promise<undefined> => {
+    const asking = await api.memo<GoalAcceptInput>(ASKING, context);
+
+    if (asking === undefined) {
+      return;
+    }
+
+    try {
+      const request =
+        (await api.memo<RequestId>(ASKED, context)) ??
+        (await raise(asking, call, api, context)).request;
+
+      if (
+        (await api.readSignal(RequestSettled, request, context)) === undefined
+      ) {
+        await chord(async (ctx) => {
+          const writes = await ctx.get(SessionRequestWrites, { session });
+
+          await writes.withdraw({ request }, ctx);
+        }, context);
+      }
+    } catch {}
+  };
+
 const askFirst =
   (at: Working) =>
   async (call: ToolHookCall, api: HookApi, context: Context) => {
-    if (
-      reachesPastJudging(
-        call.name,
-        call.arguments,
-        at.nameOf(api.conversationId)
-      )
-    ) {
-      return {
-        block: "A judge decides on its own, from what it reads.",
-      };
-    }
-
     if (call.name !== PROPOSE_TOOL) {
       return;
     }
@@ -129,31 +206,25 @@ const askFirst =
           };
     }
 
-    const invocation = withRequestInvocation(
-      {
-        conversationId: api.conversationId,
-        callId: call.id,
-        taskId: api.taskId,
-      },
+    const asking = await api.memo<GoalAcceptInput>(
+      ASKING,
+      { proposal, replaces: at.goal() !== null },
       context
     );
 
-    const request =
-      asked ??
-      (
-        await raiseAsAgents(
-          GoalAccept,
-          {
-            input: { proposal, replaces: at.goal() !== null },
-            why: "The agent proposes a goal for this session.",
-          },
-          invocation
-        )
-      ).request;
+    const receipt = await raise(asking, call, api, context).catch(
+      (error: unknown) => {
+        if (asked === undefined) {
+          throw error;
+        }
 
-    await api.memo<RequestId>(ASKED, request, context);
+        return { request: asked, status: UNKNOWN };
+      }
+    );
 
-    return { sleep: { signals: [RequestSettled.key(request)] } };
+    await api.memo<RequestId>(ASKED, receipt.request, context);
+
+    return await waitForAnswer(receipt, api, context);
   };
 
 const propose = ({ session }: Working) =>
@@ -304,9 +375,25 @@ const check = (at: Working) =>
   });
 
 export default defineFacet((host) => {
-  contribute(host, goalsPlugin.id("harness"), (self) => {
+  contribute(host, goalsPlugin.id("questions"), (self) => {
     const { session } = self.registry(WorkerRuntime).value;
     const settings = self.registry(SessionSettings);
+
+    self.contribute(HarnessPlugins, [
+      defineExtension({
+        name: goalsPlugin.id("questions"),
+        hooks: [
+          hook(ToolTask, {
+            beforeTool: keepJudgesApart(() => settings.value),
+            afterTool: closeQuestion(session),
+          }),
+        ],
+      }),
+    ]);
+  });
+
+  contribute(host, goalsPlugin.id("harness"), (self) => {
+    const { session } = self.registry(WorkerRuntime).value;
     const { goal } = self.get(SessionGoal, { session });
 
     thingHarness(self, GoalsKind, (things) => {
@@ -323,13 +410,6 @@ export default defineFacet((host) => {
         session,
         goal: () => goal.value,
         judge: () => use.judge.value,
-        nameOf: (conversation) => {
-          const now = settings.value;
-
-          return now?.known === true
-            ? now.conversations.get(conversationKey(conversation))?.name
-            : undefined;
-        },
       };
 
       return {

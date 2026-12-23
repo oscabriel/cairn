@@ -22,6 +22,7 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 
 import { Plan, ScheduleId, ScheduleKind, Standing } from "./contract.ts";
+import { serveDelivery } from "./delivery.ts";
 
 const FROM = `\`schedule\` from ${agentTool(Workspace.name, "things")} or a make's answer`;
 
@@ -99,7 +100,9 @@ const change = () =>
       ),
   });
 
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
+  serveDelivery(host);
+
   thingTools(self, ScheduleKind, {
     description:
       "Schedules: prompts Pi sends on its own, every so often, at a time on chosen days, or once.",

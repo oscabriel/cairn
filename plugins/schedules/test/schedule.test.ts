@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import type {
   EpochMs,
+  SessionId,
   Static,
   ThingId,
   WorkspaceId,
@@ -14,6 +15,7 @@ import {
   withTicks,
   Workspace,
 } from "@earendil-works/pi-roam/v1";
+import type { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import type { PagePerson } from "@earendil-works/pi-roam/v1/testing";
 import { callAnswer, person, within } from "@earendil-works/pi-roam/v1/testing";
@@ -25,7 +27,9 @@ import {
   toolResultsIn,
 } from "../../../tools/roam-kit.ts";
 import type { Plan } from "../contract.ts";
-import { ScheduleKind } from "../contract.ts";
+import { ScheduleKind, SessionDelivery } from "../contract.ts";
+import { schedulesPlugin } from "../plugin.ts";
+import type { Begun } from "../store.ts";
 import { ScheduleStore } from "../store.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -278,7 +282,10 @@ it("drops a claimed run once it is turned off, and says when one was missed", as
     };
 
     await make();
-    assert.equal((await store.take({ now: later(minute) }, ctx)).length, 1);
+    assert.equal(
+      (await store.take({ now: later(minute), underWay: [] }, ctx)).length,
+      1
+    );
     await store.setEnabled(
       { schedule, enabled: false, now: later(minute) },
       ctx
@@ -287,11 +294,20 @@ it("drops a claimed run once it is turned off, and says when one was missed", as
       { schedule, enabled: true, now: later(minute) },
       ctx
     );
-    assert.deepEqual(await store.take({ now: later(minute + 1) }, ctx), []);
+    assert.deepEqual(
+      await store.take({ now: later(minute + 1), underWay: [] }, ctx),
+      []
+    );
 
     await make();
-    assert.equal((await store.take({ now: later(minute) }, ctx)).length, 1);
-    assert.deepEqual(await store.take({ now: later(20 * minute) }, ctx), []);
+    assert.equal(
+      (await store.take({ now: later(minute), underWay: [] }, ctx)).length,
+      1
+    );
+    assert.deepEqual(
+      await store.take({ now: later(20 * minute), underWay: [] }, ctx),
+      []
+    );
     const page = await store.rows.one.page({ schedule }, 1, ctx);
     assert.equal(page.items[0]?.standing.last?.how, "missed");
   });
@@ -326,6 +342,44 @@ it("sends nothing to a session its maker may no longer write to", async () => {
   assert.match(last?.why ?? "", /no longer/u);
 });
 
+it("does not finish a project's run in a session its maker may no longer write to", async () => {
+  const session = await pi.session(await pi.scripted(["Checked."]));
+  const eve = await person(
+    pi.server,
+    { name: "Eve", in: [pi.home], role: "editor" },
+    context
+  );
+
+  const schedule = await scheduleIn(
+    pi.home,
+    { prompt: "Check the builds", timing: { kind: "every", minutes: 60 } },
+    eve
+  );
+
+  await pi.asOwner(async (ctx) => {
+    const here = await ctx.get(Workspace, { workspace: session });
+    assert.ok(here.setRole);
+
+    await here.setRole(
+      { party: { kind: "person", person: eve.person }, role: "viewer" },
+      ctx
+    );
+  });
+
+  await pi.asServer(async (ctx) => {
+    const store = await ctx.get(ScheduleStore, {});
+    const now = epochNow();
+
+    await Promise.all([
+      store.runNow({ schedule, now }, ctx),
+      store.started({ schedule, slot: now, session }, ctx),
+    ]);
+  });
+
+  const { last } = await standingWhen(pi.home, schedule, "failed");
+  assert.match(last?.why ?? "", /no longer write/u);
+});
+
 it("messages a session for its own agents", async () => {
   const code = `return await tools.cairn__schedules__schedule__make({
     name: "Nightly", plan: { prompt: "Tidy up", timing: { kind: "every", minutes: 60 } } })`;
@@ -337,4 +391,189 @@ it("messages a session for its own agents", async () => {
   await pi.ask(session, "go", "Made.");
   await runNow(session, await pi.thingIn(session, ScheduleKind));
   await pi.answered(session, "Tidied.");
+});
+
+const MAIN = "1" as ConversationKey;
+
+const HOURLY: Static<typeof Plan> = {
+  prompt: "Check the builds",
+  timing: { kind: "every", minutes: 60 },
+};
+
+const inMain = (session: SessionId): Begun => ({
+  session,
+  conversation: MAIN,
+  prompt: HOURLY.prompt,
+  maker: { kind: "person", person: pi.owner.person },
+});
+
+it("sends nothing once it is turned off", async () => {
+  const session = await pi.session(await pi.scripted(["Checked."]));
+  const slot = (epochNow() + 3_700_000) as EpochMs;
+  const schedule = await scheduleIn(session, HOURLY);
+
+  await pi.asServer(async (ctx) => {
+    const store = await ctx.get(ScheduleStore, {});
+    const [firing] = await store.take({ now: slot, underWay: [] }, ctx);
+    assert.ok(firing !== undefined);
+
+    const claimed = async (): Promise<boolean> =>
+      await store.claim(
+        { schedule, slot: firing.slot, begun: inMain(session) },
+        ctx
+      );
+
+    assert.equal(await claimed(), true);
+    await store.setEnabled({ schedule, enabled: false, now: slot }, ctx);
+    assert.equal(await claimed(), false);
+  });
+});
+
+const begun = async (
+  { session, schedule }: { session: SessionId; schedule: ThingId },
+  slot: EpochMs,
+  isSent: boolean
+): Promise<void> => {
+  await pi.asServer(async (ctx) => {
+    if (isSent) {
+      const delivery = await ctx.get(SessionDelivery, { session });
+      const { conversation } = await delivery.prepare({}, ctx);
+      const requestId = `schedule:${schedule}:${slot}`;
+
+      await delivery.send(
+        { conversation, requestId, text: HOURLY.prompt, name: "Morning check" },
+        ctx
+      );
+    }
+
+    const store = await ctx.get(ScheduleStore, {});
+
+    await Promise.all([
+      store.runNow({ schedule, now: slot }, ctx),
+      store.claim({ schedule, slot, begun: inMain(session) }, ctx),
+    ]);
+  });
+};
+
+const LATE_MS = 20 * 60_000;
+
+it("keeps a run it began to its session when the schedule moved", async () => {
+  const model = await pi.scripted(["Checked.", "Twice."]);
+  const first = await pi.session(model);
+  const second = await pi.session(model);
+  const schedule = await scheduleIn(second, HOURLY);
+
+  await begun({ session: first, schedule }, epochNow(), true);
+  const { sent } = await standingWhen(second, schedule, "sent");
+  assert.equal(sent, 1);
+  assert.deepEqual(answersIn(await pi.answered(first, "Checked.")), [
+    "Checked.",
+  ]);
+  assert.deepEqual(
+    answersIn(await pi.viewWhen(second, "the session", () => true)),
+    []
+  );
+});
+
+it("tells a late run that was sent from one that was missed", async () => {
+  const session = await pi.session(await pi.scripted(["Checked.", "Twice."]));
+  const schedule = await scheduleIn(session, HOURLY);
+  const slot = (epochNow() - LATE_MS) as EpochMs;
+
+  await begun({ session, schedule }, slot, true);
+  await standingWhen(session, schedule, "sent");
+
+  await begun({ session, schedule }, (slot + 1) as EpochMs, false);
+  const { last, sent } = await standingWhen(session, schedule, "missed");
+  assert.equal(last?.at, slot + 1);
+  assert.equal(sent, 1);
+});
+
+it("sends a run it began with the words it began with", async () => {
+  const session = await pi.session(await pi.scripted(["Checked."]));
+
+  const schedule = await scheduleIn(session, {
+    ...HOURLY,
+    prompt: "Water the plants",
+  });
+
+  await begun({ session, schedule }, epochNow(), false);
+  const shown = JSON.stringify(await pi.answered(session, "Checked."));
+  assert.ok(shown.includes(HOURLY.prompt));
+  assert.ok(!shown.includes("Water the plants"));
+});
+
+const broke = (at: number) =>
+  ({ at: at as EpochMs, how: "failed", why: "It broke." }) as const;
+
+it("does not call a run failed while it may have been sent", async () => {
+  const session = await pi.session(await pi.scripted(["Checked."]));
+  const schedule = await scheduleIn(session, HOURLY);
+  const now = epochNow();
+  const slot = (now - 6 * LATE_MS) as EpochMs;
+
+  const kept = await pi.asServer(async (ctx) => {
+    const store = await ctx.get(ScheduleStore, {});
+
+    const done = await Promise.all([
+      store.runNow({ schedule, now: slot }, ctx),
+      store.claim({ schedule, slot, begun: inMain(session) }, ctx),
+      store.giveUp({ schedule, slot, tried: now, last: broke(now) }, ctx),
+      store.take({ now: epochNow(), underWay: [] }, ctx),
+      store.giveUp(
+        { schedule, slot, tried: now, last: broke(now + 4 * LATE_MS) },
+        ctx
+      ),
+    ]);
+
+    return done[3].length;
+  });
+
+  assert.equal(kept, 1);
+  const standing = await standingWhen(session, schedule, "failed");
+  assert.equal(standing.last?.why, "It may have been sent. It broke.");
+});
+
+it("sends nothing for a schedule that no person or agent made", async () => {
+  const session = await pi.session(await pi.scripted(["Checked."]));
+
+  const schedule = await pi.asServer(async (ctx) => {
+    const made = await makeThing(
+      await ctx.get(Things, {}),
+      ScheduleKind,
+      {
+        workspace: session,
+        name: "Morning check",
+        input: HOURLY,
+        by: { kind: "plugin", plugin: schedulesPlugin.name },
+      },
+      ctx
+    );
+
+    return made.thing;
+  });
+
+  await runNow(session, schedule);
+  const { sent } = await standingWhen(session, schedule, "failed");
+  assert.equal(sent, 0);
+});
+
+it("does not call a run missed while it is under way", async () => {
+  const session = await pi.session(await pi.scripted(["Checked."]));
+  const schedule = await scheduleIn(session, HOURLY);
+  const now = epochNow();
+  const slot = (now - LATE_MS) as EpochMs;
+
+  const done = await pi.asServer(async (ctx) => {
+    const store = await ctx.get(ScheduleStore, {});
+
+    return await Promise.all([
+      store.runNow({ schedule, now: slot }, ctx),
+      store.take({ now, underWay: [{ schedule, slot }] }, ctx),
+      store.claim({ schedule, slot, begun: inMain(session) }, ctx),
+    ]);
+  });
+
+  assert.deepEqual(done[1], []);
+  assert.equal(done[2], true);
 });

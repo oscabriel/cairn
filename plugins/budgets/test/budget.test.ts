@@ -14,11 +14,30 @@ import {
   Workspace,
 } from "@earendil-works/pi-roam/v1";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
-import { callAnswer, within } from "@earendil-works/pi-roam/v1/testing";
+import {
+  callAnswer,
+  testHarness,
+  within,
+} from "@earendil-works/pi-roam/v1/testing";
+import type { TaskId } from "@earendil-works/pi-roam/v1/worker";
+import { defineTask } from "@earendil-works/pi-roam/v1/worker";
 
-import { TestPi, toolResultsIn } from "../../../tools/roam-kit.ts";
+import {
+  appears,
+  context,
+  TestPi,
+  toolResultsIn,
+} from "../../../tools/roam-kit.ts";
 import { PermissionsKind, ToolApproval } from "../../permissions/contract.ts";
+import type { PermissionMode } from "../../permissions/modes.ts";
 import { BudgetKind, BudgetRaise, SessionSpend } from "../contract.ts";
+import type { Durable } from "../ledger.ts";
+import {
+  giveUpAsking,
+  positionOf,
+  settleAsking,
+  takeAsking,
+} from "../ledger.ts";
 import type { Limits } from "../line.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -86,6 +105,47 @@ const raise = async (request: RequestId): Promise<void> => {
   });
 };
 
+const supervise = async (session: SessionId): Promise<void> => {
+  await pi.asServer(async (ctx) => {
+    await makeThing(
+      await ctx.get(Things, {}),
+      PermissionsKind,
+      {
+        workspace: session,
+        name: "Permissions",
+        input: { mode: "supervised" },
+        by: { kind: "person", person: pi.owner.person },
+      },
+      ctx
+    );
+  });
+};
+
+const setMode = async (
+  session: SessionId,
+  to: PermissionMode
+): Promise<void> => {
+  const thing = await pi.thingIn(session, PermissionsKind);
+
+  await pi.asOwner(async (ctx) => {
+    const edit = withTicks(
+      await ctx.get(PermissionsKind.contract, { workspace: session, thing }),
+      "edit"
+    );
+
+    assert.ok(edit);
+    await edit.setMode({ to }, ctx);
+  });
+};
+
+const allow = async (request: RequestId, remember: boolean): Promise<void> => {
+  await pi.asOwner(async (ctx) => {
+    const asked = await ctx.get(Request, { request });
+    assert.ok(asked.answer);
+    await asked.answer({ answer: { allow: true, remember } }, ctx);
+  });
+};
+
 const refuse = async (request: RequestId): Promise<void> => {
   await pi.asOwner(async (ctx) => {
     const asked = await ctx.get(Request, { request });
@@ -125,6 +185,27 @@ it("waits at the limit, across a restart, and goes on once raised", async () => 
   await raise(request);
   await pi.answered(session);
   assert.ok(made("a.txt"));
+});
+
+it("stops waiting for a question that archiving its session closed", async () => {
+  const session = await sessionWith({ dollars: null, tokens: 1 }, [
+    bash("touch a.txt"),
+    bash("touch b.txt"),
+    "Done.",
+  ]);
+
+  await pi.send(session, "go");
+  const first = await pi.asked(BudgetRaise.name);
+  await pi.archived(session, true);
+  await pi.archived(session, false);
+  await pi.viewWhen(session, "the session again", () => true);
+
+  const again = await pi.asked(BudgetRaise.name);
+  assert.notEqual(again, first);
+  await raise(again);
+  await pi.answered(session);
+  assert.equal(made("a.txt"), false);
+  assert.ok(made("b.txt"));
 });
 
 it("asks once when a script makes several calls", async () => {
@@ -275,7 +356,7 @@ it("goes on and closes the question once the budget is removed", async () => {
   assert.equal(await pi.waiting(), 0);
 });
 
-it("raises once for each yes, also when the call then waits for something else", async () => {
+it("raises once for each yes, and closes the other question of a call it then stops", async () => {
   await pi.close();
   pi = await TestPi.open([ROOT, PERMISSIONS]);
 
@@ -284,29 +365,11 @@ it("raises once for each yes, also when the call then waits for something else",
     "Done.",
   ]);
 
-  await pi.asServer(async (ctx) => {
-    await makeThing(
-      await ctx.get(Things, {}),
-      PermissionsKind,
-      {
-        workspace: session,
-        name: "Permissions",
-        input: { mode: "supervised" },
-        by: { kind: "person", person: pi.owner.person },
-      },
-      ctx
-    );
-  });
-
+  await supervise(session);
   await pi.send(session, "go");
   await raise(await pi.asked(BudgetRaise.name));
-  const request = await pi.asked(ToolApproval.name);
+  await pi.asked(ToolApproval.name);
   await budgetAt(session, { dollars: null, tokens: 2 });
-
-  await pi.asOwner(async (ctx) => {
-    const asked = await ctx.get(Request, { request });
-    await asked.answer?.({ answer: { allow: true, remember: false } }, ctx);
-  });
 
   const view = await pi.viewWhen(session, "the refusal", (now) =>
     toolResultsIn(now).some((text) => text.includes("Make the call again"))
@@ -314,4 +377,157 @@ it("raises once for each yes, also when the call then waits for something else",
 
   assert.equal(made("a.txt"), false);
   assert.equal(toolResultsIn(view).length, 1);
+  assert.equal(await pi.waiting(), 0);
+});
+
+it("wakes a waiting command when its limit is lifted long after everyone left", async () => {
+  const session = await parkedAtLimit();
+  await pi.restart();
+  await pi.idles();
+  await budgetAt(session, { dollars: null, tokens: 9_000_000 });
+  await appears("a.txt", () => made("a.txt"));
+});
+
+it("does not carry an allowance into a mode chosen while the call still waits", async () => {
+  await pi.close();
+  pi = await TestPi.open([ROOT, PERMISSIONS]);
+
+  const session = await sessionWith({ dollars: null, tokens: 9_000_000 }, [
+    bash("touch a.txt"),
+    bash("touch b.txt"),
+    "Done.",
+  ]);
+
+  await supervise(session);
+  await pi.send(session, "go");
+  const request = await pi.asked(ToolApproval.name);
+  await budgetAt(session, { dollars: null, tokens: 1 });
+  const more = await pi.asked(BudgetRaise.name);
+  await allow(request, true);
+  await setMode(session, "auto-accept-edits");
+  await budgetAt(session, { dollars: null, tokens: 9_000_000 });
+  await raise(more).catch(() => {});
+  await appears("a.txt", () => made("a.txt"));
+
+  await allow(await pi.asked(ToolApproval.name), false);
+  await pi.answered(session);
+  assert.ok(made("b.txt"));
+});
+
+const LIMITS = { dollars: null, tokens: 1 };
+
+const ALIVE = { state: { status: "sleeping" } };
+
+const withLiveTasks = (
+  durable: Durable,
+  beforeAnswer: () => Promise<void> = async () => {}
+): Durable =>
+  new Proxy(durable, {
+    get: (target, key) => {
+      if (key === "getTask") {
+        return async () => {
+          await beforeAnswer();
+
+          return ALIVE;
+        };
+      }
+
+      const value: unknown = Reflect.get(target, key);
+
+      return key === "commit" ? target.commit.bind(target) : value;
+    },
+  });
+
+const Parked = defineTask<null, { phase: "parked" }, null>({
+  name: "cairn.budgets.test-parked",
+  version: 1,
+  initial: () => ({ phase: "parked" }),
+  phases: {
+    parked: async (_task, runtime, now) =>
+      runtime.commit(
+        () => ({
+          status: "terminal",
+          outcome: { status: "completed", result: null },
+        }),
+        now
+      ),
+  },
+  abort: async (_task, runtime, now) =>
+    runtime.commit(
+      () => ({ status: "terminal", outcome: { status: "aborted" } }),
+      now
+    ),
+});
+
+it("leaves no call waiting for an answer that already came", async () => {
+  const worker = await testHarness(pi.server, { plugins: [ROOT] }, context);
+
+  try {
+    const { durable } = await worker.harness(context);
+    const root = await durable.root(context);
+    const standing = { thing: "budget", limits: LIMITS };
+
+    const parked = async (): Promise<TaskId> =>
+      await durable.commit(
+        async (tx) =>
+          await tx.createTask(Parked, null, {
+            ownership: { kind: "conversation" },
+            conversationId: root.id,
+            background: true,
+          }),
+        context
+      );
+
+    const one = await parked();
+    const other = await parked();
+
+    const position = async () => await positionOf(durable, standing, context);
+
+    const settle = async (task: TaskId): Promise<void> => {
+      await settleAsking(
+        durable,
+        { task, request: undefined, to: { kind: "line", line: LIMITS } },
+        context
+      );
+    };
+
+    const wasWoken = async (task: TaskId, from: number): Promise<boolean> => {
+      const record = await durable.getTask(task, context);
+
+      return JSON.stringify(record).includes(`line:${from}`);
+    };
+
+    const { round } = await position();
+
+    const take = async (
+      task: TaskId,
+      from: number,
+      by: Durable = withLiveTasks(durable)
+    ) => await takeAsking(by, { task, round: from }, context);
+
+    assert.equal(await take(one, round), "asks");
+
+    const late = withLiveTasks(durable, async () => {
+      await settle(one);
+    });
+
+    assert.equal(await take(other, round, late), "moved");
+
+    const next = await position();
+    assert.notEqual(next.round, round);
+    assert.equal(await take(one, next.round), "asks");
+    assert.equal(await take(other, next.round), "waits");
+    await settle(one);
+    assert.equal(await wasWoken(other, next.round), true);
+
+    const last = await position();
+    assert.equal(await take(one, last.round), "asks");
+    assert.equal(await take(other, last.round), "waits");
+    await giveUpAsking(durable, other, context);
+    assert.equal(await wasWoken(other, last.round), false);
+    await giveUpAsking(durable, one, context);
+    assert.equal(await wasWoken(other, last.round), true);
+  } finally {
+    await worker.close(context);
+  }
 });

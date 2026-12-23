@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
+import { writeFile } from "node:fs/promises";
+import path from "node:path";
 import { afterEach, beforeEach, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { Request, until, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+  Request,
+  until,
+  withTicks,
+  Workspace,
+} from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { callAnswer, ids, within } from "@earendil-works/pi-roam/v1/testing";
@@ -128,6 +135,21 @@ it("leaves the session without a goal when declined", async () => {
   const view = await pi.answered(session);
   assert.match(toolResultsIn(view).join("\n"), /did not accept/u);
   assert.equal(await goalWhen(session, "the goal", () => true), null);
+});
+
+it("stops waiting for a question that archiving its session closed", async () => {
+  const session = await pi.session(
+    await pi.scripted([proposing({ kind: "user" }), "Done."])
+  );
+
+  await pi.send(session, "go");
+  await pi.asked(GoalAccept.name);
+  await pi.archived(session, true);
+  await pi.archived(session, false);
+
+  const results = toolResultsIn(await pi.answered(session)).join("\n");
+  assert.match(results, /its answer never arrived/u);
+  assert.equal(await goalWhen(session, "no goal", () => true), null);
 });
 
 it("has a model other than the session's decide", async () => {
@@ -288,4 +310,59 @@ it("shows a command so that its words stay apart", () => {
     commandText(["sh", "-c", "echo 'a b'; exit 0", ""]),
     String.raw`sh -c 'echo '\''a b'\''; exit 0' ''`
   );
+});
+
+it("keeps a judge from sending a message once Goals is disabled", async () => {
+  const judge = {
+    ...(await pi.scripted([
+      callAnswer("codemode", {
+        code: `for (let tries = 0; tries < 2000; tries++) {
+  try { await tools.read({ path: "go.txt" }); break } catch {}
+}
+return await tools.pi__subagents__tools__send({ to: "main", message: "hi" })`,
+      }),
+      callAnswer("reply", { met: false, evidence: "nothing there" }),
+    ])),
+    model: ids.model("faux-thinking"),
+  };
+
+  const session = await pi.session(
+    await pi.scripted([
+      proposing({ kind: "model", rubric: "a.txt says so" }),
+      tool("check", {}),
+      "Done.",
+      "Heard.",
+    ])
+  );
+
+  const above = await pi.asServer(
+    async (ctx) => await (await ctx.get(Things, {})).pi({}, ctx)
+  );
+
+  const thing = await pi.thingIn(above, GoalsKind);
+
+  await pi.asOwner(async (ctx) => {
+    const edit = withTicks(
+      await ctx.get(GoalsKind.contract, { workspace: above, thing }),
+      "edit"
+    );
+
+    assert.ok(edit);
+    await edit.setJudge({ judge }, ctx);
+  });
+
+  await pi.send(session, "go");
+  await respond(true);
+  await pi.subagentStarts(session, "judge-");
+
+  await pi.asOwner(async (ctx) => {
+    const home = await ctx.get(Workspace, { workspace: pi.home });
+    assert.ok(home.hideThing);
+    await home.hideThing({ thing, shown: false }, ctx);
+  });
+
+  await writeFile(path.join(pi.folder, "go.txt"), "go");
+  const view = await pi.answered(session);
+  assert.match(toolResultsIn(view).join("\n"), /nothing there/u);
+  assert.equal(JSON.stringify(view.entries).includes('"hi"'), false);
 });

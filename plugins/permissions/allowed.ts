@@ -24,7 +24,7 @@ export interface Standing {
   readonly since: number;
 }
 
-const underOf = ({ thing, mode, since }: Standing): string =>
+export const underOf = ({ thing, mode, since }: Standing): string =>
   `${mode}:${thing}:${since}`;
 
 export const isAllowed = async (

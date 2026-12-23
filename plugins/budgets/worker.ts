@@ -7,20 +7,17 @@ import type {
 import {
   contribute,
   defineFacet,
-  obj,
   SessionRequestWrites,
   withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type {
   HookApi,
   RunEndApi,
-  TaskId,
   ToolHookCall,
 } from "@earendil-works/pi-roam/v1/worker";
 import {
   chord,
   defineExtension,
-  defineSignal,
   GenerationTask,
   hook,
   hookTask,
@@ -28,6 +25,7 @@ import {
   RequestSettled,
   ToolTask,
   withRequestInvocation,
+  WorkerBusy,
   WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import type {
@@ -43,14 +41,17 @@ import {
   thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
 
-import type { SpendReport } from "./contract.ts";
+import { UNKNOWN, waitForAnswer } from "./answer.ts";
+import type { BudgetRaiseInput, SpendReport } from "./contract.ts";
 import { BudgetKind, BudgetRaise, InEffect, SessionSpend } from "./contract.ts";
 import { StopRun } from "./ending.ts";
-import type { Durable, Outcome, Standing } from "./ledger.ts";
+import type { Outcome, Standing } from "./ledger.ts";
 import {
-  orphanedWaiters,
+  dropLostAsker,
+  giveUpAsking,
   positionOf,
   releaseStop,
+  roundEnds,
   settleAsking,
   spentOf,
   takeAsking,
@@ -59,6 +60,7 @@ import {
 import type { Limits, Spent } from "./line.ts";
 import { isReached, raisedLine } from "./line.ts";
 import { budgetsPlugin } from "./plugin.ts";
+import { WaitingCalls } from "./waiting-calls.ts";
 
 const LOOK_AGAIN_MS = 500;
 
@@ -70,21 +72,14 @@ const SPENT_AGAIN =
 
 const WHY = "This session reached its budget, so its agents stopped.";
 
-type Asked = {
-  request: RequestId;
+type Asking = {
   under: string;
-  proposed: { dollars: number | null; tokens: number | null };
+  input: BudgetRaiseInput;
 };
 
+const ASKING = budgetsPlugin.id("asking");
+
 const ASKED = budgetsPlugin.id("asked");
-
-const LineMoved = defineSignal({
-  name: budgetsPlugin.id("line-moved"),
-  version: 1,
-  schema: obj({}),
-});
-
-const LINE = "line";
 
 interface Session {
   readonly session: SessionId;
@@ -133,18 +128,6 @@ const budgetNow = ({ holding, ...at }: Session): BudgetNow => {
       };
 };
 
-const wake = async (
-  durable: Durable,
-  tasks: ReadonlyArray<TaskId>,
-  context: Context
-): Promise<void> => {
-  await Promise.all(
-    tasks.map(async (task) =>
-      durable.signal(task, LineMoved, LINE, {}, context)
-    )
-  );
-};
-
 const report = async (at: Session, context: Context): Promise<void> => {
   const { session } = at;
   const open = at.harness();
@@ -187,8 +170,28 @@ const withdraw = async (
   } catch {}
 };
 
+type Receipt = Awaited<ReturnType<typeof raiseAsAgents>>;
+
+const raise = async (
+  { input }: Asking,
+  call: ToolHookCall,
+  api: HookApi,
+  context: Context
+): Promise<Receipt> => {
+  const invocation = withRequestInvocation(
+    {
+      conversationId: api.conversationId,
+      callId: call.id,
+      taskId: api.taskId,
+    },
+    context
+  );
+
+  return await raiseAsAgents(BudgetRaise, { input, why: WHY }, invocation);
+};
+
 const lineAfter = (
-  { under, proposed }: Asked,
+  { under, input: { proposed } }: Asking,
   now: {
     readonly spent: Spent;
     readonly line: Limits;
@@ -205,21 +208,20 @@ const gate =
     const now = budgetNow(at);
     const open = at.harness();
 
+    const lookAgain = { sleep: { until: api.now() + LOOK_AGAIN_MS } };
+
     if (now.kind === "waiting" || open === undefined) {
-      return { sleep: { until: api.now() + LOOK_AGAIN_MS } };
+      return lookAgain;
     }
 
     const { durable } = open;
-    const asked = await api.memo<Asked>(ASKED, context);
+    const asking = await api.memo<Asking>(ASKING, context);
+    const asked = await api.memo<RequestId>(ASKED, context);
 
     const settle = async (to: Outcome): Promise<void> => {
-      await wake(
+      await settleAsking(
         durable,
-        await settleAsking(
-          durable,
-          { task: api.taskId, request: asked?.request, to },
-          context
-        ),
+        { task: api.taskId, request: asked, to },
         context
       );
 
@@ -228,7 +230,7 @@ const gate =
 
     if (now.kind === "none") {
       if (asked !== undefined) {
-        await withdraw(at.session, asked.request, context);
+        await withdraw(at.session, asked, context);
         await settle({ kind: "dropped" });
       }
 
@@ -241,7 +243,7 @@ const gate =
 
     const { standing } = now;
 
-    const { line, stopped, applied } = await positionOf(
+    const { line, stopped, round, applied } = await positionOf(
       durable,
       standing,
       context
@@ -255,23 +257,19 @@ const gate =
 
     if (!isReached(spent, line)) {
       if (asked !== undefined) {
-        await withdraw(at.session, asked.request, context);
-        await settle({ kind: "line", line });
+        await withdraw(at.session, asked, context);
+        await settle({ kind: "dropped" });
       }
 
       return;
     }
 
-    if (asked !== undefined && applied.includes(asked.request)) {
+    if (asked !== undefined && applied.includes(asked)) {
       return { block: SPENT_AGAIN };
     }
 
-    if (asked !== undefined) {
-      const settled = await api.readSignal(
-        RequestSettled,
-        asked.request,
-        context
-      );
+    if (asking !== undefined && asked !== undefined) {
+      const settled = await api.readSignal(RequestSettled, asked, context);
 
       if (settled?.kind === "value") {
         const allowed = settled.value.status === "resolved";
@@ -279,7 +277,7 @@ const gate =
           allowed
             ? {
                 kind: "line",
-                line: lineAfter(asked, { spent, line, standing }),
+                line: lineAfter(asking, { spent, line, standing }),
               }
             : { kind: "stopped" }
         );
@@ -288,50 +286,86 @@ const gate =
       }
     }
 
-    if (!(await takeAsking(durable, api.taskId, context))) {
-      return { sleep: { signals: [LineMoved.key(LINE)] } };
+    const turn = await takeAsking(
+      durable,
+      { task: api.taskId, round },
+      context
+    );
+
+    if (turn === "moved") {
+      return lookAgain;
     }
 
-    const proposed = raisedLine(spent, line, standing.limits);
+    if (turn === "waits") {
+      return { sleep: { signals: [roundEnds(round)] } };
+    }
 
-    const invocation = withRequestInvocation(
+    const question = await api.memo<Asking>(
+      ASKING,
       {
-        conversationId: api.conversationId,
-        callId: call.id,
-        taskId: api.taskId,
+        under: underOf(standing),
+        input: {
+          spent: { ...spent },
+          line: { ...line },
+          proposed: { ...raisedLine(spent, line, standing.limits) },
+        },
       },
       context
     );
 
-    const receipt =
-      asked === undefined
-        ? await raiseAsAgents(
-            BudgetRaise,
-            {
-              input: {
-                spent: { ...spent },
-                line: { ...line },
-                proposed: { ...proposed },
-              },
-              why: WHY,
-            },
-            invocation
-          )
-        : { request: asked.request, status: "open" as const };
+    const receipt = await raise(question, call, api, context).catch(
+      (error: unknown) => {
+        if (asked === undefined) {
+          throw error;
+        }
 
-    if (asked === undefined) {
-      await api.memo<Asked>(
-        ASKED,
-        {
-          request: receipt.request,
-          under: underOf(standing),
-          proposed: { ...proposed },
-        },
-        context
-      );
+        return { request: asked, status: UNKNOWN };
+      }
+    );
+
+    await api.memo<RequestId>(ASKED, receipt.request, context);
+
+    return await waitForAnswer(receipt, api, context);
+  };
+
+const closeQuestion = async (
+  session: SessionId,
+  call: ToolHookCall,
+  api: HookApi,
+  context: Context
+): Promise<void> => {
+  const asking = await api.memo<Asking>(ASKING, context);
+
+  if (asking === undefined) {
+    return;
+  }
+
+  const request =
+    (await api.memo<RequestId>(ASKED, context)) ??
+    (await raise(asking, call, api, context)).request;
+
+  if ((await api.readSignal(RequestSettled, request, context)) === undefined) {
+    await withdraw(session, request, context);
+  }
+};
+
+const afterTool =
+  (at: Session, calls: WaitingCalls) =>
+  async (
+    call: ToolHookCall,
+    _result: unknown,
+    api: HookApi,
+    context: Context
+  ): Promise<undefined> => {
+    calls.ended(api.taskId);
+
+    const open = at.harness();
+
+    if (open !== undefined && !open.closing) {
+      await giveUpAsking(open.durable, api.taskId, context);
     }
 
-    return { sleep: { signals: [RequestSettled.key(receipt.request)] } };
+    await closeQuestion(at.session, call, api, context).catch(() => {});
   };
 
 const afterTools =
@@ -371,11 +405,7 @@ const onRunEnd =
       await releaseStop(open.durable, context);
     }
 
-    await wake(
-      open.durable,
-      await orphanedWaiters(open.durable, context),
-      context
-    );
+    await dropLostAsker(open.durable, context);
 
     await report(at, context);
   };
@@ -405,12 +435,21 @@ export default defineFacet((host) => {
       harness: () => harness.value,
     };
 
+    const waiting = self.writable(0);
+    const calls = new WaitingCalls((count) => {
+      waiting.set(count);
+    });
+    self.contribute(WorkerBusy, waiting);
+
     self.contribute(HarnessPlugins, [
       defineExtension({
         name: budgetsPlugin.id("gate"),
         tasks: [StopRun],
         hooks: [
-          hook(ToolTask, { beforeTool: gate(at) }),
+          hook(ToolTask, {
+            beforeTool: calls.following(gate(at)),
+            afterTool: afterTool(at, calls),
+          }),
           hook(GenerationTask, {
             afterTools: afterTools(at),
             onRunEnd: onRunEnd(at),

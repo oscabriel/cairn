@@ -10,6 +10,7 @@ import {
   Caller,
   EpochMs,
   eq,
+  evolveTable,
   gt,
   int,
   invalid,
@@ -18,6 +19,7 @@ import {
   method,
   nul,
   obj,
+  opt,
   or,
   queries,
   query,
@@ -25,8 +27,9 @@ import {
   union,
   WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 
-import { LastRun, Plan, Standing } from "./contract.ts";
+import { LastRun, Plan, Prompt, Standing } from "./contract.ts";
 import { messages } from "./messages.ts";
 import { schedulesPlugin } from "./plugin.ts";
 import { firstAfter, isMissed, MISSED_AFTER_MS, nextAfter } from "./timing.ts";
@@ -34,6 +37,15 @@ import { firstAfter, isMissed, MISSED_AFTER_MS, nextAfter } from "./timing.ts";
 const NONE = 0;
 
 export const Shown = obj({ plan: Plan, standing: Standing });
+
+const Begun = obj({
+  session: WorkspaceId,
+  conversation: ConversationKey,
+  prompt: Prompt,
+  maker: Caller,
+});
+
+export type Begun = Static<typeof Begun>;
 
 export const Firing = obj({
   schedule: ThingId,
@@ -43,6 +55,8 @@ export const Firing = obj({
   slot: EpochMs,
   manual: bool(),
   session: union([WorkspaceId, nul()]),
+  begun: union([Begun, nul()]),
+  isLate: bool(),
 });
 
 export type Firing = Static<typeof Firing>;
@@ -75,15 +89,32 @@ export const ScheduleStore = schedulesPlugin.local("store", {
     ),
     runNow: method(obj({ schedule: ThingId, now: EpochMs })),
     remove: method(obj({ schedule: ThingId })),
-    take: method(obj({ now: EpochMs }), arr(Firing)),
+    take: method(
+      obj({
+        now: EpochMs,
+        underWay: arr(obj({ schedule: ThingId, slot: EpochMs })),
+      }),
+      arr(Firing)
+    ),
     started: method(
       obj({ schedule: ThingId, slot: EpochMs, session: WorkspaceId })
+    ),
+    claim: method(
+      obj({
+        schedule: ThingId,
+        slot: EpochMs,
+        begun: Begun,
+      }),
+      bool()
+    ),
+    giveUp: method(
+      obj({ schedule: ThingId, slot: EpochMs, tried: EpochMs, last: LastRun })
     ),
     record: method(obj({ schedule: ThingId, slot: EpochMs, last: LastRun })),
   },
 });
 
-const Schedules = schedulesPlugin.table("schedules", {
+const SchedulesFirst = schedulesPlugin.table("schedules", {
   version: 1,
   columns: {
     schedule: ThingId,
@@ -101,6 +132,21 @@ const Schedules = schedulesPlugin.table("schedules", {
   key: ["schedule"],
   indexes: { by_due: ["due"], by_firing: ["firing"] },
 });
+
+const Schedules = evolveTable(SchedulesFirst, (table) =>
+  table.add("begun", opt(json(Begun, { version: 1 })))
+);
+
+const LOST_AFTER_MS = 60 * 60_000;
+
+const isLost = (tried: EpochMs, now: EpochMs): boolean =>
+  now - tried > LOST_AFTER_MS;
+
+const NOT_FIRING = {
+  firing: NONE as EpochMs,
+  session: null,
+  begun: undefined,
+};
 
 const at = (value: number | undefined): EpochMs => (value ?? NONE) as EpochMs;
 
@@ -177,9 +223,7 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
               { schedule },
               {
                 enabled,
-                ...(enabled || row.manual
-                  ? {}
-                  : { firing: at(NONE), session: null }),
+                ...(enabled || row.manual ? {} : NOT_FIRING),
                 due: at(enabled ? firstAfter(row.plan.timing, now) : undefined),
               }
             );
@@ -211,7 +255,7 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
 
           return null;
         }, ctx),
-      take: async ({ now }, ctx) =>
+      take: async ({ now, underWay }, ctx) =>
         self.tx(async (tx) => {
           const firings: Array<Firing> = [];
 
@@ -225,19 +269,26 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
           for await (const row of tx.rows(rows, due)) {
             const { schedule, place, maker, plan } = row;
 
+            const isUnderWay = underWay.some(
+              (each) => each.schedule === schedule && each.slot === row.firing
+            );
+
+            if (isUnderWay) {
+              continue;
+            }
+
             const isStale =
               row.firing !== NONE &&
               (row.manual
                 ? now - row.firing > MISSED_AFTER_MS
                 : isMissed(plan.timing, row.firing, now));
 
-            if (isStale) {
+            if (isStale && row.begun === undefined) {
               tx.update(
                 rows,
                 { schedule },
                 {
-                  firing: at(NONE),
-                  session: null,
+                  ...NOT_FIRING,
                   last: { at: row.firing, how: "missed", why: "" },
                 }
               );
@@ -250,6 +301,8 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
                 slot: row.firing,
                 manual: row.manual,
                 session: row.session,
+                begun: row.begun ?? null,
+                isLate: isStale,
               });
             } else if (isMissed(plan.timing, row.due, now)) {
               tx.update(
@@ -279,6 +332,8 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
                 slot: row.due,
                 manual: false,
                 session: null,
+                begun: null,
+                isLate: false,
               });
             }
           }
@@ -295,17 +350,50 @@ export const serveScheduleStore = (host: FacetHost<PiRoamPrincipal>): void => {
 
           return null;
         }, ctx),
-      record: async ({ schedule, slot, last }, ctx) =>
+      claim: async ({ schedule, slot, begun }, ctx) =>
         self.tx(async (tx) => {
           const row = await tx.get(rows, { schedule });
+          const stands = row?.firing === slot;
 
-          if (row !== undefined && row.firing === slot) {
+          if (stands) {
+            tx.update(rows, { schedule }, { begun });
+          }
+
+          return stands;
+        }, ctx),
+      giveUp: async ({ schedule, slot, tried, last }, ctx) =>
+        self.tx(async (tx) => {
+          const row = await tx.get(rows, { schedule });
+          const isKept = row?.begun !== undefined && !isLost(tried, last.at);
+
+          if (row?.firing === slot && !isKept) {
+            const why =
+              row.begun === undefined ? "" : "It may have been sent. ";
+
             tx.update(
               rows,
               { schedule },
               {
-                firing: at(NONE),
-                session: null,
+                ...NOT_FIRING,
+                last: { ...last, why: `${why}${last.why}`.slice(0, 500) },
+              }
+            );
+          }
+
+          return null;
+        }, ctx),
+      record: async ({ schedule, slot, last }, ctx) =>
+        self.tx(async (tx) => {
+          const row = await tx.get(rows, { schedule });
+
+          const isCurrent = row?.firing === slot;
+
+          if (row !== undefined && (isCurrent || last.how === "sent")) {
+            tx.update(
+              rows,
+              { schedule },
+              {
+                ...(isCurrent ? NOT_FIRING : {}),
                 last,
                 sent: row.sent + (last.how === "sent" ? 1 : 0),
               }

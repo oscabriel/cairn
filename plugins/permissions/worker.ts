@@ -28,6 +28,7 @@ import {
   section,
   ToolTask,
   withRequestInvocation,
+  WorkerBusy,
   WorkerRuntime,
 } from "@earendil-works/pi-roam/v1/worker";
 import type {
@@ -45,7 +46,9 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 
 import type { Standing } from "./allowed.ts";
-import { allowForSession, isAllowed } from "./allowed.ts";
+import { allowForSession, isAllowed, underOf } from "./allowed.ts";
+import { UNKNOWN, waitForAnswer } from "./answer.ts";
+import type { ToolApprovalInput } from "./contract.ts";
 import {
   InEffect,
   PermissionsKind,
@@ -56,6 +59,7 @@ import type { PermissionMode } from "./modes.ts";
 import { actionOf, verdictOf } from "./modes.ts";
 import { permissionsPlugin } from "./plugin.ts";
 import { fingerprint, shownCall } from "./shown-call.ts";
+import { WaitingCalls } from "./waiting-calls.ts";
 
 type ModeNow =
   | { readonly kind: "known"; readonly standing: Standing | undefined }
@@ -64,7 +68,13 @@ type ModeNow =
 
 const ASKED = permissionsPlugin.id("asked");
 
-const ASKED_ABOUT = permissionsPlugin.id("asked-about");
+const ASKING = permissionsPlugin.id("asking");
+
+type Asking = {
+  about: string;
+  under: string;
+  input: ToolApprovalInput;
+};
 
 const LOOK_AGAIN_MS = 500;
 
@@ -197,14 +207,32 @@ const whereOf = async (
 };
 
 interface Question {
-  readonly open: OpenHarness;
   readonly where: Where;
+  readonly standing: Standing;
   readonly asked: RequestId | undefined;
   readonly call: ToolHookCall;
 }
 
+const raise = async (
+  { input }: Asking,
+  call: ToolHookCall,
+  api: HookApi,
+  context: Context
+) => {
+  const invocation = withRequestInvocation(
+    {
+      conversationId: api.conversationId,
+      callId: call.id,
+      taskId: api.taskId,
+    },
+    context
+  );
+
+  return await raiseAsAgents(ToolApproval, { input, why: WHY }, invocation);
+};
+
 const askPerson = async (
-  { where, asked, call }: Question,
+  { where, standing, asked, call }: Question,
   api: HookApi,
   context: Context
 ) => {
@@ -216,43 +244,34 @@ const askPerson = async (
     };
   }
 
-  if (asked === undefined) {
-    await api.memo<string>(
-      ASKED_ABOUT,
-      fingerprint(call.name, call.arguments, where.key),
-      context
-    );
-  }
-
-  const invocation = withRequestInvocation(
+  const asking = await api.memo<Asking>(
+    ASKING,
     {
-      conversationId: api.conversationId,
-      callId: call.id,
-      taskId: api.taskId,
+      about: fingerprint(call.name, call.arguments, where.key),
+      under: underOf(standing),
+      input: { tool: call.name, shown, hidden, folder: where.shown },
     },
     context
   );
 
-  const input = { tool: call.name, shown, hidden, folder: where.shown };
+  const receipt = await raise(asking, call, api, context).catch(
+    (error: unknown) => {
+      if (asked === undefined) {
+        throw error;
+      }
 
-  const receipt = await raiseAsAgents(
-    ToolApproval,
-    { input, why: WHY },
-    invocation
-  ).catch((error: unknown) => {
-    if (asked === undefined) {
-      throw error;
+      return { request: asked, status: UNKNOWN };
     }
-
-    return { request: asked, status: "open" as const };
-  });
+  );
 
   if (asked === undefined) {
     await api.memo<RequestId>(ASKED, receipt.request, context);
   }
 
-  return receipt.status === "open" || receipt.status === "resolved"
-    ? { sleep: { signals: [RequestSettled.key(receipt.request)] } }
+  return receipt.status === "open" ||
+    receipt.status === "resolved" ||
+    receipt.status === UNKNOWN
+    ? await waitForAnswer(receipt, api, context)
     : { block: refusal(receipt.status) };
 };
 
@@ -285,7 +304,7 @@ const gate =
 
     const { standing } = now;
     const asked = await api.memo<RequestId>(ASKED, context);
-    const askedAbout = await api.memo<string>(ASKED_ABOUT, context);
+    const asking = await api.memo<Asking>(ASKING, context);
     const verdict =
       standing === undefined ? "allow" : verdictOf(standing.mode, call.name);
 
@@ -302,8 +321,8 @@ const gate =
     const where = await whereOf(open, holding(), api.conversationId, context);
 
     if (
-      askedAbout !== undefined &&
-      askedAbout !== fingerprint(call.name, call.arguments, where.key)
+      asking !== undefined &&
+      asking.about !== fingerprint(call.name, call.arguments, where.key)
     ) {
       await withdraw(session, asked, context);
 
@@ -325,7 +344,7 @@ const gate =
         return { block: refusal(settled.value.status) };
       }
 
-      if (answer.remember) {
+      if (answer.remember && asking?.under === underOf(standing)) {
         await allowForSession(open.durable, standing, call.name, context);
       }
 
@@ -338,7 +357,40 @@ const gate =
       return;
     }
 
-    return await askPerson({ open, where, asked, call }, api, context);
+    return await askPerson({ where, standing, asked, call }, api, context);
+  };
+
+const closeQuestion = async (
+  session: SessionId,
+  call: ToolHookCall,
+  api: HookApi,
+  context: Context
+): Promise<void> => {
+  const asking = await api.memo<Asking>(ASKING, context);
+
+  if (asking === undefined) {
+    return;
+  }
+
+  const request =
+    (await api.memo<RequestId>(ASKED, context)) ??
+    (await raise(asking, call, api, context)).request;
+
+  if ((await api.readSignal(RequestSettled, request, context)) === undefined) {
+    await withdraw(session, request, context);
+  }
+};
+
+const afterTool =
+  (session: SessionId, calls: WaitingCalls) =>
+  async (
+    call: ToolHookCall,
+    _result: unknown,
+    api: HookApi,
+    context: Context
+  ): Promise<undefined> => {
+    calls.ended(api.taskId);
+    await closeQuestion(session, call, api, context).catch(() => {});
   };
 
 export default defineFacet((host) => {
@@ -356,17 +408,26 @@ export default defineFacet((host) => {
       }
     );
 
+    const waiting = self.writable(0);
+    const calls = new WaitingCalls((count) => {
+      waiting.set(count);
+    });
+    self.contribute(WorkerBusy, waiting);
+
     self.contribute(HarnessPlugins, [
       defineExtension({
         name: permissionsPlugin.id("gate"),
         hooks: [
           hook(ToolTask, {
-            beforeTool: gate(
-              session,
-              () => inEffect.value,
-              () => held.value,
-              () => harness.value
+            beforeTool: calls.following(
+              gate(
+                session,
+                () => inEffect.value,
+                () => held.value,
+                () => harness.value
+              )
             ),
+            afterTool: afterTool(session, calls),
           }),
         ],
       }),

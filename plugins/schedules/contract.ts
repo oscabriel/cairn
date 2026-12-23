@@ -10,10 +10,13 @@ import {
   nul,
   obj,
   oneOf,
+  Session,
+  SessionId,
   str,
   union,
   viewer,
 } from "@earendil-works/pi-roam/v1";
+import { ConversationKey } from "@earendil-works/pi-roam/v1/harness";
 
 import { messages } from "./messages.ts";
 import { schedulesPlugin } from "./plugin.ts";
@@ -72,6 +75,26 @@ export const ScheduleKind = schedulesPlugin.thing("schedule", {
     },
   },
   input: Plan,
+});
+
+const Sent = {
+  conversation: ConversationKey,
+  requestId: str({ min: 1, max: 200 }),
+};
+
+export const SessionDelivery = schedulesPlugin.remote("delivery", {
+  version: 1,
+  params: { session: SessionId },
+  hostAddress: ({ session }) => Session({ session }),
+  admission: obj({}),
+  methods: {
+    prepare: method(
+      obj({}),
+      obj({ conversation: ConversationKey, working: bool() })
+    ),
+    send: method(obj({ ...Sent, text: Prompt, name: str() })),
+    wasSent: method(obj(Sent), bool()),
+  },
 });
 
 export type ScheduleId = IdOf<typeof ScheduleKind>;

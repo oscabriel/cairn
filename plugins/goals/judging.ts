@@ -18,12 +18,14 @@ const STEERS: ReadonlySet<string> = new Set(
   ["update", "send", "stop", "answer"].map((verb) => SUBAGENTS + verb)
 );
 
+export const isSteering = (tool: string): boolean => STEERS.has(tool);
+
 export const reachesPastJudging = (
   tool: string,
   { name, to }: Readonly<Record<string, unknown>>,
   caller: string | undefined
 ): boolean =>
-  STEERS.has(tool) &&
+  isSteering(tool) &&
   [name, to, caller].some(
     (whom) => typeof whom === "string" && whom.trim().startsWith(JUDGE)
   );

@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import type {
   Ctx,
@@ -14,6 +15,7 @@ import type {
 } from "@earendil-works/pi-roam/v1";
 import {
   BACKGROUND_CONTEXT,
+  epochNow,
   idOf,
   RequestInbox,
   sessionOf,
@@ -21,6 +23,7 @@ import {
   until,
   uuidv7,
   withTicks,
+  Workspace,
 } from "@earendil-works/pi-roam/v1";
 import { Project } from "@earendil-works/pi-roam/v1/coding";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
@@ -48,6 +51,25 @@ import type {
 } from "@earendil-works/pi-roam/v1/web";
 
 export const context = BACKGROUND_CONTEXT;
+
+const IDLE_STOPS_MS = 3000;
+
+const SOON_MS = 20_000;
+
+export const appears = async (
+  what: string,
+  isThere: () => boolean
+): Promise<void> => {
+  const late = epochNow() + SOON_MS;
+
+  while (!isThere()) {
+    if (epochNow() > late) {
+      throw new Error(`${what} did not come in time`);
+    }
+
+    await delay(50);
+  }
+};
 
 const messageText = (entry: EntryRecord, role: string): string | undefined => {
   const message = entry.model?.[0];
@@ -179,6 +201,10 @@ export class TestPi {
     await rm(this.folder, { recursive: true, force: true });
   }
 
+  async idles(): Promise<void> {
+    await delay(this.server.idleMs + IDLE_STOPS_MS);
+  }
+
   async restart(): Promise<void> {
     this.server = await this.server.restart(context);
   }
@@ -281,6 +307,37 @@ export class TestPi {
       }
 
       await agent.moveLocation({ location: { ...location, folder } }, ctx);
+    });
+  }
+
+  async archived(session: SessionId, archived: boolean): Promise<void> {
+    await this.asOwner(async (ctx) => {
+      const move = withTicks(
+        await ctx.get(Workspace, { workspace: this.home }),
+        "move"
+      );
+
+      if (move === undefined) {
+        throw new Error("the owner may not archive");
+      }
+
+      await move.archiveWorkspace({ workspace: session, archived }, ctx);
+    });
+  }
+
+  async subagentStarts(session: SessionId, name: string): Promise<void> {
+    await this.asOwner(async (ctx) => {
+      const agent = withTicks(await agentOf(session, ctx), "read");
+
+      if (agent === undefined) {
+        throw new Error("the owner may not read");
+      }
+
+      await until(
+        agent.conversations,
+        ({ rows }) => rows.some((each) => each.name.startsWith(name)),
+        within(`the subagent ${name}`, ctx)
+      );
     });
   }
 

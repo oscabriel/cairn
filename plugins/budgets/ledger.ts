@@ -1,6 +1,7 @@
 import type { Context, RequestId } from "@earendil-works/pi-roam/v1";
-import { defineDoc } from "@earendil-works/pi-roam/v1/worker";
-import type { TaskId, UsageState } from "@earendil-works/pi-roam/v1/worker";
+import { obj } from "@earendil-works/pi-roam/v1";
+import { defineDoc, defineSignal } from "@earendil-works/pi-roam/v1/worker";
+import type { TaskId, Tx, UsageState } from "@earendil-works/pi-roam/v1/worker";
 import type { OpenHarness } from "@earendil-works/pi-roam/v1/worker/harness";
 
 import type { Limits, Spent } from "./line.ts";
@@ -22,6 +23,7 @@ type Ledger = {
   under: string;
   line: Line;
   asker: number | null;
+  round: number;
   waiting: Array<number>;
   stopped: boolean;
   applied: Array<string>;
@@ -29,18 +31,30 @@ type Ledger = {
 
 const APPLIED_KEPT = 200;
 
+const LineMoved = defineSignal({
+  name: budgetsPlugin.id("line-moved"),
+  version: 1,
+  schema: obj({}),
+});
+
+const lineKey = (round: number): string => `line:${round}`;
+
+export const roundEnds = (round: number) => LineMoved.key(lineKey(round));
+
 const LedgerDoc = defineDoc<Ledger>({
   kind: budgetsPlugin.id("ledger"),
-  version: 1,
+  version: 2,
   scope: "session",
   initial: () => ({
     under: "",
     line: { dollars: null, tokens: null },
     asker: null,
+    round: 0,
     waiting: [],
     stopped: false,
     applied: [],
   }),
+  migrate: (old) => ({ ...(old as Omit<Ledger, "round">), round: 0 }),
   checkpointWhen: () => true,
 });
 
@@ -64,6 +78,7 @@ export const spentOf = (usage: UsageState): Spent => {
 export interface Position {
   readonly line: Limits;
   readonly stopped: boolean;
+  readonly round: number;
   readonly applied: ReadonlyArray<string>;
 }
 
@@ -90,42 +105,69 @@ export const positionOf = async (
     return {
       line: { ...ledger.line },
       stopped: ledger.stopped,
+      round: ledger.round,
       applied: [...ledger.applied],
     };
   }, context);
 
-export const takeAsking = async (
+export type Turn = "asks" | "waits" | "moved";
+
+const isOver = async (
   durable: Durable,
-  task: TaskId,
+  task: number,
   context: Context
 ): Promise<boolean> => {
-  const { asker } = await durable.commit(async (tx) => {
-    const ledger = await tx.doc(LedgerDoc);
+  const record = await durable.getTask(task as TaskId, context);
 
-    return { asker: ledger.asker };
-  }, context);
+  return record === undefined || record.state.status === "terminal";
+};
 
-  const record =
-    asker === null
-      ? undefined
-      : await durable.getTask(asker as TaskId, context);
+const askerOf = async (
+  durable: Durable,
+  context: Context
+): Promise<number | null> =>
+  await durable.commit(async (tx) => (await tx.doc(LedgerDoc)).asker, context);
 
-  const alive = record !== undefined && record.state.status !== "terminal";
+const endRound = async (tx: Tx, ledger: Ledger): Promise<void> => {
+  const { round } = ledger;
+  const tasks = [...ledger.waiting] as Array<TaskId>;
+  ledger.round = round + 1;
+  ledger.waiting = [];
+
+  await Promise.all(
+    tasks.map(async (task) => tx.signal(task, LineMoved, lineKey(round), {}))
+  );
+};
+
+export const takeAsking = async (
+  durable: Durable,
+  { task, round }: { readonly task: TaskId; readonly round: number },
+  context: Context
+): Promise<Turn> => {
+  const asker = await askerOf(durable, context);
+
+  const isFree = asker === null || (await isOver(durable, asker, context));
 
   return await durable.commit(async (tx) => {
     const ledger = await tx.doc(LedgerDoc);
 
-    if (ledger.asker === asker && !alive) {
+    if (ledger.round !== round || ledger.asker !== asker) {
+      return "moved";
+    }
+
+    if (isFree) {
       ledger.asker = task;
     }
 
-    const mine = ledger.asker === task;
+    if (ledger.asker === task) {
+      return "asks";
+    }
 
-    if (!mine && !ledger.waiting.includes(task)) {
+    if (!ledger.waiting.includes(task)) {
       ledger.waiting.push(task);
     }
 
-    return mine;
+    return "waits";
   }, context);
 };
 
@@ -137,7 +179,7 @@ export const settleAsking = async (
     readonly to: Outcome;
   },
   context: Context
-): Promise<ReadonlyArray<TaskId>> =>
+): Promise<void> => {
   await durable.commit(async (tx) => {
     const ledger = await tx.doc(LedgerDoc);
 
@@ -157,11 +199,9 @@ export const settleAsking = async (
       ledger.asker = null;
     }
 
-    const waiting = [...ledger.waiting] as Array<TaskId>;
-    ledger.waiting = [];
-
-    return waiting;
+    await endRound(tx, ledger);
   }, context);
+};
 
 export const releaseStop = async (
   durable: Durable,
@@ -176,26 +216,28 @@ export const releaseStop = async (
   }, context);
 };
 
-export const orphanedWaiters = async (
+export const giveUpAsking = async (
   durable: Durable,
+  task: TaskId,
   context: Context
-): Promise<ReadonlyArray<TaskId>> => {
-  const { asker, waiting } = await durable.commit(async (tx) => {
+): Promise<void> => {
+  await durable.commit(async (tx) => {
     const ledger = await tx.doc(LedgerDoc);
 
-    return {
-      asker: ledger.asker,
-      waiting: [...ledger.waiting] as Array<TaskId>,
-    };
+    if (ledger.asker === task) {
+      ledger.asker = null;
+      await endRound(tx, ledger);
+    }
   }, context);
+};
 
-  if (asker === null || waiting.length === 0) {
-    return [];
+export const dropLostAsker = async (
+  durable: Durable,
+  context: Context
+): Promise<void> => {
+  const asker = await askerOf(durable, context);
+
+  if (asker !== null && (await isOver(durable, asker, context))) {
+    await giveUpAsking(durable, asker as TaskId, context);
   }
-
-  const record = await durable.getTask(asker as TaskId, context);
-
-  return record === undefined || record.state.status === "terminal"
-    ? waiting
-    : [];
 };

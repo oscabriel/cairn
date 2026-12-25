@@ -3,6 +3,7 @@ import { once } from "node:events";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
 
+import { holdLock, MACHINE_CHECK_LOCK } from "./check-lock.ts";
 import { testSlack } from "./test-slack.ts";
 
 const root = path.join(import.meta.dirname, "..");
@@ -10,6 +11,18 @@ const root = path.join(import.meta.dirname, "..");
 const bin = path.join(root, "node_modules", ".bin");
 
 const verbose = process.env.VERBOSE === "1";
+
+try {
+  await holdLock(MACHINE_CHECK_LOCK, () => {
+    process.stderr.write(
+      `check: waiting for another check on this machine (${MACHINE_CHECK_LOCK})\n`
+    );
+  });
+} catch (error) {
+  process.stderr.write(
+    `check: running without the machine lock: ${error instanceof Error ? error.message : String(error)}\n`
+  );
+}
 
 const slack = testSlack();
 

@@ -1,6 +1,6 @@
 # Cairn
 
-Run `pnpm check` once, when the work is done. Warnings fail it. Before that, run only the affected tests with `pnpm test <path>` and confirm the test count, because a path that matches nothing also passes. Verify UI changes in a real browser and WebKit on the iPhone. Avoid tests that enforce source layout, cost ratios or goldens.
+Run `pnpm check` once, when the work is done. Warnings fail it. One check runs at a time on this machine, so another session's check can hold yours; leave a waiting check running instead of starting it again. Before that, run only the affected tests with `pnpm test <path>` and confirm the test count, because a path that matches nothing also passes. Verify UI changes in a real browser and WebKit on the iPhone. Avoid tests that enforce source layout, cost ratios or goldens.
 
 `pnpm ship` deploys the live checkout including uncommitted changes and interrupts running turns. Use `ops/cairn/deploy.sh <rev>` for a specific commit.
 

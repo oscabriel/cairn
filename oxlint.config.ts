@@ -540,6 +540,7 @@ export default defineConfig({
     ],
     "typescript/consistent-indexed-object-style": "off",
     "typescript/method-signature-style": "off",
+    "typescript/no-unsafe-enum-assignment": "off",
     "unicorn/filename-case": [
       "error",
       { cases: { kebabCase: true, pascalCase: true } },

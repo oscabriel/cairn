@@ -191,24 +191,26 @@ export const OnboardingWizardNoDeps = Html.component({
       },
     });
 
-    return h.main
-      .attrs({ "data-slot": "onboarding", "data-step": step._tag })
-      .class(
-        "mx-auto flex min-h-dvh w-full max-w-lg flex-col justify-center gap-(--space-4) px-(--space-4) py-(--space-8)"
-      )
-      .children(
-        h.p
-          .class("text-ink-3", TYPE.small, WEIGHT_MEDIUM)
-          .children(`Step ${String(STEP_NUMBER[step._tag])} of 3`),
-        h.h1
-          .class("text-ink-1", TYPE.title, WEIGHT_STRONG)
-          .children(STEP_TITLE[step._tag]),
-        h.section
-          .attr("aria-label", STEP_TITLE[step._tag])
-          .class(
-            "flex flex-col gap-(--space-4) rounded-(--radius-large) bg-surface-ground p-(--space-5) shadow-(--elevation-2)"
-          )
-          .children(body)
-      );
+    return h.div.class("h-dvh overflow-y-auto").children(
+      h.main
+        .attrs({ "data-slot": "onboarding", "data-step": step._tag })
+        .class(
+          "mx-auto flex min-h-full w-full max-w-lg flex-col justify-center gap-(--space-4) px-(--space-4) py-(--space-8)"
+        )
+        .children(
+          h.p
+            .class("text-ink-3", TYPE.small, WEIGHT_MEDIUM)
+            .children(`Step ${String(STEP_NUMBER[step._tag])} of 3`),
+          h.h1
+            .class("text-ink-1", TYPE.title, WEIGHT_STRONG)
+            .children(STEP_TITLE[step._tag]),
+          h.section
+            .attr("aria-label", STEP_TITLE[step._tag])
+            .class(
+              "flex flex-col gap-(--space-4) rounded-(--radius-large) bg-surface-ground p-(--space-5) shadow-(--elevation-2)"
+            )
+            .children(body)
+        )
+    );
   },
 });

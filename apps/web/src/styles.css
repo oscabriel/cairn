@@ -177,6 +177,11 @@ html[data-chat-width="wide"] {
     margin: 0;
   }
 
+  html {
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   body {
     font-family: var(--font-ui);
     background-color: var(--surface-frame);
@@ -184,7 +189,6 @@ html[data-chat-width="wide"] {
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
-    overscroll-behavior: none;
   }
 
   ::selection {

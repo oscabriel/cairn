@@ -1,8 +1,8 @@
 # Cairn on Pi Roam
 
-This branch is a set of Pi Roam plugins. The Cairn it replaces is on `main` and still runs on the Beelink. Never deploy from here: `pnpm ship` and `ops/cairn/` exist only on `main`.
+Cairn is a set of Pi Roam plugins. The Cairn it replaced is on the `v1` branch and still runs on the Beelink. Never deploy from `main`: `pnpm ship` and `ops/cairn/` exist only on `v1`.
 
-Run `pnpm check` once, when the work is done. Warnings fail it. Before that, run only the affected tests with `pnpm test <path>`, which fails when nothing matched. Verify UI changes in a real browser and WebKit on the iPhone. Avoid tests that enforce source layout, cost ratios or goldens.
+Run `pnpm check` once, when the work is done. Warnings fail it. One check runs at a time on this machine, so another session's check can hold yours; leave a waiting check running instead of starting it again. Before that, run only the affected tests with `pnpm test <path>`, which fails when nothing matched. Verify UI changes in a real browser and WebKit on the iPhone. Avoid tests that enforce source layout, cost ratios or goldens.
 
 ## Code and references
 
@@ -29,6 +29,6 @@ Resolve deleted references with `git show <rev>:<path>`. Check prior measurement
 ## Beelink
 
 - Keep `~/.pi/agent` and `~/Developer/clones` read-only. Never print auth files, Alchemy, Codex or Cairn credentials, vault contents or Executor data. Identify credentials by prefix only.
-- Keep session stores under `/home` on NVMe, off the NAS. Roam owns `~/.local/share/pi` and `~/.config/pi/server/cairn`. The Cairn on `main` owns `~/.local/share/cairn`; leave it alone.
-- Use Docker only for Executor. Back up `~/caddy/conf/Caddyfile` before editing. No sudo. Ports 3774 through 3776 belong to the Cairn on `main` and the relay, and 3777 to Executor OAuth. Roam uses 8799, T3 uses 3773 and Executor uses 4400.
+- Keep session stores under `/home` on NVMe, off the NAS. Roam owns `~/.local/share/pi` and `~/.config/pi/server/cairn`. The Cairn on `v1` owns `~/.local/share/cairn`; leave it alone.
+- Use Docker only for Executor. Back up `~/caddy/conf/Caddyfile` before editing. No sudo. Ports 3774 through 3776 belong to the Cairn on `v1` and the relay, and 3777 to Executor OAuth. Roam uses 8799, T3 uses 3773 and Executor uses 4400.
 - Publish user-facing plans and reports as HTML under `~/Developer/agent-artifacts/cairn/` at `https://plans.gneiss.run/cairn/`. Use sentence case and avoid em dashes in pages and docs.

@@ -1,6 +1,6 @@
 # Executor operations notes
 
-The upgrade log below describes the Cairn on `main` where it names `GatedCall.ts`, `ExecutorSweep.ts` or `parseReply`.
+The upgrade log below describes the Cairn on `v1` where it names `GatedCall.ts`, `ExecutorSweep.ts` or `parseReply`.
 
 Executor 2.0.0-beta.79 (`ghcr.io/usefulsoftwareco/executor-selfhost@sha256:a985a591…`), declared in `stacks/home.ts` since 2026-11-15. Installed 2026-10-21 on beta.25 by the phase 0 wizard and a systemd unit, which retired at the cutover. Organization "Cairn", slug `executor`.
 
@@ -47,9 +47,9 @@ The container reaches the host through ufw's rule `allow in on docker0 to 172.17
 
 ## Roam's connection
 
-Roam reaches Executor as an MCP server. `ops/roam/roam.sh` copies `ops/roam/mcp.json` into the Pi's settings, and a person signs in from the server's page under MCP servers. Roam keeps that grant and renews it. It is separate from the grant the Cairn on `main` holds.
+Roam reaches Executor as an MCP server. `ops/roam/roam.sh` copies `ops/roam/mcp.json` into the Pi's settings, and a person signs in from the server's page under MCP servers. Roam keeps that grant and renews it. It is separate from the grant the Cairn on `v1` holds.
 
-Not tried yet on this branch: the consent itself, and whether the session rule below holds for a grant Roam keeps.
+Not tried yet with Roam: the consent itself, and whether the session rule below holds for a grant Roam keeps.
 
 - **Tokens die with the browser session that approved them.** Executor ties every token of a grant to the dashboard session that gave consent, carries it through each refresh, and refuses the token at `/mcp` once that session expires (7 days after its last use by default). A refresh still succeeds and hands out new tokens, which are refused too. Signing out detaches the `offline_access` refresh tokens, which then keep working. So after a consent, sign out of Executor in the browser that gave it.
 - Access tokens last an hour, and every refresh rotates the refresh token.

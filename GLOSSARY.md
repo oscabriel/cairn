@@ -4,9 +4,9 @@ Cairn is six plugins for Pi Roam and how one home server runs them. These words 
 
 ## Places
 
-**Cairn**: The plugins in `plugins/`, named `cairn.*`, and the Pi on the user's own machine that loads them. On `main` the name means the older product with its own server and web app.
+**Cairn**: The plugins in `plugins/`, named `cairn.*`, and the Pi on the user's own machine that loads them. On `v1` the name means the older product with its own server and web app.
 
-**Session**: Roam's conversation with an agent, in its own workspace with its own worker process. Cairn on `main` called it a thread.
+**Session**: Roam's conversation with an agent, in its own workspace with its own worker process. Cairn on `v1` called it a thread.
 
 _Avoid_: thread
 
@@ -109,3 +109,5 @@ _Avoid_: MCP gateway, tool server
 **Stdio relay**: The supervised process on the home server that carries Cairn's stdio MCP servers to Executor over HTTP, one session's server process per call.
 
 _Avoid_: bridge (that is the Claude provider), MCP gateway
+
+**Check lock**: The lock that lets one `pnpm check` run at a time on a machine, across every checkout and worktree (`tools/check-lock.ts`, an `flock` on `~/.cache/heavy-check.lock`). A second check says it is waiting and starts when the first ends, and the kernel frees the lock however its holder ends. Without `flock` a check says so and runs unlocked.

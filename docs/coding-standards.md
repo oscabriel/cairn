@@ -1,6 +1,6 @@
 # Cairn coding standards
 
-Rules are numbered so reviews can cite them ("breaks S28"). A missing number belonged to the Cairn on `main` and does not apply here. `pnpm check` (oxfmt, oxlint, tsc, `pi-roam plugin check` and the tests) is the gate. A rule marked _lint_ is enforced there, so the config is its source of truth and this document only gives the reason.
+Rules are numbered so reviews can cite them ("breaks S28"). A missing number belonged to the Cairn on `v1` and does not apply here. `pnpm check` (oxfmt, oxlint, tsc, `pi-roam plugin check` and the tests) is the gate. A rule marked _lint_ is enforced there, so the config is its source of truth and this document only gives the reason.
 
 Two styles live here. The bridge (`plugins/claude/bridge`) and `stacks/` are Effect programs: the whole document applies, and Effect's own guidance in `node_modules/effect/AGENTS.md` and `node_modules/effect/ai-docs/` wins every conflict. The rest of `plugins/` is written the way Pi Roam's own plugins are: S70 to S77 come first, and the Effect sections (S4, S7, S8, S22 to S41, S61 and S62) do not apply.
 

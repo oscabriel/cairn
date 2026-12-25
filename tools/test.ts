@@ -20,7 +20,7 @@ const tests = (pattern: string): ReadonlyArray<string> =>
 
 const vitest = [
   ...tests("plugins/claude/bridge-test/**/*.test.ts"),
-  ...tests("tools/oxlint/**/*.test.ts"),
+  ...tests("tools/**/*.test.ts"),
 ];
 
 const plugins = tests("plugins/*/test/**/*.test.ts");

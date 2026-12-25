@@ -1,5 +1,18 @@
+import { holdLock, MACHINE_CHECK_LOCK } from "./check-lock.ts";
 import type { Step } from "./run.ts";
 import { run } from "./run.ts";
+
+try {
+  await holdLock(MACHINE_CHECK_LOCK, () => {
+    process.stderr.write(
+      `check: waiting for another check on this machine (${MACHINE_CHECK_LOCK})\n`
+    );
+  });
+} catch (error) {
+  process.stderr.write(
+    `check: running without the machine lock: ${error instanceof Error ? error.message : String(error)}\n`
+  );
+}
 
 const steps: ReadonlyArray<Step> = [
   { name: "fmt", command: "oxfmt", args: ["--check"] },

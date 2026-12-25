@@ -2,7 +2,7 @@
 
 One person's agent harness, built on [Pi Roam](https://earendil.com/posts/pi-roam/). Roam runs the server, the sessions and the page. Cairn is a set of six plugins for it, plus how this machine runs them.
 
-This branch replaces the Cairn on `main`, which had its own server, web app and CLI. It shares no data with it: threads there stay there, and both can run at once.
+It replaced the Cairn on the `v1` branch, which has its own server, web app and CLI. It shares no data with it: threads there stay there, and both can run at once.
 
 ## What Cairn adds
 
@@ -42,7 +42,7 @@ A phone needs an HTTPS address, for notifications and to reach the server at all
 
 - A new Pi starts at Full access. Change the mode under Permissions before you give agents work you would not run yourself.
 - Permission modes are a check on agents, not a sandbox.
-- Roam has its own Anthropic provider, which signs in to a Claude plan directly. Cairn's rule is to reach a plan only through the `claude` program. A Pi's own settings cannot forbid a provider. Only the computer's policy in `/etc/pi/pi.json` can, so on this branch the rule is a habit and not a lock.
+- Roam has its own Anthropic provider, which signs in to a Claude plan directly. Cairn's rule is to reach a plan only through the `claude` program. A Pi's own settings cannot forbid a provider. Only the computer's policy in `/etc/pi/pi.json` can, so here the rule is a habit and not a lock.
 
 ## Where to read
 
